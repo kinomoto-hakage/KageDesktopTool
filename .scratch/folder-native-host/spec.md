@@ -1,10 +1,10 @@
 # 桌面 Folder 原生宿主深化规格
 
-Status: ready-for-agent
+Status: claimed
 Publication: published
 Test-seam-review: approved
-Implementation: not-started
-Tickets: not-created
+Implementation: in-progress
+Tickets: published
 
 日期：2026-10-17
 
@@ -202,3 +202,7 @@ Q4 已批准定向原生失败验证，Q6 已确认最终 interface 与真实验
 - 用户批准的是安全脱离失败保护的明确例外，不是任意改变失败、提交或恢复行为的授权。
 - `ready-for-agent` 表示规格具备进入实施准备的完整性，不表示产品已经实现或验收通过。
 - 后续票据化应按可独立验证的行为切片明确阻塞关系，并将每张票据写为独立本地 issue；本次只发布规格。
+
+## 实施进展
+
+2026-10-17：已按 `implement-spec` 建立集成分支 `codex/folder-native-host`。01 已合入并 resolved，验收见 [01 记录](../../docs/verification/folder-native-host-01.md)；02 已 claim，正在完成固定提交的真实故障与既有行为回归；03 等待 02 完成。本规格尚未完成，最终状态以三票验收和集成审查为准。
