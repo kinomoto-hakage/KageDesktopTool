@@ -129,7 +129,7 @@ internal static class FileMoveChecks
                         await DesktopCheckSession.WaitAsync(() => first.FrostedVisible, "指定原生失败解除后 OLE 背景未恢复");
                         Check(second.Host == otherHost && second.FrostedVisible, name + "：其他 Folder 背景和共享源未受影响");
                         File.WriteAllBytes(Path.Combine(explorerPath, name), [11, 0, 42, 255]);
-                        SHChangeNotify(0x8000000, 0x0005, explorerPath, IntPtr.Zero);
+                        SHChangeNotify(0x2, 0x0005, Path.Combine(explorerPath, name), IntPtr.Zero);
                         AutomationElement? source = null;
                         await WaitUntil(() => (source = ShellItem(explorer, name)) != null);
                         SelectShellItems(explorerPath, [name]);
