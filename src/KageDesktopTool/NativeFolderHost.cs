@@ -62,6 +62,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         var previous = host;
         host = WindowsDesktop.Attach(bridge.Foreground());
         ReleaseBackdrop();
+        backdropFailed = false;
         if (useBackdrop && host != IntPtr.Zero)
         {
             backdrop = FrostedBackdrop.TryCreate(host, bridge);
