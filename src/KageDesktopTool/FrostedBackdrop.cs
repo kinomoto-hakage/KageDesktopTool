@@ -30,14 +30,14 @@ internal sealed class FrostedBackdrop : IDisposable
     private NativeFolderBridge? bridge;
     private static IntPtr queueController;
 
-    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge)
+    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
-        try { return new FrostedBackdrop(desktopHost, bridge); }
+        try { return new FrostedBackdrop(desktopHost, bridge, host); }
         catch (Exception) { return null; }
     }
 
-    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge)
+    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
     {
         DesktopHost = desktopHost;
         this.bridge = bridge;
@@ -56,8 +56,12 @@ internal sealed class FrostedBackdrop : IDisposable
             compositor.As<ICompositorDesktopInterop>().CreateDesktopWindowTarget(Handle, false, out var pointer);
             try { target = MarshalInterface<DesktopWindowTarget>.FromAbi(pointer); }
             finally { Marshal.Release(pointer); }
+            if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterWindow, Handle))
+                throw new InvalidOperationException("检查定向拒绝：已取得背景窗口与 Composition target。");
             visual = compositor.CreateSpriteVisual();
             source = DesktopBackdropSource.Acquire(owner);
+            if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterSource, Handle))
+                throw new InvalidOperationException("检查定向拒绝：已取得共享背景来源引用。");
             swapChain = new CanvasSwapChain(source.Canvas, 1, 1, 96);
             var iid = new Guid("790a45f7-0d42-4876-983a-0a55cfe6f4aa");
             swapChain.As<ICanvasResourceWrapperNative>().GetNativeResource(IntPtr.Zero, 96, in iid, out var chainPointer);

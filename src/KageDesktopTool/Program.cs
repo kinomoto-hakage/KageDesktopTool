@@ -13,6 +13,8 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
+        if (args.Contains("--native-host-failure-check")) return NativeFolderFailureChecks.Run();
+        if (args.Contains("--native-host-failure-ole-check")) return FileMoveChecks.Run(true, nativeFailures: true);
         if (args.Contains("--frosted-strength-check")) return FrostedStrengthChecks.Run();
         if (args.Contains("--frosted-strength-controls-check")) return FrostedStrengthControlsChecks.Run();
         if (args.Contains("--frosted-system-check")) return FrostedSystemChecks.Run(args.Contains("--real-settings"), args.Contains("--real-energy"));

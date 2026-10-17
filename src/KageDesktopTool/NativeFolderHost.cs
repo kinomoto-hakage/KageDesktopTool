@@ -43,29 +43,34 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (refresh != NativeFolderRefresh.Geometry) backdropFailed = false;
         var useBackdrop = display.Frosted && display.EffectsAllowed;
         if (!Attached || !useBackdrop && backdrop != null || useBackdrop && backdrop == null && !backdropFailed)
-            Attach(useBackdrop);
+            // 普通回退定位失败会清空 host；其后 Geometry 只重试普通展示。
+            // 外部实际脱离仍保有旧 host，可沿原 Attach 时机清除失败状态。
+            Attach(useBackdrop, useBackdrop && backdropFailed && host == IntPtr.Zero && refresh == NativeFolderRefresh.Geometry);
         if (!display.Visible || Host == IntPtr.Zero)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
         bridge.SetVisible(true);
-        if (backdrop != null && !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength))
+        if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
+            || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength)))
             FallBack(display.Frosted);
-        if (!WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
+        if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, bridge.Foreground())
+            || !WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
         {
             FallBack(display.Frosted);
-            if (!WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
+            if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, bridge.Foreground())
+                || !WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
             { host = IntPtr.Zero; bridge.SetVisible(false); }
         }
     }
 
-    private void Attach(bool useBackdrop)
+    private void Attach(bool useBackdrop, bool preserveFailure = false)
     {
         var previous = host;
         host = WindowsDesktop.Attach(bridge.Foreground());
         ReleaseBackdrop();
-        backdropFailed = false;
-        if (useBackdrop && host != IntPtr.Zero)
+        backdropFailed = preserveFailure;
+        if (useBackdrop && !backdropFailed && host != IntPtr.Zero)
         {
-            backdrop = FrostedBackdrop.TryCreate(host, bridge);
+            backdrop = NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null : FrostedBackdrop.TryCreate(host, bridge, this);
             if (backdrop != null && AttachBackdrop()) host = backdrop.Handle;
             else
             {
@@ -81,12 +86,14 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         var foreground = bridge.Foreground();
         var style = WindowsDesktop.GetWindowLongPtr(foreground, -16).ToInt64();
         WindowsDesktop.SetWindowLongPtr(foreground, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
-        WindowsDesktop.SetParent(foreground, backdrop!.Handle);
+        if (NativeFolderFailures.Reject(this, NativeFolderFailure.AttachForeground, backdrop!.Handle)) return false;
+        WindowsDesktop.SetParent(foreground, backdrop.Handle);
         if (!WindowsDesktop.Attached(foreground, backdrop.Handle)) return false;
-        if (OleInitialize(IntPtr.Zero) < 0) return false;
+        if (NativeFolderFailures.Reject(this, NativeFolderFailure.OleInitialize, backdrop.Handle) || OleInitialize(IntPtr.Zero) < 0) return false;
         oleInitialized = true;
         dropTarget = new BackdropDropTarget(folderId);
-        dropRegistered = RegisterDragDrop(backdrop.Handle, dropTarget) >= 0;
+        dropRegistered = !NativeFolderFailures.Reject(this, NativeFolderFailure.RegisterDrop, backdrop.Handle)
+            && RegisterDragDrop(backdrop.Handle, dropTarget) >= 0;
         return dropRegistered;
     }
 

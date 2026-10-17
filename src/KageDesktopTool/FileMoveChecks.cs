@@ -17,7 +17,7 @@ namespace Kage.Desktop;
 // 实际 OLE、桌面及 Explorer 检查；只创建并清理随机命名的隔离项目。
 internal static class FileMoveChecks
 {
-    internal static int Run(bool frosted = false)
+    internal static int Run(bool frosted = false, bool nativeFailures = false)
     {
         using var session = new DesktopCheckSession("file-move-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-file-move-" + Guid.NewGuid().ToString("N"));
@@ -105,6 +105,46 @@ internal static class FileMoveChecks
                 WindowsDesktop.SetWindowPos(explorer, IntPtr.Zero, screen.X + screen.Width / 2, screen.Y + 80, screen.Width / 2 - 30, screen.Height - 150, 0x40);
                 SetForegroundWindow(explorer);
                 await Task.Delay(900);
+                if (nativeFailures)
+                {
+                    var otherHost = second.Host;
+                    foreach (var points in new[] { NativeFolderFailure.BeforeCreate, NativeFolderFailure.AfterWindow,
+                        NativeFolderFailure.AfterSource, NativeFolderFailure.AttachForeground, NativeFolderFailure.OleInitialize,
+                        NativeFolderFailure.RegisterDrop, NativeFolderFailure.PositionBackground, NativeFolderFailure.PositionForeground }
+                        .Select(p => new[] { p })
+                        .Append([NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback]))
+                    {
+                        var name = "原生失败-" + string.Join("-", points) + ".bin";
+                        var entry = workspace.Snapshot.Folders.First(f => f.Folder.Id == first.FolderId);
+                        var geometry = FolderGeometry.For(entry.Folder, entry.DisplayScale);
+                        var display = new NativeFolderDisplay(geometry.X, geometry.Y, geometry.Width, geometry.Height,
+                            entry.DisplayScale, true, true, entry.Folder.FrostedStrength, true);
+                        using (var failure = NativeFolderFailures.Inject(first.NativeHost, points))
+                        {
+                            first.NativeHost.Display(display, NativeFolderRefresh.Recreate);
+                            Check(failure.Hits >= points.Length && first.NativeHost.ForegroundValid && !first.FrostedVisible,
+                                name + "：真实 OLE 输入前先触发指定失败与安全降级");
+                        }
+                        runtime.RefreshFrostedEnvironment();
+                        await DesktopCheckSession.WaitAsync(() => first.FrostedVisible, "指定原生失败解除后 OLE 背景未恢复");
+                        Check(second.Host == otherHost && second.FrostedVisible, name + "：其他 Folder 背景和共享源未受影响");
+                        File.WriteAllBytes(Path.Combine(explorerPath, name), [11, 0, 42, 255]);
+                        SHChangeNotify(0x8000000, 0x0005, explorerPath, IntPtr.Zero);
+                        AutomationElement? source = null;
+                        await WaitUntil(() => (source = ShellItem(explorer, name)) != null);
+                        SelectShellItems(explorerPath, [name]);
+                        var target = await DesktopCheckSession.InputPointAsync(runtime, first, first.HeaderInput, new Point(120, 18));
+                        Check(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)target.X, Y = (int)target.Y }) == first.Host,
+                            name + "：真实 OLE 投递目标命中恢复后的透明背景 HWND");
+                        await PhysicalDrag(Center(source!.Current.BoundingRectangle), target);
+                        await WaitUntil(() => File.Exists(Path.Combine(firstPath, name)) && runtime.ActiveMove == null);
+                        CloseResults();
+                        Check(!File.Exists(Path.Combine(explorerPath, name)) && File.ReadAllBytes(Path.Combine(firstPath, name)).SequenceEqual(new byte[] { 11, 0, 42, 255 }),
+                            name + "：故障恢复后真实 Explorer OLE 移入成功、源消失且字节一致");
+                        File.Delete(Path.Combine(firstPath, name));
+                        await workspace.RefreshAsync(WindowsDesktop.Displays()); runtime.Render();
+                    }
+                }
                 SelectShellItems(explorerPath, incomingNames);
                 var incoming = ShellItem(explorer, incomingNames[0]);
                 Check(incoming != null, "资源管理器实际多选项目可定位");
