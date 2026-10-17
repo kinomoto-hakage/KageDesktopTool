@@ -170,7 +170,9 @@ internal static partial class ContentInputChecks
                 dialog.Close(); dialog = null;
                 if (!(await workspace.ToggleFolderAsync(target.Id)).Succeeded) throw new IOException("底部折叠夹具准备失败。");
                 current = Saved(); layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0);
-                layout.DragTo(0, area.Y + area.Height - (int)Math.Ceiling(current.HeaderHeight * area.Scale) - current.Y);
+                // 此场景只验证底边限制；避开前一场景遗留的右下角与系统悬浮窗。
+                var bottomX = area.X + (area.Width - (int)Math.Ceiling(current.HeaderWidth * area.Scale)) / 2;
+                layout.DragTo(bottomX - current.X, area.Y + area.Height - (int)Math.Ceiling(current.HeaderHeight * area.Scale) - current.Y);
                 if (!(await workspace.CommitLayoutAsync(layout)).Succeeded) throw new IOException("底部展开受阻夹具准备失败。");
                 runtime.Render(); await Task.Delay(150); header.UpdateLayout(); blocked = Saved();
                 var expandPoint = Center(header.ExpandButton); CheckHit(header, expandPoint); await MouseAt(expandPoint, false); await Task.Delay(150);
