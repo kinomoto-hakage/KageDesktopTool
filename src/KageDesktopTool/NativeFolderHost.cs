@@ -1,0 +1,182 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Kage.Desktop;
+
+internal enum NativeFolderRefresh { Geometry, Retry, Recreate }
+
+// 所有几何均为屏幕物理像素；宿主不读取工作区、样式事务或可视树。
+internal sealed record NativeFolderDisplay(int X, int Y, int Width, int Height, double Scale,
+    bool Visible, bool Frosted, int Strength, bool EffectsAllowed);
+
+internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
+    Action<bool> SetVisible, Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost);
+
+// 借用前景 HWND，独占背景与 OLE；普通和毛玻璃挂接共享同一恢复协议。
+internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge) : IDisposable
+{
+    private FrostedBackdrop? backdrop;
+    private IntPtr host;
+    private bool backdropFailed;
+    private bool disposed;
+    private BackdropDropTarget? dropTarget;
+    private bool oleInitialized;
+    private bool dropRegistered;
+
+    internal bool ForegroundValid => WindowsDesktop.IsWindow(bridge.Foreground());
+    internal bool Attached => !disposed && WindowsDesktop.Attached(bridge.Foreground(), host)
+        && (backdrop == null || WindowsDesktop.IsWindow(backdrop.DesktopHost));
+    internal IntPtr Host => Attached ? host : IntPtr.Zero;
+    internal bool FrostedAttached => Attached && backdrop != null && host == backdrop.Handle;
+
+    internal bool OwnsInputWindow(IntPtr window) => !disposed && window != IntPtr.Zero && ForegroundValid
+        && (window == bridge.Foreground() || WindowsDesktop.IsChild(bridge.Foreground(), window)
+            || FrostedAttached && window == backdrop!.Handle);
+
+    internal void Display(NativeFolderDisplay display, NativeFolderRefresh refresh = NativeFolderRefresh.Geometry)
+    {
+        bridge.Dispatcher.VerifyAccess();
+        if (disposed || !ForegroundValid) return;
+        if (refresh == NativeFolderRefresh.Recreate && backdrop != null) FallBack(display.Frosted);
+        if (refresh != NativeFolderRefresh.Geometry) backdropFailed = false;
+        var useBackdrop = display.Frosted && display.EffectsAllowed;
+        if (!Attached || !useBackdrop && backdrop != null || useBackdrop && backdrop == null && !backdropFailed)
+            Attach(useBackdrop);
+        if (!display.Visible || Host == IntPtr.Zero)
+        { bridge.SetVisible(false); backdrop?.Hide(); return; }
+        bridge.SetVisible(true);
+        if (backdrop != null && !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength))
+            FallBack(display.Frosted);
+        if (!WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
+        {
+            FallBack(display.Frosted);
+            if (!WindowsDesktop.Position(bridge.Foreground(), host, display.X, display.Y, display.Width, display.Height))
+            { host = IntPtr.Zero; bridge.SetVisible(false); }
+        }
+    }
+
+    private void Attach(bool useBackdrop)
+    {
+        var previous = host;
+        host = WindowsDesktop.Attach(bridge.Foreground());
+        ReleaseBackdrop();
+        if (useBackdrop && host != IntPtr.Zero)
+        {
+            backdrop = FrostedBackdrop.TryCreate(host, bridge);
+            if (backdrop != null && AttachBackdrop()) host = backdrop.Handle;
+            else
+            {
+                if (backdrop != null) host = WindowsDesktop.Attach(bridge.Foreground());
+                ReleaseBackdrop(); backdropFailed = true;
+            }
+        }
+        if (host != IntPtr.Zero && previous != host) bridge.RefreshOle();
+    }
+
+    private bool AttachBackdrop()
+    {
+        var foreground = bridge.Foreground();
+        var style = WindowsDesktop.GetWindowLongPtr(foreground, -16).ToInt64();
+        WindowsDesktop.SetWindowLongPtr(foreground, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
+        WindowsDesktop.SetParent(foreground, backdrop!.Handle);
+        if (!WindowsDesktop.Attached(foreground, backdrop.Handle)) return false;
+        if (OleInitialize(IntPtr.Zero) < 0) return false;
+        oleInitialized = true;
+        dropTarget = new BackdropDropTarget(folderId);
+        dropRegistered = RegisterDragDrop(backdrop.Handle, dropTarget) >= 0;
+        return dropRegistered;
+    }
+
+    private void FallBack(bool frosted)
+    {
+        host = WindowsDesktop.Attach(bridge.Foreground());
+        ReleaseBackdrop(); backdropFailed = frosted;
+        bridge.RefreshOle();
+    }
+
+    private void ReleaseBackdrop()
+    {
+        var released = backdrop;
+        if (released == null) return;
+        backdrop = null;
+        var revoke = dropRegistered; dropRegistered = false;
+        var uninitialize = oleInitialized; oleInitialized = false;
+        var registeredTarget = dropTarget; dropTarget = null;
+        // 先将清晰前景移回 Explorer；挂接仍未转移时沿用当前隐藏和解除关系回退。
+        if (WindowsDesktop.Attached(bridge.Foreground(), released.Handle))
+        { bridge.SetVisible(false); WindowsDesktop.SetParent(bridge.Foreground(), IntPtr.Zero); }
+        bridge.CaptureLost();
+        if (revoke) RevokeDragDrop(released.Handle);
+        if (uninitialize) OleUninitialize();
+        released.Dispose();
+        GC.KeepAlive(registeredTarget);
+    }
+
+    public void Dispose()
+    {
+        bridge.Dispatcher.VerifyAccess();
+        if (disposed) return;
+        disposed = true;
+        if (backdrop != null && ForegroundValid) host = WindowsDesktop.Attach(bridge.Foreground());
+        ReleaseBackdrop(); host = IntPtr.Zero;
+    }
+    [DllImport("ole32.dll")] private static extern int RegisterDragDrop(IntPtr hwnd, IBackdropDropTarget target);
+    [DllImport("ole32.dll")] private static extern int RevokeDragDrop(IntPtr hwnd);
+    [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")] private static extern void OleUninitialize();
+
+    [ComVisible(true), Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IBackdropDropTarget
+    {
+        [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect);
+        [PreserveSig] int DragOver(uint keys, long point, ref uint effect);
+        [PreserveSig] int DragLeave();
+        [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect);
+    }
+
+    // 只接收真实 OLE 的 FileDrop，移动仍由原 FileDrag/Workspace 路径执行。
+    // WPF 有色像素继续由 WPF 自己接收，空白像素由此背景 HWND 接收。
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    private sealed class BackdropDropTarget(Guid folderId) : IBackdropDropTarget
+    {
+        private bool files;
+        private static System.Runtime.InteropServices.ComTypes.FORMATETC Format => new()
+        { cfFormat = 15, dwAspect = System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
+            lindex = -1, tymed = System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL };
+
+        public int DragEnter(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
+        { var format = Format; files = data.QueryGetData(ref format) == 0; return DragOver(keys, point, ref effect); }
+        public int DragOver(uint keys, long point, ref uint effect)
+        { effect = files && FileDrag.CanReceive ? effect & 2 : 0; return 0; }
+        public int DragLeave() { files = false; return 0; }
+        public int Drop(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
+        {
+            effect = 0;
+            try
+            {
+                if (!FileDrag.CanReceive) return 0;
+                var format = Format;
+                data.GetData(ref format, out var medium);
+                try
+                {
+                    var count = DragQueryFile(medium.unionmember, uint.MaxValue, null, 0);
+                    var paths = new string[count];
+                    for (uint i = 0; i < count; i++)
+                    {
+                        var text = new System.Text.StringBuilder((int)DragQueryFile(medium.unionmember, i, null, 0) + 1);
+                        DragQueryFile(medium.unionmember, i, text, (uint)text.Capacity); paths[i] = text.ToString();
+                    }
+                    Application.Current.Dispatcher.BeginInvoke(async () => await FileDrag.ReceiveAsync(folderId, paths));
+                }
+                finally { ReleaseStgMedium(ref medium); }
+            }
+            catch (COMException) { }
+            finally { files = false; }
+            return 0;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint DragQueryFile(IntPtr drop, uint index, System.Text.StringBuilder? path, uint length);
+        [DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
+    }
+}

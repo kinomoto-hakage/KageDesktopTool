@@ -15,21 +15,19 @@ internal sealed class FolderHeader : Window
 {
     internal Guid FolderId { get; }
     internal IntPtr Handle => new WindowInteropHelper(this).Handle;
-    internal IntPtr Host { get; private set; }
+    internal IntPtr Host => NativeHost.Host;
+    internal NativeFolderHost NativeHost { get; }
     internal Border Surface { get; }
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
     internal Thumb HeaderDivider { get; }
     internal Thumb ResizeGrip { get; }
     internal FolderRecord Record { get; private set; }
-    internal bool FrostedVisible => backdrop != null && WindowsDesktop.Attached(Handle, backdrop.Handle);
-    internal bool OwnsInputWindow(IntPtr window) => window == Handle || WindowsDesktop.IsChild(Handle, window)
-        || backdrop != null && window == backdrop.Handle;
+    internal bool FrostedVisible => NativeHost.FrostedAttached;
+    internal bool OwnsInputWindow(IntPtr window) => NativeHost.OwnsInputWindow(window);
     internal string FrostedUnavailableReason => !Record.Frosted ? ""
         : Runtime.Current.FrostedEnvironment.Reason.Length != 0 ? Runtime.Current.FrostedEnvironment.Reason
         : !FrostedVisible ? "当前环境无法显示毛玻璃" : "";
-    private FrostedBackdrop? backdrop;
-    private bool backdropFailed;
     private readonly Grid layout;
     private readonly Grid header;
     private readonly HeaderName title;
@@ -54,6 +52,10 @@ internal sealed class FolderHeader : Window
     internal FolderHeader(FolderSnapshot folder)
     {
         FolderId = folder.Folder.Id;
+        NativeHost = new NativeFolderHost(FolderId, new NativeFolderBridge(Dispatcher, () => Handle,
+            visible => { if (visible) Show(); else Hide(); },
+            () => { AllowDrop = false; AllowDrop = true; },
+            (message, wp, hwnd) => ForwardNativePointer(message, wp, hwnd), BackdropCaptureLost));
         Record = folder.Folder;
         Title = "Kage · " + Record.Name;
         WindowStyle = WindowStyle.None;
@@ -146,7 +148,7 @@ internal sealed class FolderHeader : Window
             // 内容点击当作名称点击。继续同一个正式输入入口，不重发 routed event。
             nativeNameHover = false; Mouse.Capture(null); e.Handled = true;
             if (e.ChangedButton is MouseButton.Left or MouseButton.Right)
-                BackdropInput(e.ChangedButton == MouseButton.Right ? 0x204u : 0x201u, IntPtr.Zero, backdrop?.Handle ?? Handle);
+                BackdropInput(e.ChangedButton == MouseButton.Right ? 0x204u : 0x201u, IntPtr.Zero, NativeHost.Host != IntPtr.Zero ? NativeHost.Host : Handle);
         };
         PreviewMouseDown += (_, e) =>
         {
@@ -170,12 +172,11 @@ internal sealed class FolderHeader : Window
         Menu(menu, "样式…", () => Runtime.Current.ShowAppearance(FolderId));
         Menu(menu, "设置", () => Runtime.Current.ShowSettings());
         ContextMenu = menu;
-        SourceInitialized += (_, _) => Attach();
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             if (!closed && !positioning && geometry != null) ApplyGeometry(geometry, previewingGeometry);
         });
-        Closed += async (_, _) => { closed = true; backdrop?.Dispose(); backdrop = null; Contents.Dispose(); await EndInteractionAsync(); };
+        Closed += async (_, _) => { closed = true; NativeHost.Dispose(); Contents.Dispose(); await EndInteractionAsync(); };
         Update(folder);
     }
 
@@ -353,6 +354,12 @@ internal sealed class FolderHeader : Window
         }
     }
 
+    private bool ForwardNativePointer(uint message, IntPtr wp, IntPtr hwnd)
+    {
+        BackdropInput(message, wp, hwnd);
+        return message == 0x200 && Mouse.Captured == title;
+    }
+
     internal void BackdropCaptureLost()
     {
         var resizing = nativeThumb != null;
@@ -370,39 +377,6 @@ internal sealed class FolderHeader : Window
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCapture")] private static extern IntPtr NativeCapture(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")] private static extern bool NativeRelease();
 
-    internal void Attach()
-    {
-        var previous = Host;
-        Host = WindowsDesktop.Attach(Handle);
-        // 先将清晰前景移回 Explorer，再释放旧背景，避免销毁其子 HWND。
-        if (backdrop != null && WindowsDesktop.Attached(Handle, backdrop.Handle))
-        {
-            Hide();
-            WindowsDesktop.SetParent(Handle, IntPtr.Zero);
-        }
-        backdrop?.Dispose(); backdrop = null;
-        backdropFailed = false;
-        if (Record.Frosted && Host != IntPtr.Zero && Runtime.Current.SupportsFrosted)
-        {
-            var candidate = FrostedBackdrop.TryCreate(Host);
-            if (candidate != null && candidate.Attach(this, Handle, FolderId)) { backdrop = candidate; Host = candidate.Handle; }
-            else
-            {
-                if (candidate != null) Host = WindowsDesktop.Attach(Handle);
-                if (candidate != null && WindowsDesktop.Attached(Handle, candidate.Handle))
-                { Hide(); WindowsDesktop.SetParent(Handle, IntPtr.Zero); }
-                candidate?.Dispose(); backdropFailed = true;
-            }
-        }
-        else backdropFailed = false;
-        if (Host != IntPtr.Zero && previous != Host)
-        {
-            // 重新挂接后通过 WPF 重新登记 OLE 接收，不重复订阅输入事件。
-            AllowDrop = false;
-            AllowDrop = true;
-        }
-    }
-
     internal void Update(FolderSnapshot folder)
     {
         Title = "Kage · " + folder.Folder.Name;
@@ -413,7 +387,7 @@ internal sealed class FolderHeader : Window
         Contents.Update(folder, displayScale);
     }
 
-    internal void ApplyGeometry(FolderSnapshot folder, bool preview = false)
+    internal void ApplyGeometry(FolderSnapshot folder, bool preview = false, NativeFolderRefresh refresh = NativeFolderRefresh.Geometry)
     {
         if (closed) return;
         geometry = folder;
@@ -436,36 +410,15 @@ internal sealed class FolderHeader : Window
         { HeaderPosition.Top => Record.Expanded ? "▴" : "▾", HeaderPosition.Bottom => Record.Expanded ? "▾" : "▴",
             HeaderPosition.Left => Record.Expanded ? "◂" : "▸", _ => Record.Expanded ? "▸" : "◂" };
         if (Handle == IntPtr.Zero) return;
-        if (!WindowsDesktop.Attached(Handle, Host) || backdrop != null && !WindowsDesktop.IsWindow(backdrop.DesktopHost)
-            || (!Record.Frosted || !Runtime.Current.SupportsFrosted) && backdrop != null
-            || Record.Frosted && Runtime.Current.SupportsFrosted && backdrop == null && !backdropFailed) Attach();
-        if (!folder.Visible || Host == IntPtr.Zero) { Hide(); backdrop?.Hide(); return; }
-        Show();
         positioning = true;
         try
         {
-            if (backdrop != null && !backdrop.Position(bounds.X, bounds.Y, bounds.Width, bounds.Height, displayScale, Record.FrostedStrength))
-                FallBackFromBackdrop();
-            if (!WindowsDesktop.Position(Handle, Host, bounds.X, bounds.Y, bounds.Width, bounds.Height))
-            {
-                FallBackFromBackdrop();
-                if (!WindowsDesktop.Position(Handle, Host, bounds.X, bounds.Y, bounds.Width, bounds.Height))
-                { Host = IntPtr.Zero; Hide(); }
-            }
+            NativeHost.Display(new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, Runtime.Current.SupportsFrosted), refresh);
         }
         finally { positioning = false; }
         // 预览复用已有内容和图标，只补偿窗口变换；结束会话后 Update 再读取目标 DPI 图标。
         if (scaleChanged && !preview) Contents.Update(folder, displayScale);
-    }
-
-    private void FallBackFromBackdrop()
-    {
-        Host = WindowsDesktop.Attach(Handle);
-        if (backdrop != null && WindowsDesktop.Attached(Handle, backdrop.Handle))
-        { Hide(); WindowsDesktop.SetParent(Handle, IntPtr.Zero); }
-        backdrop?.Dispose(); backdrop = null;
-        backdropFailed = Record.Frosted;
-        AllowDrop = false; AllowDrop = true;
     }
 
     internal void ApplyStyle(string value, double opacity)
@@ -478,10 +431,9 @@ internal sealed class FolderHeader : Window
     internal void RefreshFrostedEnvironment(FolderSnapshot? effective = null, bool recreateBackdrop = false)
     {
         // 只有系统通知／定时轮询重试能力；鼠标移动不会不断重建失败资源。
-        if (recreateBackdrop && backdrop != null) FallBackFromBackdrop();
-        backdropFailed = false;
         if (effective != null) ApplyStyle(effective.Folder.Color, effective.Folder.Opacity);
-        if ((effective ?? geometry) is { } current) ApplyGeometry(current, effective != null || previewingGeometry);
+        if ((effective ?? geometry) is { } current) ApplyGeometry(current, effective != null || previewingGeometry,
+            recreateBackdrop ? NativeFolderRefresh.Recreate : NativeFolderRefresh.Retry);
     }
 
     private HeaderPosition? arrangedDirection;

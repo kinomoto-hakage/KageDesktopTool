@@ -4,7 +4,7 @@
 
 **Blocked by:** 无，可立即开始。
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Publication:** published
 
@@ -46,3 +46,4 @@
 ## Comments
 
 2026-10-17：用户批准三票拆分与当前依赖后发布。`ready-for-agent` 表示可实施，不表示已经实现或验收通过。
+

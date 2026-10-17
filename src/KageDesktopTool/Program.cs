@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
         if (args.Contains("--frosted-strength-check")) return FrostedStrengthChecks.Run();
         if (args.Contains("--frosted-strength-controls-check")) return FrostedStrengthControlsChecks.Run();
         if (args.Contains("--frosted-system-check")) return FrostedSystemChecks.Run(args.Contains("--real-settings"), args.Contains("--real-energy"));

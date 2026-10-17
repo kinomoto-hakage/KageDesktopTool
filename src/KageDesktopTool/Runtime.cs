@@ -32,7 +32,7 @@ internal sealed class Runtime : IDisposable
     private readonly WindowsSelectionInput? selectionInput;
     internal Dictionary<Guid, FolderHeader> Headers { get; } = new();
     internal bool DesktopAvailable => WindowsDesktop.Host() != IntPtr.Zero
-        && Headers.Values.All(h => WindowsDesktop.Attached(h.Handle, h.Host));
+        && Headers.Values.All(h => h.NativeHost.Attached);
     internal string SessionStatus => (HotkeyRegistered ? "Ctrl+Alt+K 已启用。" : "Ctrl+Alt+K 注册失败，可能被占用；可从托盘创建。")
         + (DesktopAvailable ? "" : "\n桌面展示暂不可用，头部和展示部分等待恢复；内容及配置保留，可在设置中打开实际目录。");
     internal Window Controller { get; }
@@ -286,7 +286,7 @@ internal sealed class Runtime : IDisposable
             var displayed = appearance is { Interaction.Closed: false } && appearance.Interaction.FolderId == folder.Folder.Id
                 ? appearance.Interaction.Preview : folder;
             // Explorer 退出可销毁跨进程子窗口；失效 HWND 必须重建 WPF 窗口。
-            if (Headers.TryGetValue(folder.Folder.Id, out var lost) && !WindowsDesktop.IsWindow(lost.Handle))
+            if (Headers.TryGetValue(folder.Folder.Id, out var lost) && !lost.NativeHost.ForegroundValid)
             {
                 lost.Close();
                 Headers.Remove(folder.Folder.Id);
