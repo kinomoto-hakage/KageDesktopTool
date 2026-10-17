@@ -119,9 +119,13 @@ internal static class FrostedCombinedChecks
                     detachFailure.Dispose(); detachFailure = null;
                     await Wait(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable, "Explorer 新宿主恢复四个前景");
                     runtime.Render();
-                    Require(retainedNative.Finalized && !WindowsDesktop.IsWindow(retainedBackground)
-                        && !ReferenceEquals(runtime.Headers[previewId], retainedHeader),
-                        "Explorer销毁被保留旧前景后，运行时重建窗口并完成旧背景实查终结");
+                    var restoredHeader = runtime.Headers[previewId];
+                    var sameWindow = ReferenceEquals(restoredHeader, retainedHeader);
+                    File.AppendAllText(log, $"Explorer恢复原生实查：旧前景={retainedForeground}，有效={WindowsDesktop.IsWindow(retainedForeground)}，旧背景={retainedBackground}，有效={WindowsDesktop.IsWindow(retainedBackground)}，同一WPF={sameWindow}，旧宿主终结={retainedNative.Finalized}，背景槽={retainedNative.Background}，当前前景={restoredHeader.Handle}，父={WindowsDesktop.GetParent(restoredHeader.Handle)}，Explorer={WindowsDesktop.Host()}\n");
+                    Require(!WindowsDesktop.IsWindow(retainedBackground) && retainedNative.Background == IntPtr.Zero
+                        && (sameWindow ? retainedNative.ForegroundValid && retainedNative.ActualParent == WindowsDesktop.Host()
+                            : retainedNative.Finalized && restoredHeader.NativeHost.ForegroundValid),
+                        "Explorer恢复后按真实HWND决定保留有效前景或重建失效窗口，旧背景均安全释放");
                     Require(runtime.Headers.Count == 4 && runtime.Headers.Values.All(h => !h.FrostedVisible && WindowsDesktop.IsWindowVisible(h.Handle))
                         && runtime.Headers[previewId].Record is { Frosted: true, FrostedStrength: 25 }
                         && workspace.Snapshot.Folders.Single(f => f.Folder.Id == previewId).Folder.FrostedStrength == 100,
