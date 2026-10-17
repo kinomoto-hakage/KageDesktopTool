@@ -22,7 +22,7 @@ internal static class NativeFolderRetentionChecks
         session.Defer(() => runtime?.Dispose());
         session.Defer(() => failure?.Dispose());
         session.Defer(() => WindowsDesktop.keybd_event(0x1b, 0, 2, UIntPtr.Zero));
-        session.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
+        session.Defer(() => { ReleaseCapture(); mouse_event(4, 0, 0, 0, UIntPtr.Zero); });
         app.Startup += async (_, _) =>
         {
             try
@@ -75,6 +75,45 @@ internal static class NativeFolderRetentionChecks
                     Require(!WindowsDesktop.IsWindow(candidate) && native.FrostedAttached && other.Host == otherHost,
                         point + "：解除故障只释放候选自己的登记与共享引用，其他实例继续可用");
                 }
+                var retainedPoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
+                var retainedFeedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
+                SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && GetCapture() == native.Host, "单纯保留未获得真实背景捕获");
+                SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y + 12); await Task.Delay(120);
+                failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
+                var retainedCaptureWindow = native.Background;
+                native.Display(intent with { EffectsAllowed = false });
+                File.AppendAllText(log, $"单纯保留捕获实查：背景={retainedCaptureWindow}，前景={foreground}，GetCapture={GetCapture()}\n");
+                Require(GetCapture() != retainedCaptureWindow && GetCapture() != foreground,
+                    "单纯隐藏保留后立即释放本Folder原生捕获，不等待销毁或鼠标松开");
+                mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "单纯保留后的布局交互未结束");
+                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == retainedFeedback + 1,
+                    "隐藏保留与实际ReleaseCapture的同步重入只完成一次布局");
+                var otherExpanded = other.Record.Expanded;
+                var otherPoint = await DesktopCheckSession.InputPointAsync(runtime, other, other.ExpandButton,
+                    new Point(other.ExpandButton.ActualWidth / 2, other.ExpandButton.ActualHeight / 2));
+                SetCursorPos((int)otherPoint.X, (int)otherPoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                await DesktopCheckSession.WaitAsync(() => other.Record.Expanded != otherExpanded, "另一Folder被保留捕获阻塞了真实点击");
+                otherPoint = await DesktopCheckSession.InputPointAsync(runtime, other, other.ExpandButton,
+                    new Point(other.ExpandButton.ActualWidth / 2, other.ExpandButton.ActualHeight / 2));
+                SetCursorPos((int)otherPoint.X, (int)otherPoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                await DesktopCheckSession.WaitAsync(() => other.Record.Expanded == otherExpanded, "另一Folder真实点击未恢复原展开状态");
+                Require(native.Retained && native.Background == retainedCaptureWindow, "保留期间其他Folder可以真实操作，唯一背景仍未替换");
+                SetCapture(foreground);
+                Require(GetCapture() == foreground, "真实SetCapture已将捕获赋给仍有效的隐藏前景");
+                native.Display(intent, NativeFolderRefresh.Retry);
+                Require(GetCapture() != foreground, "保留重试也释放借用前景的实际捕获");
+                var foreignCapture = new System.Windows.Interop.WindowInteropHelper(runtime.Controller).Handle;
+                SetCapture(foreignCapture);
+                Require(GetCapture() == foreignCapture, "真实SetCapture已将捕获赋给Controller");
+                native.Display(intent, NativeFolderRefresh.Retry);
+                Require(GetCapture() == foreignCapture, "重复保留不释放Controller或其他Folder的实际捕获");
+                ReleaseCapture();
+                failure.Dispose(); failure = null; runtime.RefreshFrostedEnvironment();
+                item = workspace.Snapshot.Folders.First(); bounds = FolderGeometry.For(item.Folder, item.DisplayScale);
+                intent = intent with { X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height };
+                Require(native.FrostedAttached && !WindowsDesktop.IsWindow(retainedCaptureWindow), "原Folder恢复后释放保留背景并重新可捕获");
                 var capturePoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var beforeClose = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
                 SetCursorPos((int)capturePoint.X, (int)capturePoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
@@ -230,4 +269,6 @@ internal static class NativeFolderRetentionChecks
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] private static extern IntPtr GetCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SetCapture(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
 }

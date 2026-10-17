@@ -140,6 +140,9 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
                 retained = true;
                 bridge.SetVisible(false); released.Hide();
                 bridge.CaptureLost();
+                // 隐藏窗口不会自动归还捕获；先清本交互，再仅释放本Folder拥有的真实捕获。
+                var capture = GetCapture();
+                if (capture == released.Handle || capture == Foreground || WindowsDesktop.IsChild(Foreground, capture)) ReleaseCapture();
                 return false;
             }
             retained = false;
@@ -174,6 +177,8 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
     [DllImport("ole32.dll")] private static extern int RevokeDragDrop(IntPtr hwnd);
     [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
     [DllImport("ole32.dll")] private static extern void OleUninitialize();
+    [DllImport("user32.dll")] private static extern IntPtr GetCapture();
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
 
     [ComVisible(true), Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IBackdropDropTarget

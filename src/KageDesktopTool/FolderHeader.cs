@@ -223,6 +223,7 @@ internal sealed class FolderHeader : Window
     // 会话轨迹检查与真实鼠标事件使用同一个入口。
     internal void BeginHeaderDrag(Point point)
     {
+        if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         interaction = runtime.BeginInteraction(FolderId);
         interaction?.BeginDrag((int)Math.Round(point.X), (int)Math.Round(point.Y));
     }
@@ -270,6 +271,7 @@ internal sealed class FolderHeader : Window
 
     private void BeginResize()
     {
+        if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         interaction = runtime.BeginInteraction(FolderId);
         WindowsDesktop.GetCursorPos(out var cursor);
         resizePoint = new Point(cursor.X, cursor.Y);
@@ -294,7 +296,7 @@ internal sealed class FolderHeader : Window
     // 处理初次按下。之后仍使用既有 WPF 鼠标捕获，不产生人工 routed event。
     internal void BackdropInput(uint message, IntPtr wp, IntPtr nativeHandle)
     {
-        if (closed || !runtime.Owns(this)) return;
+        if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         WindowsDesktop.GetCursorPos(out var cursor);
         var screen = new Point(cursor.X, cursor.Y);
         var hit = InputHitTest(PointFromScreen(screen)) as DependencyObject;
