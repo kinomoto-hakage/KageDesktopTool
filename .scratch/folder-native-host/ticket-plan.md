@@ -97,3 +97,5 @@ Tickets: published
 ## 实施进展
 
 2026-10-17：01 已 resolved，生产宿主提交 `5e2189e`，完整分组受测代码 `ea18796`，最终产品提交 `1bb2806`；14 项真实宿主回归、额外确定性环境恢复、最终一行恢复修改的四项针对回归、最终 CI 和构建通过。详见[01 验收记录](../../docs/verification/folder-native-host-01.md)。当前 frontier 为 02；03 继续等待 02，父规格尚未完成。
+
+2026-10-17：02 已 resolved，生产提交 `c4e9ad6`，最终检查夹具提交 `b17469f`；实例定向的九条中途失败、真实降级／隐藏／恢复、草稿、动态物理像素、逐故障真实 OLE、捕获结束与 Esc，以及完整 15 项宿主回归和最终 CI／构建通过。四份 Passed 运行与两份完整包已保全到主区 `native-host-02-archive`。详见[02 验收记录](../../docs/verification/folder-native-host-02.md)。当前 frontier 为 03；双重脱离失败的保留与完整终结仍待交付，父规格尚未完成。
