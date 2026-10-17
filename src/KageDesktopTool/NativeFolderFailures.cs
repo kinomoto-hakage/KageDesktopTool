@@ -7,7 +7,7 @@ namespace Kage.Desktop;
 internal enum NativeFolderFailure
 {
     BeforeCreate, AfterWindow, AfterSource, AttachForeground, OleInitialize, RegisterDrop,
-    PositionBackground, PositionForeground, PositionFallback
+    PositionBackground, PositionForeground, PositionFallback, AttachExplorer, DetachForeground
 }
 
 // 只拒绝指定宿主的一步；实际 HWND 查询、资源释放和其他 Folder 仍走 Windows。

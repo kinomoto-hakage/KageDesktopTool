@@ -4,7 +4,7 @@
 
 **Blocked by:** 02：原生中途失败的降级与恢复。
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Publication:** published
 

@@ -63,6 +63,24 @@ internal static class FrostedLifecycleChecks
                 Check(runtime.Headers.Values.All(h => h.FrostedVisible), "四向多个真实毛玻璃背景同时显示");
                 Check(runtime.Headers.Values.Select(h => h.Host).Distinct().Count() == 4, "逐 Folder 使用独立原生背景 HWND");
                 Bounds();
+                foreach (var snapshot in workspace.Snapshot.Folders)
+                {
+                    var h = runtime.Headers[snapshot.Folder.Id]; var bounds = FolderGeometry.For(h.Record, snapshot.DisplayScale);
+                    var oldBackground = h.NativeHost.Background;
+                    var display = new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, snapshot.DisplayScale,
+                        true, true, h.Record.FrostedStrength, false);
+                    using (NativeFolderFailures.Inject(h.NativeHost, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground))
+                    {
+                        h.NativeHost.Display(display);
+                        Check(h.NativeHost.Retained && WindowsDesktop.Attached(h.Handle, oldBackground)
+                            && !WindowsDesktop.IsWindowVisible(oldBackground) && !WindowsDesktop.IsWindowVisible(h.Handle),
+                            h.Record.HeaderPosition + "：四向强度独立实例实际隐藏并安全保留");
+                    }
+                    h.NativeHost.Display(display with { EffectsAllowed = true }, NativeFolderRefresh.Retry);
+                    Check(!WindowsDesktop.IsWindow(oldBackground) && h.FrostedVisible,
+                        h.Record.HeaderPosition + "：保留背景释放后恢复原强度与方向");
+                }
+                Bounds();
                 if (draggingOnly)
                 {
                     await Sample("开启-拖动", false, true);

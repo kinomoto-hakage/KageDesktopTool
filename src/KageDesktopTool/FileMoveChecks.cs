@@ -112,18 +112,26 @@ internal static class FileMoveChecks
                         NativeFolderFailure.AfterSource, NativeFolderFailure.AttachForeground, NativeFolderFailure.OleInitialize,
                         NativeFolderFailure.RegisterDrop, NativeFolderFailure.PositionBackground, NativeFolderFailure.PositionForeground }
                         .Select(p => new[] { p })
-                        .Append([NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback]))
+                        .Append([NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback])
+                        .Append([NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground])
+                        .Append([NativeFolderFailure.OleInitialize, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground])
+                        .Append([NativeFolderFailure.RegisterDrop, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground]))
                     {
                         var name = "原生失败-" + string.Join("-", points) + ".bin";
                         var entry = workspace.Snapshot.Folders.First(f => f.Folder.Id == first.FolderId);
                         var geometry = FolderGeometry.For(entry.Folder, entry.DisplayScale);
                         var display = new NativeFolderDisplay(geometry.X, geometry.Y, geometry.Width, geometry.Height,
                             entry.DisplayScale, true, true, entry.Folder.FrostedStrength, true);
+                        var retained = points.Contains(NativeFolderFailure.DetachForeground);
+                        if (retained && points.Length > 2) first.NativeHost.Display(display with { Frosted = false });
                         using (var failure = NativeFolderFailures.Inject(first.NativeHost, points))
                         {
-                            first.NativeHost.Display(display, NativeFolderRefresh.Recreate);
+                            first.NativeHost.Display(retained && points.Length == 2 ? display with { EffectsAllowed = false } : display,
+                                retained && points.Length > 2 ? NativeFolderRefresh.Geometry : NativeFolderRefresh.Recreate);
                             Check(failure.Hits >= points.Length && first.NativeHost.ForegroundValid && !first.FrostedVisible,
                                 name + "：真实 OLE 输入前先触发指定失败与安全降级");
+                            if (retained) Check(first.NativeHost.Retained && WindowsDesktop.Attached(first.Handle, first.NativeHost.Background),
+                                name + "：前景真实仍挂接在安全保留背景上");
                         }
                         runtime.RefreshFrostedEnvironment();
                         await DesktopCheckSession.WaitAsync(() => first.FrostedVisible, "指定原生失败解除后 OLE 背景未恢复");

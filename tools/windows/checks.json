@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result"],
   "checks": [
+    { "name": "native-host-retention", "arguments": ["--native-host-retention-check"], "suites": ["release", "native-host", "native-failure"], "interactive": true, "changesSystem": false },
     { "name": "native-host-failure", "arguments": ["--native-host-failure-check"], "suites": ["release", "native-host", "native-failure"], "interactive": true, "changesSystem": false },
     { "name": "native-host-failure-ole", "arguments": ["--native-host-failure-ole-check"], "suites": ["release", "native-failure"], "interactive": true, "changesSystem": false },
     { "name": "native-host", "arguments": ["--native-host-check"], "suites": ["release", "native-host"], "interactive": true, "changesSystem": false },
