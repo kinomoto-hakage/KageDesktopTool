@@ -12,6 +12,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--desktop-gestures-protocol-check")) return DesktopGestureProtocolChecks.Run();
+        if (args.Contains("--desktop-gestures-check")) return DesktopGestureWindowsChecks.Run();
         if (args.Contains("--effective-display-transition-check")) return EffectiveDisplayTransitionChecks.Run();
         if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
         if (args.Contains("--native-host-retention-check")) return NativeFolderRetentionChecks.Run();

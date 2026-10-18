@@ -18,15 +18,24 @@ internal sealed class DesktopCheckSession : IDisposable
     private readonly Stack<Func<Task>> restore = new();
     private bool desktopShown;
     internal string DirectoryPath { get; }
+    internal IDesktopCheckGestures Input { get; }
 
-    internal DesktopCheckSession(string name)
+    internal DesktopCheckSession(string name, IDesktopInputAdapter? inputAdapter = null, Action<string>? inputDiagnostic = null)
     {
         if (name.Length == 0 || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
             throw new ArgumentException("隔离检查名称只能使用字母、数字和连字符。", nameof(name));
         DirectoryPath = Path.Combine(Path.GetTempPath(), "Kage-" + name + "-" + Guid.NewGuid().ToString("N"));
         if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new InvalidOperationException("无法保存鼠标原位置。");
         Directory.CreateDirectory(DirectoryPath);
-        Defer(() => { if (!SetCursorPos(cursor.X, cursor.Y)) throw new InvalidOperationException("恢复鼠标位置失败。"); });
+        var adapter = inputAdapter ?? new WindowsDesktopInputAdapter();
+        Input = new DesktopCheckGestures(adapter, inputDiagnostic ?? (detail =>
+        {
+            var directory = EvidenceFor("desktop-input");
+            var prefix = Path.Combine(directory, "gesture-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(prefix + ".txt", detail);
+            SaveScreenshot(prefix + ".png");
+        }));
+        Defer(() => adapter.Move(new Point(cursor.X, cursor.Y)));
         Defer(() => { if (desktopShown) FileMoveChecks.DesktopVisibility(false); });
     }
 
@@ -51,6 +60,9 @@ internal sealed class DesktopCheckSession : IDisposable
     internal async Task RestoreAsync()
     {
         var errors = new List<Exception>();
+        // 输入责任优先于场景恢复，不依赖普通恢复栈的登记顺序。
+        try { await Input.RestoreAsync(); }
+        catch (Exception error) { errors.Add(error); }
         while (restore.TryPop(out var action))
         {
             try { await action(); }
@@ -79,7 +91,11 @@ internal sealed class DesktopCheckSession : IDisposable
             stable = ready && previous == point ? stable + 1 : 0;
             previous = point; await Task.Delay(50);
         }
-        if (stable < 3) throw new InvalidOperationException("真实输入目标未稳定，或仍有活动手势／窗口遮挡。");
+        if (stable < 3)
+        {
+            var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+            throw new InvalidOperationException($"真实输入目标未稳定，或仍有活动手势／窗口遮挡：Folder={header.Record.Id}；控件={element.GetType().Name}/{element.Name}；落点={point}；命中={hit}；根={GetAncestor(hit, 2)}；控件可见={element.IsVisible}；布局交互={runtime.Interacting}；内容输入={runtime.ContentInputActive}。");
+        }
         return point;
     }
 
@@ -108,7 +124,7 @@ internal sealed class DesktopCheckSession : IDisposable
         SaveScreenshot(path);
     }
 
-    internal static async Task<Point> InputPointAsync(Runtime runtime, Window window, FrameworkElement element, Point offset)
+    internal static async Task<Point> InputPointAsync(Runtime? runtime, Window window, FrameworkElement element, Point offset)
     {
         var handle = new WindowInteropHelper(window).Handle;
         var stable = 0; Point? previous = null; var point = new Point();
@@ -117,7 +133,7 @@ internal sealed class DesktopCheckSession : IDisposable
             await element.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             element.BringIntoView(); element.UpdateLayout(); point = element.PointToScreen(offset);
             var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
-            var ready = !runtime.Interacting && !runtime.ContentInputActive && GetAncestor(hit, 2) == handle;
+            var ready = runtime?.Interacting != true && runtime?.ContentInputActive != true && GetAncestor(hit, 2) == handle;
             stable = ready && previous == point ? stable + 1 : 0;
             previous = point; await Task.Delay(50);
         }
@@ -125,8 +141,10 @@ internal sealed class DesktopCheckSession : IDisposable
         {
             var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
             var visualSource = PresentationSource.FromVisual(element) as HwndSource;
-            SaveScreenshot(Path.Combine(EvidenceFor("desktop-input"), "window-input-failure.png"));
-            throw new InvalidOperationException($"样式窗口真实输入目标未稳定或被遮挡：目标={handle}，落点={point}，命中={hit}，根={GetAncestor(hit, 2)}，控件源={visualSource?.Handle}，控件大小={element.ActualWidth}x{element.ActualHeight}，控件可见={element.IsVisible}，窗口可见={window.IsVisible}，布局交互={runtime.Interacting}，内容输入={runtime.ContentInputActive}。");
+            var failure = new InvalidOperationException($"样式窗口真实输入目标未稳定或被遮挡：目标={handle}，落点={point}，命中={hit}，根={GetAncestor(hit, 2)}，控件源={visualSource?.Handle}，控件大小={element.ActualWidth}x{element.ActualHeight}，控件可见={element.IsVisible}，窗口可见={window.IsVisible}，布局交互={runtime?.Interacting}，内容输入={runtime?.ContentInputActive}。");
+            try { SaveScreenshot(Path.Combine(EvidenceFor("desktop-input"), "window-input-failure.png")); }
+            catch (Exception diagnostic) { throw new AggregateException("真实目标准备失败，截图诊断也失败。", failure, diagnostic); }
+            throw failure;
         }
         return point;
     }
@@ -186,6 +204,9 @@ internal sealed class DesktopCheckSession : IDisposable
     {
         try
         {
+            // 输入的有界异步清理必须由仍存活的 UI await；不能在消息循环结束后同步等待它。
+            if (Input.HasPendingInput)
+                throw new InvalidOperationException("检查会话仍有未确认释放的输入。须在 UI 存活时 await RestoreAsync；Dispose 不重试或丢弃责任。");
             if (restore.Count != 0) RestoreAsync().GetAwaiter().GetResult();
         }
         finally
@@ -198,7 +219,6 @@ internal sealed class DesktopCheckSession : IDisposable
         }
     }
 
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     private delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
