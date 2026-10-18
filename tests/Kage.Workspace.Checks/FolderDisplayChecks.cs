@@ -29,10 +29,11 @@ internal static class FolderDisplayChecks
             "单次预览不重新枚举真实目录");
         await workspace.RefreshAsync([new(0, 0, 1800, 1200)]);
         display.Refresh();
-        Require(target.Last is { RefreshContents: true, Preview: true } && target.Last.State.Folder.Color == "#123456"
+        Require(target.Last is { RefreshContents: true, Source: FolderDisplaySource.Appearance } && target.Last.State.Folder.Color == "#123456"
             && target.Last.State.FileCount == 1 && target.Last.State.Entries.Single().Name == "新增.txt"
             && workspace.Snapshot.Folders.Single().Folder.Color != "#123456",
             "完整刷新仍显示有效草稿和真实新增内容，不提前保存");
+        Require(!target.Last.Preview, "完整刷新即使来自草稿也保留原有目标 DPI 图标刷新策略");
     }
 
     internal static async Task Transactions()
