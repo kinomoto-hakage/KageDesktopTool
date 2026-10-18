@@ -121,7 +121,13 @@ internal sealed class DesktopCheckSession : IDisposable
             stable = ready && previous == point ? stable + 1 : 0;
             previous = point; await Task.Delay(50);
         }
-        if (stable < 3) throw new InvalidOperationException("样式窗口真实输入目标未稳定或被遮挡。");
+        if (stable < 3)
+        {
+            var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+            var visualSource = PresentationSource.FromVisual(element) as HwndSource;
+            SaveScreenshot(Path.Combine(EvidenceFor("desktop-input"), "window-input-failure.png"));
+            throw new InvalidOperationException($"样式窗口真实输入目标未稳定或被遮挡：目标={handle}，落点={point}，命中={hit}，根={GetAncestor(hit, 2)}，控件源={visualSource?.Handle}，控件大小={element.ActualWidth}x{element.ActualHeight}，控件可见={element.IsVisible}，窗口可见={window.IsVisible}，布局交互={runtime.Interacting}，内容输入={runtime.ContentInputActive}。");
+        }
         return point;
     }
 
