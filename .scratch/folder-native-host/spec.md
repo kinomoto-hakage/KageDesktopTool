@@ -1,10 +1,10 @@
 # 桌面 Folder 原生宿主深化规格
 
-Status: claimed
+Status: resolved
 Publication: published
 Test-seam-review: approved
-Implementation: in-progress
-Tickets: published
+Implementation: complete
+Tickets: resolved
 
 日期：2026-10-17
 
@@ -206,3 +206,5 @@ Q4 已批准定向原生失败验证，Q6 已确认最终 interface 与真实验
 ## 实施进展
 
 2026-10-17：已按 `implement-spec` 建立集成分支 `codex/folder-native-host`。01 已合入并 resolved，验收见 [01 记录](../../docs/verification/folder-native-host-01.md)；02 已 claim，正在完成固定提交的真实故障与既有行为回归；03 等待 02 完成。本规格尚未完成，最终状态以三票验收和集成审查为准。
+
+2026-10-18：三票均已实现、验收并合入集成分支。以 `d502691` 为固定基点对 `d0f1f58` 完成独立双轴审查，Standards 与 Spec 均为 0 项发现；本规格现已 resolved。完整覆盖、真实 Windows 证据与硬件限制见 [03 验收](../../docs/verification/folder-native-host-03.md)，最终交付及审查见[集成收尾记录](../../docs/verification/folder-native-host-final.md)。三份实施 worktree 已清理，受测完整包与原始记录保存在主工作区归档。

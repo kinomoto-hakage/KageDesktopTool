@@ -1,9 +1,9 @@
 # 桌面 Folder 原生宿主深化：票据计划
 
-Status: approved
+Status: resolved
 Approval: approved
 Publication: published
-Tickets: published
+Tickets: resolved
 
 日期：2026-10-17
 
@@ -100,3 +100,5 @@ Tickets: published
 
 2026-10-17：02 已 resolved，生产提交 `c4e9ad6`，最终检查夹具提交 `b17469f`；实例定向的九条中途失败、真实降级／隐藏／恢复、草稿、动态物理像素、逐故障真实 OLE、捕获结束与 Esc，以及完整 15 项宿主回归和最终 CI／构建通过。四份 Passed 运行与两份完整包已保全到主区 `native-host-02-archive`。详见[02 验收记录](../../docs/verification/folder-native-host-02.md)。当前 frontier 为 03；双重脱离失败的保留与完整终结仍待交付，父规格尚未完成。
 2026-10-17：03已resolved，产品提交`a3cfb72`、`19bd7b1`，最终组合检查提交`07f897e`。双脱离失败的唯一保留、候选OLE失败前景保护、捕获归还、原窗口/交互身份、移出集合后保活、单Close与全部关闭后同步终结均交付。四条真实red→green、完整16项宿主回归、最终8项针对回归与12条故障后真实OLE、真实system三项及CI/构建通过。三包和原始运行已保全到主区native-host-03-archive。详见[03验收与72条故事/故障矩阵索引](../../docs/verification/folder-native-host-03.md)。三票均已resolved；父规格保持claimed，等待主代理集成双轴审查收尾。
+
+2026-10-18：集成双轴审查完成，Standards 0 项、Spec 0 项发现，父规格现已 resolved。当前 frontier 为空，全部票据已完成；三份实施 worktree 已清理，主工作区保留原始验收记录与确切完整包。见[最终交付与审查](../../docs/verification/folder-native-host-final.md)。
