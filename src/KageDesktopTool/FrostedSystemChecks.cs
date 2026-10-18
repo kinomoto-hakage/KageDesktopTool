@@ -50,6 +50,7 @@ internal static class FrostedSystemChecks
                 var saved = workspace.Snapshot.Folders.Single().Folder;
                 if (realSettings || realEnergy)
                 {
+                    session.ShowDesktop();
                     runtime = new Runtime(workspace);
                     if (realEnergy) await RealEnergy(runtime, id, evidence, log);
                     else await RealSettings(runtime, id, evidence, log);
