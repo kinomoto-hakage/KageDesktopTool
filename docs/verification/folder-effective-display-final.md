@@ -21,12 +21,20 @@
 最终受测程序位于主工作区：
 
 ```text
-.scratch/check-runs/effective-display-03-archive/build-ff97c426aee946609d20505777855520/Release/net10.0-windows10.0.19041.0/win-x64/KageDesktopTool.exe
+D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-03-archive\build-ff97c426aee946609d20505777855520\Release\net10.0-windows10.0.19041.0\win-x64\KageDesktopTool.exe
 EXE SHA256: 17E9D84F341E2CCBB2FFFC95345B46CABF338FF595354CBD9CFA239AFBA1004F
 完整包 SHA256: D25CC6B12867534BC34A894C58CED5B59BEC1363EC74E23B23EB359D68B2622A
 ```
 
 所有检查进程已退出，鼠标、桌面、隔离资源、系统设置与 Explorer 现场均已恢复。最后日志确认透明注册值 1／实际 True、高对比 False、EnergySaver 0。真实环境为 Windows 11 x64、单屏 2560×1600／工作区 2560×1528、150%；多屏、混合 DPI、物理拔屏、主屏／实际缩放／分辨率切换、HDR、其他 Windows 和壁纸宿主组合未实测。
+
+清理前再次逐文件核对三套源／归档 SHA256：共 3,025 个文件、8 个完整包、38 份原 run 和 60 次 attempt，全部摘要相符。每个原 run 均能映射到归档包，重新计算的完整包／EXE／catalog 摘要与原记录一致；全部历史检查进程身份核对为已退出，无受测包或执行器仍在运行。复核记录保存在主工作区 `.scratch/check-runs/effective-display-cleanup-verification.json`。
+
+三条实施分支均已完整合入集成分支，Git worktree 注册与 `codex/effective-display-01/02/03` 临时分支已移除；`codex/folder-effective-display` 与原 `codex/folder-native-host` 保留。三个实施目录均已完全移除，`git worktree list` 仅剩主工作区。主工作区归档及所有原始包／运行证据继续保留。清理后再次核验上列最终 EXE、完整包及清单，摘要仍分别为 `17E9D84F…1004F`、`D25CC6B1…2622A` 与 `E75C2D28…A2E74`。
+
+03 删除时曾仅余空目录：只读句柄核对发现 Explorer PID `4568` 继承了此前 `frosted-combined` 检查 PID `23616` 的工作目录。为释放本任务遗留资源，先确认可恢复窗口仅“此电脑”和主树 `.scratch`，没有03目录窗口；再从主工作区沿既有 `verify-release.ps1 -OnlyCheck frosted-desktop-recovery` 协议运行上列最终归档包。该协议保存／恢复目录窗口、拒绝未完成文件操作，且执行器将受测进程工作目录设为主工作区；没有直接结束未知进程。
+
+本次新运行 `.scratch/check-runs/20261018T134522-eb361fb8/run.json` 为 Passed／ExitCode 0，受测记录提交为 `696e4c4965cc98e7b169c62ae5469e221b88e6a7`，当时仅本交付文档有未提交修改；受测二进制仍为 `b00d3d5` 完整包，生产显示源码仍与 `29789e5` 相同。新记录保留确切 EXE／包／清单摘要、PID `36896`、启动时刻与独立证据，未改写历史 run。日志确认重启后的真实输入、托盘及双向 OLE 字节通过；结束后再次读取 Shell 窗口，原“此电脑”和 `.scratch` 均已恢复，无检查／执行器进程。随后严格解析验证03空目录位于主树 `.scratch/worktrees/` 下并成功删除，三个目录均确认不存在。
 
 ## 审查范围
 
