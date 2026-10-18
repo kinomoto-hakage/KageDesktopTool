@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Kage.Workspace;
@@ -22,7 +21,6 @@ internal static class FrostedStrengthChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; Window? background = null; var exit = 1;
         session.Defer(() => background?.Close()); session.Defer(() => runtime?.Dispose());
-        session.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -102,13 +100,9 @@ internal static class FrostedStrengthChecks
                 await Click(dialog.ApplyButton);
                 Require(workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75
                     && workspace.Snapshot.Folders.Last().Folder == records[1], "真实重试整体保存目标强度且其他 Folder 不受影响");
-                var toggle = await DesktopCheckSession.InputPointAsync(runtime, header, header.ExpandButton,
-                    new Point(header.ExpandButton.ActualWidth / 2, header.ExpandButton.ActualHeight / 2));
-                await ClickAt(toggle);
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
                 Require(!header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实折叠后头部保留已保存 75% 强度");
-                toggle = await DesktopCheckSession.InputPointAsync(runtime, header, header.ExpandButton,
-                    new Point(header.ExpandButton.ActualWidth / 2, header.ExpandButton.ActualHeight / 2));
-                await ClickAt(toggle);
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
                 Require(header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实展开后头部和展示部分继续统一 75% 强度");
                 dialog = ShowStyle(); Require(dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
                 await DragSlider(dialog.FrostedStrength, 25); Key(0x73, alt: true); await Task.Delay(300);
@@ -153,25 +147,8 @@ internal static class FrostedStrengthChecks
                     var result = runtime.CreateAppearance(id)!; result.WindowStartupLocation = WindowStartupLocation.Manual;
                     result.Left = area.X / area.Scale + 20; result.Top = area.Y / area.Scale + 20; result.Show(); result.Activate(); return result;
                 }
-                async Task Click(FrameworkElement element)
-                {
-                    var point = await DesktopCheckSession.InputPointAsync(runtime, dialog, element,
-                        new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-                    await ClickAt(point);
-                }
-                async Task DragSlider(Slider slider, int value)
-                {
-                    slider.UpdateLayout();
-                    var track = (Track)slider.Template.FindName("PART_Track", slider); var thumb = track.Thumb;
-                    var end = await DesktopCheckSession.InputPointAsync(runtime, dialog, track,
-                        new Point(thumb.ActualWidth / 2 + (track.ActualWidth - thumb.ActualWidth) * value / 100.0, track.ActualHeight / 2));
-                    // 最后确认当前 Thumb 的真实命中，避免布局或遮挡变化时误按其他窗口。
-                    var start = await DesktopCheckSession.InputPointAsync(runtime, dialog, thumb,
-                        new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2));
-                    SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                    for (var step = 1; step <= 8; step++) { SetCursorPos((int)Math.Round(start.X + (end.X - start.X) * step / 8), (int)Math.Round(end.Y)); await Task.Delay(25); }
-                    mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(250);
-                }
+                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
+                Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
             finally
@@ -185,11 +162,6 @@ internal static class FrostedStrengthChecks
         void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
     }
 
-    private static async Task ClickAt(Point point)
-    {
-        SetCursorPos((int)point.X, (int)point.Y); await Task.Delay(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-        mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(200);
-    }
     private static double Deviation(int x, int y, int width)
     {
         using var bitmap = new System.Drawing.Bitmap(width, 1); using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.CopyFromScreen(x, y, 0, 0, bitmap.Size);
@@ -202,8 +174,6 @@ internal static class FrostedStrengthChecks
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     private sealed class FaultStore(IWorkspaceStore inner) : IWorkspaceStore
     { internal bool FailNext; public StateRead Read() => inner.Read(); public void Save(WorkspaceState state) { if (FailNext) { FailNext = false; throw new IOException("指定强度保存故障"); } inner.Save(state); } public void RestoreBackup() => inner.RestoreBackup(); }
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] private static extern int GetGuiResources(IntPtr process, uint flags);
 }
