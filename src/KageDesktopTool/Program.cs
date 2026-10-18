@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--effective-display-transition-check")) return EffectiveDisplayTransitionChecks.Run();
         if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
         if (args.Contains("--native-host-retention-check")) return NativeFolderRetentionChecks.Run();
         if (args.Contains("--native-host-failure-check")) return NativeFolderFailureChecks.Run();

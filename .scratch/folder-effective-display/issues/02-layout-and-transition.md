@@ -4,7 +4,7 @@
 
 **Blocked by:** 01：统一正式／样式预览与内容刷新。
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Publication:** published
 

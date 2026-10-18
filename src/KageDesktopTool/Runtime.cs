@@ -180,13 +180,7 @@ internal sealed class Runtime : IDisposable
         }
         catch { FrostedEnvironment = new FrostedEnvironment(Available: false); }
         // 效果刷新独立于目录、布局和输入刷新，保留最近显示的有效草稿／拖动几何。
-        foreach (var header in Headers.Values)
-        {
-            if (appearance is { Interaction.Closed: false } && appearance.Interaction.FolderId == header.FolderId
-                && Workspace.Snapshot.Folders.Any(folder => folder.Folder.Id == header.FolderId))
-                header.RefreshFrostedEnvironment(appearance.Interaction.Preview, recreateBackdrop);
-            else header.RefreshFrostedEnvironment(recreateBackdrop: recreateBackdrop);
-        }
+        foreach (var header in Headers.Values) header.Display.RefreshEnvironment(recreateBackdrop);
         appearance?.RefreshFrostedStatus();
     }
 
@@ -430,9 +424,14 @@ internal sealed class Runtime : IDisposable
 
     internal void Preview(LayoutInteraction interaction)
     {
+        if (!ReferenceEquals(CurrentLayoutForDisplay, interaction)) return;
         foreach (var folder in interaction.Folders)
-            if (Headers.TryGetValue(folder.Folder.Id, out var header) && header.Record != folder.Folder) header.ApplyGeometry(folder, preview: true);
+            if (Headers.TryGetValue(folder.Folder.Id, out var header) && header.Record != folder.Folder) header.Display.Preview();
     }
+
+    // 当前会话与原始拥有窗口由运行时裁定；其他显示目标并不要求等于 owner。
+    internal LayoutInteraction? CurrentLayoutForDisplay => activeInteraction != null
+        && interactionOwner != null && Owns(interactionOwner) ? activeInteraction : null;
 
     internal async Task CommitInteractionAsync(LayoutInteraction interaction)
     {

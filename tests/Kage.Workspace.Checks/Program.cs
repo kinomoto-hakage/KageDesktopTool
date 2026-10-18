@@ -24,6 +24,7 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
     ("有效显示工作区事务和多目标独立", FolderDisplayChecks.Transactions),
+    ("有效显示布局与环境来源", FolderDisplayChecks.LayoutAndEnvironment),
     ("尺寸受阻保留位置与立即反向", ResizeBoundaryChecks.ScreenAndFolders),
     ("尺寸四边分隔线受阻与 DPI 外缘", ResizeBoundaryChecks.DividerEdges),
     ("快捷方式显示名称保留实际类型", ContentViewChecks.ShortcutNames),

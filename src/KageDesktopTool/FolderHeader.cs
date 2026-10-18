@@ -40,9 +40,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private LayoutInteraction? interaction;
     private bool closed;
     private double displayScale = 1;
-    private FolderSnapshot? geometry;
     private bool positioning;
-    private bool previewingGeometry;
     private Point? resizePoint;
     private Thumb? nativeThumb;
     private Button? nativeButton;
@@ -177,7 +175,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         ContextMenu = menu;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            if (!closed && !positioning && geometry != null) ApplyGeometry(geometry, previewingGeometry);
+            if (!closed && !positioning) Display?.ReprojectDpi();
         });
         Closed += async (_, _) =>
         {
@@ -187,7 +185,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             await EndInteractionAsync();
         };
         Display = new FolderDisplay(runtime.Workspace, FolderId, () => runtime.CurrentAppearance,
-            this, Dispatcher.VerifyAccess);
+            this, Dispatcher.VerifyAccess, () => runtime.CurrentLayoutForDisplay);
         Display.Refresh();
     }
 
@@ -403,7 +401,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         if (closed) return;
         var folder = application.State;
         ApplyStyle(folder.Folder.Color, folder.Folder.Opacity);
-        ApplyGeometry(folder, application.Preview, updateContentsOnScale: false);
+        var refresh = application.Purpose switch
+        {
+            FolderDisplayPurpose.EnvironmentRetry => NativeFolderRefresh.Retry,
+            FolderDisplayPurpose.EnvironmentRecreate => NativeFolderRefresh.Recreate,
+            _ => NativeFolderRefresh.Geometry
+        };
+        ApplyGeometry(folder, refresh, application.UpdateContentsOnScale);
         if (!application.RefreshContents) return;
         Title = "Kage · " + folder.Folder.Name;
         count.Text = folder.FileCount?.ToString() ?? "?";
@@ -411,12 +415,9 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         Contents.Update(folder, displayScale);
     }
 
-    internal void ApplyGeometry(FolderSnapshot folder, bool preview = false, NativeFolderRefresh refresh = NativeFolderRefresh.Geometry,
-        bool updateContentsOnScale = true)
+    private void ApplyGeometry(FolderSnapshot folder, NativeFolderRefresh refresh, bool updateContentsOnScale)
     {
         if (closed) return;
-        geometry = folder;
-        previewingGeometry = preview;
         var scaleChanged = displayScale != folder.DisplayScale;
         displayScale = folder.DisplayScale;
         Record = folder.Folder;
@@ -443,22 +444,14 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         }
         finally { positioning = false; }
         // 预览复用已有内容和图标，只补偿窗口变换；完整刷新再读取目标 DPI 图标。
-        if (scaleChanged && !preview && updateContentsOnScale) Contents.Update(folder, displayScale);
+        if (scaleChanged && updateContentsOnScale) Contents.Update(folder, displayScale);
     }
 
-    internal void ApplyStyle(string value, double opacity)
+    private void ApplyStyle(string value, double opacity)
     {
         var color = (Color)ColorConverter.ConvertFromString(value);
         color.A = (byte)Math.Round(opacity * 255);
         Surface.Background = new SolidColorBrush(color);
-    }
-
-    internal void RefreshFrostedEnvironment(FolderSnapshot? effective = null, bool recreateBackdrop = false)
-    {
-        // 只有系统通知／定时轮询重试能力；鼠标移动不会不断重建失败资源。
-        if (effective != null) ApplyStyle(effective.Folder.Color, effective.Folder.Opacity);
-        if ((effective ?? geometry) is { } current) ApplyGeometry(current, effective != null || previewingGeometry,
-            recreateBackdrop ? NativeFolderRefresh.Recreate : NativeFolderRefresh.Retry);
     }
 
     private HeaderPosition? arrangedDirection;

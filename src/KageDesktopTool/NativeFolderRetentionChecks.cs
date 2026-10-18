@@ -190,7 +190,7 @@ internal static class NativeFolderRetentionChecks
                     var deletingHeader = runtime.Headers[deleting.Folder.Id]; var deletingNative = deletingHeader.NativeHost;
                     var deletingForeground = deletingHeader.Handle; var deletingBackground = deletingNative.Background;
                     failure = NativeFolderFailures.Inject(deletingNative, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
-                    deletingHeader.RefreshFrostedEnvironment(recreateBackdrop: true);
+                    deletingHeader.Display.RefreshEnvironment(recreateBackdrop: true);
                     Require(deletingNative.Retained, choice + "：删除前处于真实保留状态");
                     // 真实Closing取消一次，使Close返回但前景仍有效，覆盖移出展示集合后的独立保活。
                     System.ComponentModel.CancelEventHandler hold = (_, e) => e.Cancel = true;
@@ -240,7 +240,7 @@ internal static class NativeFolderRetentionChecks
                 var terminalScopes = closing.Select(h => NativeFolderFailures.Inject(h.NativeHost,
                     NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground)).ToArray();
                 session.Defer(() => { foreach (var scope in terminalScopes) scope.Dispose(); });
-                foreach (var h in closing) h.RefreshFrostedEnvironment(recreateBackdrop: true);
+                foreach (var h in closing) h.Display.RefreshEnvironment(recreateBackdrop: true);
                 Require(closing.All(h => h.NativeHost.Retained), "退出前全部前景均有待安全终结背景");
                 var terminalWindows = closing.Select(h => (Foreground: h.Handle, Background: h.NativeHost.Background)).ToArray();
                 runtime.Dispose(); runtime.Dispose();

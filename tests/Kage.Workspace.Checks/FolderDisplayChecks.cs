@@ -3,6 +3,69 @@ using Kage.Workspace;
 
 internal static class FolderDisplayChecks
 {
+    internal static async Task LayoutAndEnvironment()
+    {
+        using var fixture = new Fixture();
+        using var store = new PausingStore(fixture.Store);
+        IDesktopWorkspace workspace = new DesktopWorkspace(store, new TestStartup());
+        DisplayArea[] areas = [new(0, 0, 1800, 1200)];
+        await workspace.InitializeAsync(areas); await workspace.SelectRootAsync(fixture.Content);
+        await workspace.CreateFolderAsync("布局来源"); await workspace.CreateFolderAsync("同会话其他目标");
+        var folder = workspace.Snapshot.Folders.First();
+        LayoutInteraction? layout = null;
+        var target = new RecordingTarget();
+        IFolderDisplay display = new FolderDisplay(workspace, folder.Folder.Id, () => null, target, () => { }, () => layout);
+        display.Refresh();
+        layout = workspace.BeginLayout(folder.Folder.Id)!;
+        layout.BeginDrag(0, 0); layout.DragTo(600, 450); display.Preview();
+        Require(target.Last is { Source: FolderDisplaySource.Layout, RefreshContents: false, Preview: true }
+            && target.Last.State.Folder.X == 600 && target.Last.State.Folder.Y == 450, "当前真实布局会话通过同一 seam 显示");
+        display.RefreshEnvironment();
+        Require(target.Last is { Purpose: FolderDisplayPurpose.EnvironmentRetry, Source: FolderDisplaySource.Layout, RefreshContents: false }
+            && target.Last.State.Folder.X == 600, "环境重试保持当前布局且不授权内容刷新");
+        var other = workspace.Snapshot.Folders.Last(); var otherTarget = new RecordingTarget();
+        IFolderDisplay otherDisplay = new FolderDisplay(workspace, other.Folder.Id, () => null, otherTarget, () => { }, () => layout);
+        otherDisplay.Preview();
+        Require(otherTarget.Last is { Source: FolderDisplaySource.Layout } && otherTarget.Last.State.Folder == other.Folder,
+            "同会话相关 Folder 各读取对应快照，目标不必是拥有窗口");
+        store.PauseNextSave = true;
+        var committing = workspace.CommitLayoutAsync(layout);
+        try
+        {
+            await store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            display.RefreshEnvironment(true);
+            Require(!committing.IsCompleted && target.Last is { Source: FolderDisplaySource.Layout, RefreshContents: false }
+                && target.Last.State.Folder.X == 600 && workspace.Snapshot.Folders.First().Folder.X == folder.Folder.X
+                && fixture.Store.Read().State.Folders.First().X == folder.Folder.X,
+                "真实工作区提交暂停在存储边界时，环境恢复仍读取当前会话预览且正式状态未提前改变");
+        }
+        finally { store.Continue.Set(); }
+        Require((await committing).Succeeded, "释放存储边界后真实布局提交完成");
+        layout = null;
+        display.RefreshEnvironment(true);
+        Require(target.Last is { Purpose: FolderDisplayPurpose.EnvironmentRecreate, Preview: true, RefreshContents: false }
+            && target.Last.State.Folder.X == 600, "会话结束本身不清最近预览，环境重建不退回旧正式位置");
+        display.Refresh();
+        Require(target.Last is { Source: FolderDisplaySource.Formal, Preview: false, RefreshContents: true }
+            && target.Last.State.Folder.X == 600, "获准完整刷新交接到真实布局提交结果");
+        var changed = workspace.BeginLayout(folder.Folder.Id)!; changed.BeginDrag(0, 0); changed.DragTo(100, 50);
+        await workspace.CommitLayoutAsync(changed);
+        File.WriteAllText(Path.Combine(folder.ActualPath, "避让.txt"), "等待正式刷新");
+        display.RefreshEnvironment();
+        Require(target.Last!.State.Folder.X == 600 && !target.Last.RefreshContents && target.Last.State.FileCount == 0,
+            "完整刷新被输入避让期间不提前采用正式几何或枚举目录");
+        await workspace.RefreshAsync(areas); display.Refresh();
+        Require(target.Last!.State.Folder.X == 700 && target.Last.State.FileCount == 1 && target.Last.RefreshContents,
+            "避让结束后完整刷新交接新正式位置与真实内容");
+        display.ReprojectDpi();
+        Require(target.Last is { Purpose: FolderDisplayPurpose.DpiReprojection, RefreshContents: false, Preview: false, UpdateContentsOnScale: true },
+            "正式 DPI 重投影仅在目标缩放变化时授权既有图标更新");
+        layout = workspace.BeginLayout(folder.Folder.Id)!; layout.BeginDrag(0, 0); layout.DragTo(30, 20);
+        display.ReprojectDpi();
+        Require(target.Last is { Source: FolderDisplaySource.Layout, Preview: true, UpdateContentsOnScale: false, RefreshContents: false }
+            && target.Last.State.Folder.X == 730, "DPI 重投影重新取得当前布局但复用预览内容图标");
+    }
+
     internal static async Task ContentAndPreview()
     {
         using var fixture = new Fixture();
@@ -68,10 +131,17 @@ internal static class FolderDisplayChecks
         var beforeSave = store.Read().State;
         store.FailOnSave = store.Saves + 1;
         Require(!(await workspace.ApplyAppearanceAsync(edit)).Succeeded, "注入真实存储边界保存失败");
+        display.RefreshEnvironment(true);
+        Require(target.Last is { RefreshContents: false } && target.Last.State.Folder.Color == "#234567",
+            "保存失败后环境重建仍显示可重试草稿");
         display.Refresh();
         Require(!edit.Closed && target.Last!.State.Folder.Color == "#234567"
             && store.Read().State.Folders.SequenceEqual(beforeSave.Folders), "保存失败保留可重试草稿且磁盘未提前提交");
-        Require((await workspace.ApplyAppearanceAsync(edit)).Succeeded, "重试成功"); display.Refresh();
+        Require((await workspace.ApplyAppearanceAsync(edit)).Succeeded, "重试成功");
+        display.RefreshEnvironment();
+        Require(target.Last!.State.Folder.Color == "#234567" && !target.Last.RefreshContents,
+            "样式会话已关闭而完整刷新未到时沿最近显示交接");
+        display.Refresh();
         Require(target.Last is { Preview: false, RefreshContents: true } && target.Last.State.Folder.Color == "#234567",
             "应用成功后完整刷新交接到正式状态");
         edit = workspace.BeginAppearance(original.Folder.Id)!; edit.SetHex("#ABCDEF");
@@ -92,5 +162,25 @@ internal static class FolderDisplayChecks
     {
         internal FolderDisplayApplication? Last { get; private set; }
         public void Apply(FolderDisplayApplication application) => Last = application;
+    }
+
+    // 只控制外部存储边界，布局有效性、合法放置和提交仍由真实工作区裁定。
+    private sealed class PausingStore(IWorkspaceStore inner) : IWorkspaceStore, IDisposable
+    {
+        internal bool PauseNextSave;
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal ManualResetEventSlim Continue { get; } = new(false);
+        public StateRead Read() => inner.Read();
+        public void Save(WorkspaceState state)
+        {
+            if (PauseNextSave)
+            {
+                PauseNextSave = false; Entered.TrySetResult();
+                if (!Continue.Wait(TimeSpan.FromSeconds(10))) throw new IOException("存储边界检查未及时释放");
+            }
+            inner.Save(state);
+        }
+        public void RestoreBackup() => inner.RestoreBackup();
+        public void Dispose() { Continue.Set(); Continue.Dispose(); }
     }
 }
