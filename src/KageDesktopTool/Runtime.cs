@@ -48,6 +48,7 @@ internal sealed class Runtime : IDisposable
     private string? iconChoice;
     private readonly Dictionary<string, Forms.ToolStripMenuItem> iconMenu = new();
     private StyleDialog? appearance;
+    internal AppearanceInteraction? CurrentAppearance => appearance?.Interaction;
     private SettingsWindow? settings;
     private bool refreshing;
     private bool creating;
@@ -287,9 +288,6 @@ internal sealed class Runtime : IDisposable
         }
         foreach (var folder in snapshot.Folders)
         {
-            // 一次刷新只绘制当前有效草稿，避免正式方向与预览方向之间的瞬时回切。
-            var displayed = appearance is { Interaction.Closed: false } && appearance.Interaction.FolderId == folder.Folder.Id
-                ? appearance.Interaction.Preview : folder;
             // Explorer 退出可销毁跨进程子窗口；失效 HWND 必须重建 WPF 窗口。
             if (Headers.TryGetValue(folder.Folder.Id, out var lost) && !lost.NativeHost.ForegroundValid)
             {
@@ -298,11 +296,11 @@ internal sealed class Runtime : IDisposable
             }
             if (!Headers.TryGetValue(folder.Folder.Id, out var header))
             {
-                header = new FolderHeader(displayed);
+                header = new FolderHeader(folder);
                 new WindowInteropHelper(header).EnsureHandle();
                 Headers.Add(folder.Folder.Id, header);
             }
-            header.Update(displayed);
+            header.Display.Refresh();
         }
         settings?.Refresh();
     }
@@ -393,13 +391,7 @@ internal sealed class Runtime : IDisposable
 
     internal void PreviewAppearance(AppearanceInteraction interaction)
     {
-        if (Headers.TryGetValue(interaction.FolderId, out var header)
-            && Workspace.Snapshot.Folders.Any(f => f.Folder.Id == interaction.FolderId))
-        {
-            var preview = interaction.Preview;
-            header.ApplyGeometry(preview, preview: true);
-            header.ApplyStyle(preview.Folder.Color, preview.Folder.Opacity);
-        }
+        if (Headers.TryGetValue(interaction.FolderId, out var header)) header.Display.Preview();
     }
 
     internal void EndAppearance(StyleDialog dialog)

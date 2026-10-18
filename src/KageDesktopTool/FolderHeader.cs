@@ -11,12 +11,13 @@ using Kage.Workspace;
 namespace Kage.Desktop;
 
 // 一个窗口同时承载头部和展示部分，几何预览不触发内容读取。
-internal sealed class FolderHeader : Window
+internal sealed class FolderHeader : Window, IFolderDisplayTarget
 {
     internal Guid FolderId { get; }
     internal IntPtr Handle => new WindowInteropHelper(this).Handle;
     internal IntPtr Host => NativeHost.Host;
     internal NativeFolderHost NativeHost { get; }
+    internal IFolderDisplay Display { get; }
     internal Border Surface { get; }
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
@@ -185,7 +186,9 @@ internal sealed class FolderHeader : Window
             Contents.Dispose();
             await EndInteractionAsync();
         };
-        Update(folder);
+        Display = new FolderDisplay(runtime.Workspace, FolderId, () => runtime.CurrentAppearance,
+            this, Dispatcher.VerifyAccess);
+        Display.Refresh();
     }
 
     // Closed 发生于原生销毁栈内；Close 返回后再同步确认实际前景与父关系。
@@ -395,17 +398,21 @@ internal sealed class FolderHeader : Window
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCapture")] private static extern IntPtr NativeCapture(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")] private static extern bool NativeRelease();
 
-    internal void Update(FolderSnapshot folder)
+    void IFolderDisplayTarget.Apply(FolderDisplayApplication application)
     {
+        if (closed) return;
+        var folder = application.State;
+        ApplyStyle(folder.Folder.Color, folder.Folder.Opacity);
+        ApplyGeometry(folder, application.Preview, updateContentsOnScale: false);
+        if (!application.RefreshContents) return;
         Title = "Kage · " + folder.Folder.Name;
         count.Text = folder.FileCount?.ToString() ?? "?";
         ToolTip = folder.Notice ?? folder.ActualPath;
-        ApplyStyle(folder.Folder.Color, folder.Folder.Opacity);
-        ApplyGeometry(folder);
         Contents.Update(folder, displayScale);
     }
 
-    internal void ApplyGeometry(FolderSnapshot folder, bool preview = false, NativeFolderRefresh refresh = NativeFolderRefresh.Geometry)
+    internal void ApplyGeometry(FolderSnapshot folder, bool preview = false, NativeFolderRefresh refresh = NativeFolderRefresh.Geometry,
+        bool updateContentsOnScale = true)
     {
         if (closed) return;
         geometry = folder;
@@ -435,8 +442,8 @@ internal sealed class FolderHeader : Window
                 displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted), refresh);
         }
         finally { positioning = false; }
-        // 预览复用已有内容和图标，只补偿窗口变换；结束会话后 Update 再读取目标 DPI 图标。
-        if (scaleChanged && !preview) Contents.Update(folder, displayScale);
+        // 预览复用已有内容和图标，只补偿窗口变换；完整刷新再读取目标 DPI 图标。
+        if (scaleChanged && !preview && updateContentsOnScale) Contents.Update(folder, displayScale);
     }
 
     internal void ApplyStyle(string value, double opacity)

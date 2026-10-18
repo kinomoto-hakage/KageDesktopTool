@@ -22,6 +22,8 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
+    ("有效显示工作区事务和多目标独立", FolderDisplayChecks.Transactions),
     ("尺寸受阻保留位置与立即反向", ResizeBoundaryChecks.ScreenAndFolders),
     ("尺寸四边分隔线受阻与 DPI 外缘", ResizeBoundaryChecks.DividerEdges),
     ("快捷方式显示名称保留实际类型", ContentViewChecks.ShortcutNames),
@@ -107,7 +109,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }
