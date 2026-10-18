@@ -1,10 +1,10 @@
 # 桌面 Folder 有效显示状态深化规格
 
-Status: ready-for-agent
+Status: resolved
 Publication: published
 Test-seam-review: approved
-Implementation: not-started
-Tickets: not-created
+Implementation: complete
+Tickets: resolved
 
 日期：2026-10-18
 
@@ -214,3 +214,11 @@ Q5 已批准同一显示 interface 的状态轨迹检查与真实 Windows 验收
 - 同次状态一致不意味着 WPF 与原生窗口像素级原子提交；架构目标是减少调用方必须掌握的来源与顺序知识。
 - 前置原生宿主深化已经完成，其资源与恢复合同继续作为回归基线；本项只深化显示端。
 - `ready-for-agent` 表示规格可进入实施准备，不表示产品已实现或验收通过。后续票据化按可独立验收的行为切片声明阻塞关系，每票单独发布。
+
+## 实施关闭
+
+2026-10-18：三张票据已依 `01 → 02 → 03` 完成生产接入、验收和提交，状态均为 `resolved`；本规格及票据计划同步关闭。集成分支为 `codex/folder-effective-display`。
+
+最终 34 项隔离检查、仓库约束、Windows Rebuild 与执行器契约通过；25 个必要实机检查名称均有对应代码与完整包的通过证据，覆盖真实窗口代际、有效草稿、输入避让、目录更新、物理像素、OLE、系统设置和 Explorer 恢复。Standards 与 Spec 独立审查均为 0 项。受测包和全部原始失败／通过记录已归档核验，系统现场恢复完成。实机结论限于记录中的单屏 150% 环境。
+
+完整交付、两轴审查及分包证据见[集成验收记录](../../docs/verification/folder-effective-display-final.md)；72 条故事和 13 条轨迹覆盖见[03 验收](../../docs/verification/folder-effective-display-03.md)。以上发布说明保留历史含义，当前实施状态以本关闭记录为准。

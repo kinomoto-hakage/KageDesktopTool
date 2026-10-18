@@ -1,9 +1,9 @@
 # 桌面 Folder 有效显示状态深化：票据计划
 
-Status: approved
+Status: resolved
 Approval: approved
 Publication: published
-Tickets: published
+Tickets: resolved
 
 日期：2026-10-18
 
@@ -114,3 +114,9 @@ Tickets: published
 三张独立票据均为 `ready-for-agent`，依赖为 `01 → 02 → 03`；当前可开始的 frontier 只有 01，02、03 需各自阻塞票完成。
 
 本次不修改或关闭父规格。父规格保留原发布状态快照，当前票据发布状态以本计划与独立 issue 为准；已发布不表示已经实现或验收通过。
+
+## 实施关闭
+
+2026-10-18：以上确认与发布结果是票据发布时的历史快照。三票现已按依赖顺序在 `codex/folder-effective-display` 完成并全部 `resolved`，父规格同步关闭。
+
+01 统一正式／样式来源和内容策略，02 接入布局／环境／DPI 与提交交接，03 完成窗口代际、旧请求隔离和全部生产入口收敛。最终 34 项隔离检查、25 个必要实机检查及 Standards／Spec 双轴审查通过；原始记录与完整包已核验归档，恢复及硬件边界均有记录。详见[集成交付](../../docs/verification/folder-effective-display-final.md)及各票验收文档。
