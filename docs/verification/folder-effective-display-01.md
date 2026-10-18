@@ -16,7 +16,7 @@
 
 `tools/windows/verify-ci.ps1`：32 项隔离业务检查、仓库 42 项检查与 44 个入口核对、PowerShell 语法和执行器契约全部通过；Windows Release Rebuild 为 0 警告、0 错误。
 
-以下七项由最终完整包串行执行，受测提交均为 `1e0344d`，工作区无未提交修改，各运行最终均为 `Passed`。运行目录在本票 worktree 的 `.scratch/check-runs/`；清理前归档至主工作区 `.scratch/check-runs/effective-display-01-archive/`，归档索引保留原路径。
+以下七项由最终完整包串行执行，受测提交均为 `1e0344d`，工作区无未提交修改，各运行最终均为 `Passed`。原运行目录在本票 worktree 的 `.scratch/check-runs/`；已归档至主工作区 `.scratch/check-runs/effective-display-01-archive/`，归档索引保留原路径。
 
 | 检查 | 最终运行 ID | 结论 |
 | --- | --- | --- |
@@ -46,6 +46,20 @@ apphost EXE 在两代包中摘要相同；完整包摘要不同，不能仅用 E
 
 ## 恢复与边界
 
-全部执行器和检查进程均已退出；各夹具完成自身鼠标、桌面、隔离窗口、内容与临时资源清理，强度和系统轨迹明确记录恢复完成，无报告恢复失败。默认环境检查未修改真实系统设置或重启 Explorer。主工作区归档时应保留两代完整包、十四份原始运行记录、首次失败截图及全部证据，并复核完整包摘要。
+全部执行器和检查进程均已退出；各夹具完成自身鼠标、桌面、隔离窗口、内容与临时资源清理，强度和系统轨迹明确记录恢复完成，无报告恢复失败。默认环境检查未修改真实系统设置或重启 Explorer。主工作区归档已保留两代完整包、十四份原始运行记录、首次失败截图及全部证据，并复核完整包摘要。
 
 真实环境为 Windows 11 x64（10.0.26300）、单屏 2560×1600、工作区 2560×1528、150%。真实多显示器、混合 DPI、物理拔屏、主屏／系统缩放切换、HDR、其他 Windows 版本及第三方动态壁纸组合未实测；模拟 DPI 与记录目标不扩大这些结论。本票只交付 01，三来源、提交交接、原生失败组合与完整系统／Explorer 组合由 02、03 继续完成。
+
+## 主工作区归档复核
+
+2026-10-18 09:31（Asia/Shanghai），集成分支已快进至 `307f90c80b62a12593425464f8918cd3b70811f8`。归档根目录为 `D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-01-archive\`，其中：
+
+- `packages/first/`：首版完整包；`Read-CheckPackageStamp` 为 `EF3A6A10E2504F415F1ED2A61BC712D656CAE3191A229197B9FD270F1313742D`。
+- `packages/final/`：最终完整包；`Read-CheckPackageStamp` 为 `5B4BF4AF66AF8C4261745BF58955522A000A566089BB2C66DD46CB078E43682E`。
+- `runs/<运行 ID>/`：上述十四个完整运行目录，保留首次失败与第二次通过的全部证据；原始 `run.json` 保持字节不变，仍记录原执行路径。
+- `effective-display-01-handoff.json`：原交接文件的原样副本。
+- `archive-index.json`：原路径到归档路径的映射、749 个文件的 SHA256 与字节数、两代包的复核结果及十五次尝试的进程身份核验。
+
+749 个文件均逐一核对源文件与归档文件 SHA256 一致。两代归档完整包分别与所属七份 `run.json` 的 `packageSha256`、EXE `sha256`、清单 `catalogSha256` 一致；两包 EXE 均为 `92DA628E0596FBCCBA3333D9AB9F4814083A207000BF8394D483151AE1699DFB`，`checks.json` 均为 `1FDEDCDDF4AA146D093BAA8DE4FE33BA8C57E72A499D1CA02F2C71BC3CF525D2`。
+
+归档时使用记录中的 PID、启动时刻与 EXE 路径复核十五次尝试，均无存活检查进程；另以 `Win32_Process` 确认没有仍从本票 worktree 运行的产品进程或 `verify-release.ps1` 执行器。归档阶段没有重新运行桌面检查，也没有改写原运行记录。原 worktree 暂时保留，后续清理不影响上述主工作区证据。
