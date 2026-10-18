@@ -79,7 +79,7 @@
 | `b00d3d5`／`build-ff97c426aee946609d20505777855520` | `frosted-system` 默认模式 | `20261018T133154-61f60752` | Passed |
 | 同上 | `system`：combined、real-settings、real-energy | `20261018T133158-8def094e` | Passed，三项均通过且真实系统设置恢复 |
 
-两个受测包均位于本票 worktree 的 `.scratch/check-runs/<构建目录>/Release/net10.0-windows10.0.19041.0/win-x64/`：
+两个受测包已完整复制到主工作区的 `.scratch/check-runs/effective-display-03-archive/<构建目录>/Release/net10.0-windows10.0.19041.0/win-x64/`；原 worktree 包保留至归档核验及集成审查完成：
 
 | 提交 | EXE SHA256 | 完整包 SHA256 |
 | --- | --- | --- |
@@ -100,7 +100,24 @@
 
 最终九份 Passed 运行覆盖全部 25 个必要检查名称，十二份原始运行均保留。逐一核对最终末次 attempt 的日志，没有失败或恢复错误；当前 KageDesktopTool 检查进程为 0。系统组最终记录透明注册值 1／实际 True、高对比 False、现代节能 0；节能开关实际开启时读到 EnergySaver=1，关闭后回到 0。四向高对比恢复后四个采样点均随蓝 → 绿；实际 0／25／100／100% 宽边缘红通道标准差为 127.251／118.207／76.942／75.678，保留端点和强度方向差别。
 
-本轮 Explorer 组合走真实前景仍有效的分支：同一 WPF 重挂新 Explorer，旧背景已销毁，开放 25% 草稿与正式 100% 记录保持独立。确定失效前景后新 WPF 的分支由本轮 transition 另行证明，未把 Explorer 重启必然销毁前景作为假设。所有完整构建、诊断包及原 run 由 `.scratch/check-runs/handoff.json` 列出；主树归档、复核完整包摘要后才能移除本票 worktree。
+本轮 Explorer 组合走真实前景仍有效的分支：同一 WPF 重挂新 Explorer，旧背景已销毁，开放 25% 草稿与正式 100% 记录保持独立。确定失效前景后新 WPF 的分支由本轮 transition 另行证明，未把 Explorer 重启必然销毁前景作为假设。所有完整构建、诊断包及原 run 由归档中的 `handoff.json` 列出；原记录的工作树绝对路径保持原样，后续访问使用下面的归档映射。
+
+## 主工作区归档复核
+
+03 分支快进集成至 `1df86d2c2076393c556a69c5c2fd8c2c24c8bba7` 后，归档到主工作区 `.scratch/check-runs/effective-display-03-archive/`。复制范围为原 `.scratch/worktrees/effective-display-03/.scratch/check-runs/` 全部 1,534 个文件、766,843,352 字节，包含 4 个完整包、12 个原运行目录、handoff／latest 及诊断截图。每个源文件与归档文件分别计算 SHA256 并逐一相等；原包、run.json 和证据内容没有改写。
+
+| 完整包目录 | 文件数 | 源／归档完整包 SHA256 |
+| --- | --- | --- |
+| `build-4bf3d60748dc44b1ae7fbf9459f719f9` | 335 | `B72DF1881456C95780FDA7F5E2DB6BAB5345EBCDE0DEBF1CA234158B96E96A97` |
+| `build-5dde71a05a7043dd82ac53dc3348e923` | 335 | `89A2551DAE884958DD518288E63FD9D8B92636FFA890F5A777B4B96FA1F83430` |
+| `build-20024e1-diagnostic/KageDesktopTool` | 335 | `B8065C07E0FCDE207682B90C5FE8BE217059AFA0C5BE15B3768201B6EAED8398` |
+| `build-ff97c426aee946609d20505777855520` | 335 | `D25CC6B12867534BC34A894C58CED5B59BEC1363EC74E23B23EB359D68B2622A` |
+
+每个完整包均用仓库 `Read-CheckPackageStamp` 重新计算源／归档摘要，并核对 EXE 与 checks.json。12 份原 run 的包、EXE、catalog 摘要均与对应包相等；9 份 Passed、3 份 NeedsAttention 及全部 33 次 attempt 按原状态保留。逐次按 PID、启动时刻、EXE 路径核对，记录中的 33 个 PID 当前均不存在，同身份存活进程及全部 KageDesktopTool 进程均为 0。本次只复制和读取证据，没有重新执行桌面或系统检查。
+
+归档新增的 `archive-index.json` 保存全部原路径→归档路径、逐文件源／归档 SHA256、完整包核验、12 份运行与 33 次进程身份核对，以及 `requiredCheckCoverage` 中 25 个必要检查名称→通过运行／末次 attempt／包摘要／证据路径的明确映射。生产包 `89A255…` 覆盖 22 项，最终夹具包 `D25CC6…` 覆盖 system 三项并复验默认 frosted-system；两提交仅差 `DesktopCheckSession.cs` 与 `FrostedSystemChecks.cs`，生产源码相同。失败运行未用于通过覆盖。
+
+归档 `handoff.json` SHA256 为 `5FAE770F929C2E40A35BBC4001B1E2798116CE700620462726E45D798AD5A693`；`archive-index.json` SHA256 为 `A8088D2FE16EF9CEBDC215587021F88306C472529C9A1C770ACFFE2C48F2D4C1`。这些包及证据留在主工作区；worktree 清理由集成审查与父规格关闭后统一处理。
 
 ## 实测边界
 
