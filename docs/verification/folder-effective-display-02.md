@@ -49,6 +49,24 @@ EXE SHA256: E22748AF1ADD03F803CB68FEAB075D4FFE3B3545910BECE5FF960405AB0C6A1C
 
 ## 恢复与边界
 
-十二项运行全部 `Passed`，执行器与检查进程均已退出，无实机失败或重试。新增组合夹具登记并完成存储边界释放、鼠标松开、样式关闭、运行时／背景终结及桌面恢复；其余原始日志核对未报告恢复失败，原内容字节保持。所有原始完整包及运行目录由 `.scratch/check-runs/handoff.json` 列出，主工作区归档后才能清理本票 worktree。apphost 摘要不能单独代表产品 DLL 与资源，归档须复核完整包摘要。
+十二项运行全部 `Passed`，执行器与检查进程均已退出，无实机失败或重试。新增组合夹具登记并完成存储边界释放、鼠标松开、样式关闭、运行时／背景终结及桌面恢复；其余原始日志核对未报告恢复失败，原内容字节保持。所有原始完整包及运行目录由本票工作树 `.scratch/check-runs/handoff.json` 列出，现已完成下述主工作区归档。apphost 摘要不能单独代表产品 DLL 与资源，归档同时复核完整包摘要。
 
 实际硬件为单屏 2560×1600、工作区 2560×1528、150%。本轮环境事实控制未修改真实系统设置或重启 Explorer；真实设置／Explorer 组合由 03 收敛。多屏、混合 DPI、物理拔屏、系统缩放／分辨率切换、HDR、其他 Windows 版本及第三方动态壁纸组合未实测，记录目标与模拟度量不扩大此结论。
+
+## 主工作区归档核验
+
+2026-10-18 将本票 `4c987f3` 快进合入 `codex/folder-effective-display` 后，按原 `handoff.json` 复制十二个完整运行目录、两个完整构建目录及 `handoff.json`／`latest.json`。共 742 个原始文件、302,871,864 字节，每个文件的源与归档 SHA256 均一致；所有 `run.json` 保留原字节及原路径字段。归档索引逐文件记录原路径、归档路径、大小与两份摘要，并保留每次运行的原提交、完整包／EXE／清单摘要及进程身份核对结果。
+
+确切路径（均位于主工作区，不依赖本票 worktree）：
+
+```text
+归档根目录：D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-02-archive\
+归档索引：D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-02-archive\archive-index.json
+最终受测包：D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-02-archive\build-f2ede922922f43bba43fd3d5d3a893eb\Release\net10.0-windows10.0.19041.0\win-x64\
+受测 EXE：D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-02-archive\build-f2ede922922f43bba43fd3d5d3a893eb\Release\net10.0-windows10.0.19041.0\win-x64\KageDesktopTool.exe
+中断遗留包：D:\UserFiles\Desktop\CodexWorkSpace\KageDesktopTool\.scratch\check-runs\effective-display-02-archive\build-2e2175e5fc94484dbbf10eb873736e87\Release\net10.0-windows10.0.19041.0\win-x64\
+```
+
+上表十二个运行目录均位于归档根目录下对应的运行 ID，原记录为各目录的 `run.json`。归档包通过 `Read-CheckPackageStamp` 复算，最终受测包的完整包、EXE、清单摘要与前述三项摘要以及十二份原始运行记录全部一致。中断遗留包完整包摘要为 `8E061B7AE55232DAD6FD5E3EED2B984D7A29405D90525259D93F045656BB0500`，同样核对复制一致，但没有对应运行记录，不能作为本次代码通过证据。
+
+逐一核对十二次尝试的 PID、启动时刻及 EXE 路径，没有匹配的存活检查进程；另核对本票源包／归档包路径，没有仍在运行的检查实例。本次仅归档与核验原始证据，没有重新运行桌面检查，也没有修改生产代码或删除 worktree。
