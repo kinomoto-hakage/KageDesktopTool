@@ -431,7 +431,7 @@ internal sealed class Runtime : IDisposable
 
     // 当前会话与原始拥有窗口由运行时裁定；其他显示目标并不要求等于 owner。
     internal LayoutInteraction? CurrentLayoutForDisplay => activeInteraction != null
-        && interactionOwner != null && Owns(interactionOwner) ? activeInteraction : null;
+        && interactionOwner is { DisplayCurrent: true } ? activeInteraction : null;
 
     internal async Task CommitInteractionAsync(LayoutInteraction interaction)
     {

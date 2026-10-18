@@ -42,7 +42,8 @@ internal static class EffectiveDisplayTransitionChecks
                 var disk = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
                 disk.Save(new WorkspaceState { Root = root, Folders = [record] });
                 var store = new PausingStore(disk, release);
-                IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup());
+                var isolatedDesktop = Path.Combine(session.DirectoryPath, "替换桌面"); Directory.CreateDirectory(isolatedDesktop);
+                IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(isolatedDesktop));
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "隔离真实工作区初始化");
                 var pattern = new Border { Background = Brushes.DarkBlue };
                 background = new Window { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false,
@@ -114,6 +115,59 @@ internal static class EffectiveDisplayTransitionChecks
                 Require(header.Record.X == shown.X + 60 && header.Contents.Items.Items.Count == 2,
                     "后续获准完整刷新同时交接后来正式位置与真实新增内容");
                 Require(File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }), "交接和效果恢复保留原内容字节");
+
+                dialog = runtime.CreateAppearance(record.Id)!;
+                dialog.Interaction.SetHex("#ABCDEF"); dialog.Interaction.SetFrostedStrength(25); dialog.UpdatePreview();
+                var retired = header; var retiredDisplay = header.Display; var retiredState = header.Record;
+                var retiredHandle = header.Handle;
+                header.Close();
+                Require(!WindowsDesktop.IsWindow(retiredHandle), "关闭旧WPF后原生前景实际失效");
+                retiredDisplay.Refresh(); retiredDisplay.Preview(); retiredDisplay.RefreshEnvironment(true); retiredDisplay.ReprojectDpi();
+                Require(retired.Record == retiredState, "已关闭且原生失效窗口的四种显示请求均无副作用");
+                dialog.Interaction.SetHex("#345678"); dialog.Interaction.SetFrostedStrength(75);
+                runtime.Render(); header = runtime.Headers[record.Id];
+                Require(!ReferenceEquals(header, retired) && !ReferenceEquals(header.Display, retiredDisplay)
+                    && header.Record is { Color: "#345678", FrostedStrength: 75 } && header.NativeHost.ForegroundValid,
+                    "真实新WPF和新局部对象从仍有效草稿初始化，未复制旧窗口25%缓存");
+                await header.Contents.IconsLoaded;
+                retiredDisplay.Preview(); retiredDisplay.RefreshEnvironment(true); retiredDisplay.ReprojectDpi();
+                Require(header.Record is { Color: "#345678", FrostedStrength: 75 } && header.FrostedVisible,
+                    "旧代迟到请求不转发或覆盖新窗口有效75%草稿");
+                await LivePixels("新WPF保留活动草稿");
+                dialog.Close(); dialog = null;
+
+                var ownerSession = runtime.BeginInteraction(record.Id)!;
+                Require(ownerSession != null && runtime.CurrentLayoutForDisplay == ownerSession, "当前布局绑定真实原拥有窗口");
+                var owner = header; var ownerDisplay = owner.Display;
+                owner.Close();
+                Require(runtime.Interacting && runtime.CurrentLayoutForDisplay == null && !owner.NativeHost.ForegroundValid,
+                    "当前字典仍指向旧owner时，关闭和原生失效也使布局显示来源无效");
+                await runtime.CommitInteractionAsync(ownerSession!);
+                header = runtime.Headers[record.Id];
+                ownerDisplay.Preview(); ownerDisplay.RefreshEnvironment(true);
+                Require(!ReferenceEquals(header, owner) && header.Record == workspace.Snapshot.Folders.Single().Folder,
+                    "原owner结束后新窗口只读取当前业务状态，不沿历史布局来源");
+
+                // 删除必须通过正式创建获得目录归属标识，不能删除仅用于几何的手工种子记录。
+                Require((await workspace.CreateFolderAsync("删除交错")).Succeeded, "正式创建带目录归属标识的隔离删除目标");
+                runtime.Render();
+                var deletingId = workspace.Snapshot.Folders.Single(f => f.Folder.Name == "删除交错").Folder.Id;
+                header = runtime.Headers[deletingId];
+                dialog = runtime.CreateAppearance(deletingId)!; dialog.Interaction.SetHex("#987654"); dialog.UpdatePreview();
+                var deleting = header.Record;
+                var deleted = await workspace.DeleteFolderAsync(deletingId, FolderDeleteChoice.KeepContents);
+                Require(deleted.Succeeded, "真实工作区先删除展示记录，保留隔离目录和真实快捷方式：" + deleted.Message);
+                // 当前WPF尚在字典且草稿仍开放，若越过存在性检查读取Preview会抛出不存在目标异常。
+                header.Display.Refresh(); header.Display.Preview(); header.Display.RefreshEnvironment(true); header.Display.ReprojectDpi();
+                runtime.PreviewAppearance(dialog.Interaction);
+                Require(header.Record == deleting && !dialog.Interaction.Closed,
+                    "删除与迟到会话通知交错时先核对存在性，不读取不存在目标的开放草稿");
+                dialog.Close(); dialog = null; runtime.Render();
+                Require(!runtime.Headers.ContainsKey(deletingId) && !header.NativeHost.ForegroundValid
+                    && File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }), "删除后旧WPF终结且原内容字节保留");
+                runtime.Dispose();
+                header.Display.Refresh(); header.Display.Preview(); header.Display.RefreshEnvironment(true); header.Display.ReprojectDpi();
+                Require(runtime.Exiting && runtime.Headers.Count == 0, "退出后迟到显示请求无目标应用或复活");
                 exit = 0;
 
                 async Task LivePixels(string stage)
@@ -122,10 +176,10 @@ internal static class EffectiveDisplayTransitionChecks
                     var bounds = FolderGeometry.For(header.Record, area.Scale);
                     var sample = new Point(bounds.X + bounds.Width * .85, bounds.Y + bounds.Height * .8);
                     pattern.Background = Brushes.DarkBlue; await Task.Delay(400);
-                    await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "02-pending-blue.png"), () => [header], session.ShowDesktop);
+                    await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, stage + "-blue.png"), () => [header], session.ShowDesktop);
                     var blue = DesktopCheckSession.Pixel(sample);
                     pattern.Background = Brushes.DarkGreen; await Task.Delay(400);
-                    await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "02-pending-green.png"), () => [header], session.ShowDesktop);
+                    await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, stage + "-green.png"), () => [header], session.ShowDesktop);
                     var green = DesktopCheckSession.Pixel(sample);
                     File.AppendAllText(log, $"{stage}：采样={sample}，蓝={blue}，绿={green}\n");
                     Require(DesktopCheckSession.FollowsBlueToGreen([blue], [green]), stage + "恢复后的真实物理像素跟随后方蓝变绿");

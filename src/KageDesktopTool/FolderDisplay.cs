@@ -32,7 +32,7 @@ internal interface IFolderDisplayTarget
 
 internal sealed class FolderDisplay(IDesktopWorkspace workspace, Guid folderId,
     Func<AppearanceInteraction?> appearance, IFolderDisplayTarget target, Action verifyAccess,
-    Func<LayoutInteraction?>? layout = null) : IFolderDisplay
+    Func<LayoutInteraction?>? layout = null, Func<bool>? isCurrent = null) : IFolderDisplay
 {
     // 这是最近交给窗口的意图，不证明原生效果成功，也不替代业务状态。
     internal FolderDisplayApplication? LastApplied { get; private set; }
@@ -46,6 +46,7 @@ internal sealed class FolderDisplay(IDesktopWorkspace workspace, Guid folderId,
     private void Apply(FolderDisplayPurpose purpose)
     {
         verifyAccess();
+        if (isCurrent?.Invoke() == false) return;
         var current = workspace.Snapshot.Folders.FirstOrDefault(folder => folder.Folder.Id == folderId);
         if (current == null) return;
         var edit = appearance();

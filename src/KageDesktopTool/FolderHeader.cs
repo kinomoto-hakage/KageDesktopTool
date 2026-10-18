@@ -18,6 +18,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal IntPtr Host => NativeHost.Host;
     internal NativeFolderHost NativeHost { get; }
     internal IFolderDisplay Display { get; }
+    internal bool DisplayCurrent => !closed && ReferenceEquals(runtime, Runtime.Current)
+        && runtime.Owns(this) && NativeHost.ForegroundValid;
     internal Border Surface { get; }
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
@@ -185,8 +187,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             await EndInteractionAsync();
         };
         Display = new FolderDisplay(runtime.Workspace, FolderId, () => runtime.CurrentAppearance,
-            this, Dispatcher.VerifyAccess, () => runtime.CurrentLayoutForDisplay);
-        Display.Refresh();
+            this, Dispatcher.VerifyAccess, () => runtime.CurrentLayoutForDisplay, () => DisplayCurrent);
     }
 
     // Closed 发生于原生销毁栈内；Close 返回后再同步确认实际前景与父关系。

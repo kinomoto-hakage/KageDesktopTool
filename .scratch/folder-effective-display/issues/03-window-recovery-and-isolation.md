@@ -4,7 +4,7 @@
 
 **Blocked by:** 02：统一布局预览并保持提交交接。
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Publication:** published
 

@@ -22,6 +22,7 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("有效显示窗口代际与迟到请求", FolderDisplayChecks.WindowLifetime),
     ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
     ("有效显示工作区事务和多目标独立", FolderDisplayChecks.Transactions),
     ("有效显示布局与环境来源", FolderDisplayChecks.LayoutAndEnvironment),

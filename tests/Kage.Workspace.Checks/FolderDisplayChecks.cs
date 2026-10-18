@@ -3,6 +3,32 @@ using Kage.Workspace;
 
 internal static class FolderDisplayChecks
 {
+    internal static async Task WindowLifetime()
+    {
+        using var fixture = new Fixture();
+        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        await workspace.InitializeAsync([new(0, 0, 1800, 1200)]); await workspace.SelectRootAsync(fixture.Content);
+        await workspace.CreateFolderAsync("窗口代际");
+        var folder = workspace.Snapshot.Folders.Single();
+        var edit = workspace.BeginAppearance(folder.Folder.Id)!; edit.SetHex("#123456");
+        var current = true; var reads = 0; var target = new RecordingTarget();
+        IFolderDisplay old = new FolderDisplay(workspace, folder.Folder.Id, () => { reads++; return edit; },
+            target, () => { }, isCurrent: () => current);
+        old.Refresh();
+        Require(target.Last!.State.Folder.Color == "#123456", "首次窗口从当前有效业务草稿初始化");
+        var before = target.Last; var readBefore = reads;
+        current = false; edit.SetHex("#ABCDEF");
+        old.Refresh(); old.Preview(); old.RefreshEnvironment(true); old.ReprojectDpi();
+        Require(ReferenceEquals(target.Last, before) && reads == readBefore,
+            "关闭、替换或身份失效后所有旧请求在读取草稿及应用前失效");
+        var freshTarget = new RecordingTarget();
+        IFolderDisplay fresh = new FolderDisplay(workspace, folder.Folder.Id, () => edit, freshTarget, () => { });
+        fresh.RefreshEnvironment();
+        Require(freshTarget.Last!.State.Folder.Color == "#ABCDEF" && freshTarget.Last.Source == FolderDisplaySource.Appearance,
+            "新窗口重新读取仍有效业务草稿，不复制旧缓存或失效标记");
+        old.Preview(); Require(freshTarget.Last.State.Folder.Color == "#ABCDEF", "旧请求不会转发给新目标");
+    }
+
     internal static async Task LayoutAndEnvironment()
     {
         using var fixture = new Fixture();
