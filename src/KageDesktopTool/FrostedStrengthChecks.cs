@@ -89,7 +89,7 @@ internal static class FrostedStrengthChecks
                     "关闭开关保留 100%，滑块置灰");
                 await Click(dialog.Frosted); await Task.Delay(350);
                 Require(header.FrostedVisible && header.Record.FrostedStrength == 100, "重新开启使用保留强度");
-                Key(0x1B); await Task.Delay(350);
+                await Key(0x1B); await Task.Delay(350);
                 Require(!dialog.IsVisible && workspace.Snapshot.Folders.First().Folder == original && !header.Record.Frosted,
                     "真实 Esc 撤销本次开关与强度预览");
                 dialog = ShowStyle(); await Click(dialog.Frosted); await DragSlider(dialog.FrostedStrength, 75);
@@ -105,7 +105,7 @@ internal static class FrostedStrengthChecks
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
                 Require(header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实展开后头部和展示部分继续统一 75% 强度");
                 dialog = ShowStyle(); Require(dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
-                await DragSlider(dialog.FrostedStrength, 25); Key(0x73, alt: true); await Task.Delay(300);
+                await DragSlider(dialog.FrostedStrength, 25); await Key(0x73, alt: true); await Task.Delay(300);
                 Require(!dialog.IsVisible && header.Record.FrostedStrength == 75 && workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75,
                     "真实 Alt+F4 关闭窗口撤销尚未应用的修改");
                 dialog = ShowStyle(); await DragSlider(dialog.FrostedStrength, 0); await Click(dialog.ApplyButton);
@@ -129,7 +129,7 @@ internal static class FrostedStrengthChecks
                 process.Refresh(); File.AppendAllText(log, $"连续 12 次全范围拖动：{watch.Elapsed.TotalMilliseconds:F0} ms；CPU {(process.TotalProcessorTime - cpu).TotalMilliseconds:F0} ms；私有内存 {memory / 1048576.0:F1}→{process.PrivateMemorySize64 / 1048576.0:F1} MiB；GDI {GetGuiResources(process.Handle, 0)}，USER {GetGuiResources(process.Handle, 1)}。\n");
                 Require(header.FrostedVisible && !runtime.Interacting && header.Record.FrostedStrength == 100,
                     "连续鼠标调整后仍可操作并显示最终强度");
-                Key(0x1B); await Task.Delay(250);
+                await Key(0x1B); await Task.Delay(250);
                 runtime.Dispose(); runtime = null;
                 runtime = new Runtime(workspace, frostedCapability: () => false); header = runtime.Headers[id];
                 dialog = ShowStyle();
@@ -149,6 +149,7 @@ internal static class FrostedStrengthChecks
                 }
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
                 Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
+                Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
             finally
@@ -168,12 +169,9 @@ internal static class FrostedStrengthChecks
         double sum = 0, squares = 0; for (var i = 0; i < width; i++) { var value = bitmap.GetPixel(i, 0).R; sum += value; squares += value * value; }
         return Math.Sqrt(Math.Max(0, squares / width - sum / width * (sum / width)));
     }
-    private static void Key(byte key, bool alt = false)
-    { if (alt) keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); if (alt) keybd_event(0x12, 0, 2, UIntPtr.Zero); }
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     private sealed class FaultStore(IWorkspaceStore inner) : IWorkspaceStore
     { internal bool FailNext; public StateRead Read() => inner.Read(); public void Save(WorkspaceState state) { if (FailNext) { FailNext = false; throw new IOException("指定强度保存故障"); } inner.Save(state); } public void RestoreBackup() => inner.RestoreBackup(); }
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] private static extern int GetGuiResources(IntPtr process, uint flags);
 }

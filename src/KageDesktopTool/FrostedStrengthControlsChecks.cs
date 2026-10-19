@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -24,7 +23,6 @@ internal static class FrostedStrengthControlsChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; var exit = 1;
         session.Defer(() => runtime?.Dispose());
-        session.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -51,15 +49,13 @@ internal static class FrostedStrengthControlsChecks
                 var original = workspace.Snapshot.Folders.First().Folder; var originalJson = File.ReadAllBytes(jsonPath);
                 var dialog = ShowStyle(); await Task.Delay(300);
                 Require(dialog.Hex.IsKeyboardFocused, "窗口打开时键盘焦点仍在颜色输入框");
-                var hover = await DesktopCheckSession.InputPointAsync(runtime, dialog, dialog.FrostedStrength,
-                    new Point(dialog.FrostedStrength.ActualWidth / 2, dialog.FrostedStrength.ActualHeight / 2));
-                SetCursorPos((int)hover.X, (int)hover.Y);
+                await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.FrostedStrength));
                 await DesktopCheckSession.WaitAsync(() => PresentationSource.CurrentSources.Cast<PresentationSource>()
                     .Any(source => source.RootVisual is DependencyObject rootVisual && Descendants<TextBlock>(rootVisual)
                         .Any(text => text.IsVisible && text.Text == Hint)), "真实悬停没有显示完整中文键盘用法", attempts: 50);
                 Require(dialog.Hex.IsKeyboardFocused, "真实鼠标悬停显示说明但不转移键盘焦点");
                 await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "02-真实悬浮说明.png"), () => [header], () => dialog.Activate());
-                SetCursorPos((int)hover.X + 30, (int)hover.Y + 80);
+                await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex));
                 await Press(0x26);
                 Require(header.Record.FrostedStrength == 75, "滑块没有焦点时方向键不修改强度");
                 await FocusStrength();
@@ -128,13 +124,8 @@ internal static class FrostedStrengthControlsChecks
                     for (var tab = 0; tab < 40 && !dialog.FrostedStrength.IsKeyboardFocusWithin; tab++) await Press(0x09);
                     Require(dialog.FrostedStrength.IsKeyboardFocusWithin, "真实 Tab 可将焦点移到强度滑块");
                 }
-                async Task Click(FrameworkElement element)
-                {
-                    var point = await DesktopCheckSession.InputPointAsync(runtime, dialog, element,
-                        new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-                    SetCursorPos((int)point.X, (int)point.Y); await Task.Delay(80);
-                    mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(220);
-                }
+                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
+                Task Press(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
                 void CheckPreview(int strength, string message)
                 {
                     Require(header.Record == original with { FrostedStrength = strength }
@@ -175,18 +166,8 @@ internal static class FrostedStrengthControlsChecks
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             foreach (var child in Descendants<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
     }
-    private static async Task Press(byte key, bool alt = false)
-    {
-        if (alt) keybd_event(0x12, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero);
-        if (alt) keybd_event(0x12, 0, 2, UIntPtr.Zero);
-        await Task.Delay(90);
-    }
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     private sealed class FaultStore(IWorkspaceStore inner) : IWorkspaceStore
     { internal bool FailNext; public StateRead Read() => inner.Read(); public void Save(WorkspaceState state) { if (FailNext) { FailNext = false; throw new IOException("指定键盘强度保存故障"); } inner.Save(state); } public void RestoreBackup() => inner.RestoreBackup(); }
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }
