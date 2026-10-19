@@ -92,6 +92,17 @@ internal static class FrostedCaptureChecks
                 Require(interruption is IOException && interruption.Message == "指定捕获回调中断"
                     && !session.Input.HasPendingInput && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0,
                     "捕获回调异常保留原始主因，并在外层恢复前实际局部松开");
+                var diagnostic = Directory.GetFiles(evidence, "gesture-*.txt").Select(File.ReadAllText)
+                    .Single(detail => detail.Contains("指定捕获回调中断"));
+                Require(WindowsDesktop.GetCursorPos(out var currentCursor), "能读取真实中断后的鼠标现场");
+                var currentPoint = new Point(currentCursor.X, currentCursor.Y);
+                var currentHit = WindowsDesktop.WindowFromPoint(currentCursor);
+                Require(diagnostic.Contains($"Folder={id}；窗口={new WindowInteropHelper(header).Handle}；控件=Thumb/")
+                    && diagnostic.Contains($"已验证落点={currentPoint - new Vector(0, 12)}；已验证命中HWND={interrupted.Host}")
+                    && diagnostic.Contains($"现场=当前落点={currentPoint}；当前命中HWND={currentHit}")
+                    && diagnostic.Contains("目标窗口内落点控件=")
+                    && diagnostic.Contains($"捕获HWND={interrupted.Host}") && diagnostic.Contains("阶段=持有"),
+                    "同一手势interface的真实Folder中断日志包含目标HWND、控件、已验证命中和移动后的实际落点／命中／捕获身份");
                 await Wait(() => !runtime.Interacting, "异常局部松开后原生布局交互结束");
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == interrupted.Height
                     && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == interrupted.Feedback + 1,

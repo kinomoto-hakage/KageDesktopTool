@@ -38,6 +38,51 @@ internal static class DesktopGestureProtocolChecks
         await input.RestoreAsync(); await input.RestoreAsync();
         Require(adapter.Releases == 1, "成功释放后重复恢复不重放输入");
         adapter = new RecordingInput { FailDownAfterSend = true };
+        var identityDiagnostics = new List<string>();
+        input = new DesktopCheckGestures(adapter, identityDiagnostics.Add);
+        await Failure(() => input.ClickAsync(target));
+        Require(identityDiagnostics.Exists(detail => detail.Contains("阶段=按下")
+            && detail.Contains("已验证落点=20,30") && detail.Contains("已验证命中HWND=")
+            && detail.Contains("现场=")), "发送失败记录已验证落点、命中身份和独立现场，不把旧验证伪装为当前命中");
+        adapter = new RecordingInput { FailRelease = true };
+        identityDiagnostics.Clear();
+        var identityTarget = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "协议窗口=111；控件=目标",
+            () => Task.FromResult(new Point(20, 30)), () => new Point(20, 30), observe: point => point is { } verified
+                ? new(verified, new IntPtr(111), "协议已验证窗口=111")
+                : new(new Point(80, 90), new IntPtr(222), "协议当前窗口=222；捕获HWND=333"));
+        input = new DesktopCheckGestures(adapter, identityDiagnostics.Add);
+        var identityFailure = await Failure(() => input.HoldPointerAsync(identityTarget, async held =>
+        {
+            await held.MoveAsync(new Point(80, 90));
+            throw new IOException("身份变化后的场景主因");
+        }));
+        Require(identityDiagnostics.Count == 2 && identityDiagnostics.TrueForAll(detail =>
+            detail.Contains("已验证落点=20,30；已验证命中HWND=111")
+            && detail.Contains("现场=当前落点=80,90；当前命中HWND=222") && detail.Contains("捕获HWND=333"))
+            && identityFailure.ToString().Contains("身份变化后的场景主因") && identityFailure.ToString().Contains("释放故障"),
+            "持有移动后的操作和释放故障区分已验证身份与新现场，且保留双方主因；仅协议");
+        adapter.FailRelease = false; await input.RestoreAsync();
+
+        adapter = new RecordingInput { FailRelease = true };
+        var diagnosticBroken = false; var prepares = 0;
+        identityTarget = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "诊断故障目标",
+            () => { prepares++; return Task.FromResult(new Point(20, 30)); }, () => new Point(20, 30),
+            observe: point => diagnosticBroken ? throw new IOException("现场采集指定故障")
+                : new(point!.Value, new IntPtr(111), "协议已验证身份"));
+        using (var diagnosticSession = new DesktopCheckSession("gesture-diagnostics", adapter, identityDiagnostics.Add))
+        {
+            identityFailure = await Failure(() => diagnosticSession.Input.HoldPointerAsync(identityTarget, _ =>
+            { diagnosticBroken = true; throw new IOException("诊断失败前的主因"); }));
+            Require(identityFailure.ToString().Contains("诊断失败前的主因") && identityFailure.ToString().Contains("释放故障")
+                && identityFailure.ToString().Contains("现场采集指定故障") && diagnosticSession.Input.HasPendingInput,
+                "现场采集失败仍保留操作、释放和诊断错误，责任未丢失；仅协议");
+            var recovered = false;
+            diagnosticSession.Defer(() => { recovered = !adapter.Down; });
+            adapter.FailRelease = false; await diagnosticSession.RestoreAsync();
+            Require(recovered && prepares == 1 && !diagnosticSession.Input.HasPendingInput,
+                "诊断故障不阻断局部释放尝试及会话优先恢复，也不重新准备旧目标；仅协议");
+        }
+        adapter = new RecordingInput { FailDownAfterSend = true };
         input = new DesktopCheckGestures(adapter, _ => throw new IOException("诊断故障"));
         var failure = await Failure(() => input.ClickAsync(target));
         Require(failure.ToString().Contains("按下后故障") && failure.ToString().Contains("诊断故障")
