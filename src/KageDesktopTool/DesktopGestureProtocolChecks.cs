@@ -28,6 +28,7 @@ internal static class DesktopGestureProtocolChecks
 
     private static async Task VerifyAsync()
     {
+        await DesktopKeyboardProtocolChecks.VerifyAsync(message => Require(true, message));
         var adapter = new RecordingInput();
         IDesktopCheckGestures input = new DesktopCheckGestures(adapter, _ => { });
         var target = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "协议目标", () => Task.FromResult(new Point(20, 30)), () => new Point(20, 30));

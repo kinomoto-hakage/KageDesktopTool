@@ -21,6 +21,8 @@ internal interface IDesktopCheckGestures
     Task HoverAsync(DesktopInputTarget target);
     Task ClickAsync(DesktopInputTarget target);
     Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
+    Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers);
+    Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action);
     Task DragSliderAsync(Runtime runtime, Window window, Slider slider, int value);
     Task RestoreAsync();
 }
@@ -39,12 +41,13 @@ internal interface IDesktopInputAdapter
     Task PauseAsync(int milliseconds);
 }
 
-internal sealed class DesktopInputTarget(Dispatcher dispatcher, string description, Func<Task<Point>> prepare, Func<Point> revalidate)
+internal sealed class DesktopInputTarget(Dispatcher dispatcher, string description, Func<Task<Point>> prepare, Func<Point> revalidate, Action? verifyKeyboard = null)
 {
     internal Dispatcher Dispatcher { get; } = dispatcher;
     internal string Description { get; } = description;
     internal Task<Point> PrepareAsync() => prepare();
     internal Point Revalidate() => revalidate();
+    internal void VerifyKeyboard() => verifyKeyboard?.Invoke();
 
     internal static DesktopInputTarget For(Runtime? runtime, Window window, FrameworkElement element, Func<Point>? offset = null)
     {
@@ -62,11 +65,12 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
                 if (GetAncestor(hit, 2) != handle) throw new InvalidOperationException($"真实输入目标被遮挡：目标={handle}；命中={hit}；落点={point}。");
                 VerifyControl(window, element, point);
                 return point;
-            });
+            }, () => VerifyKeyboardWindow(window, handle));
     }
 
     internal static DesktopInputTarget For(Runtime runtime, FolderHeader header, FrameworkElement element, Func<Point>? offset = null)
     {
+        var handle = new WindowInteropHelper(header).Handle;
         Point Offset() => offset?.Invoke() ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2);
         var source = PresentationSource.FromVisual(element);
         return new(element.Dispatcher, $"Folder={header.Record.Id}；控件={element.GetType().Name}/{element.Name}",
@@ -78,7 +82,14 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
                 if (!DesktopCheckSession.OwnsPoint(header, point)) throw new InvalidOperationException($"Folder 输入目标被遮挡：落点={point}。");
                 VerifyControl(header, element, point);
                 return point;
-            });
+            }, () => VerifyKeyboardWindow(header, handle));
+    }
+
+    private static void VerifyKeyboardWindow(Window window, IntPtr handle)
+    {
+        // 焦点由场景准备；失效时只拒绝，绝不激活或改点其他窗口。
+        if (handle == IntPtr.Zero || GetAncestor(GetForegroundWindow(), 2) != GetAncestor(handle, 2) || !window.IsKeyboardFocusWithin)
+            throw new InvalidOperationException($"键盘目标已失去活动焦点：目标={handle}；前景={GetForegroundWindow()}。");
     }
 
     private static void VerifyControl(Window window, FrameworkElement element, Point point)
@@ -92,6 +103,7 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 }
 
 internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<string> diagnose) : IDesktopCheckGestures
@@ -106,6 +118,10 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
     public Task HoverAsync(DesktopInputTarget target) => RunAsync(target, [], _ => Task.CompletedTask);
     public Task ClickAsync(DesktopInputTarget target) => RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask);
     public Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action) => RunAsync(target, [DesktopInputCode.LeftButton], action);
+    public Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers) =>
+        HoldKeysAsync(target, modifiers.Append(key).ToArray(), () => Task.CompletedTask);
+    public Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action) =>
+        RunAsync(target, keys.Select(code => new DesktopInputCode(code)).ToArray(), _ => action());
 
     public async Task DragSliderAsync(Runtime runtime, Window window, Slider slider, int value)
     {
@@ -133,12 +149,14 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         var errors = new List<Exception>(); var phase = "准备"; DesktopPointerHold? hold = null;
         try
         {
+            if (codes.Any(code => !code.Pointer)) target.VerifyKeyboard();
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("相关输入已由外部按住，拒绝接管或松开。");
             var point = await target.PrepareAsync();
             if (target.Revalidate() != point) throw new InvalidOperationException("准备后的真实输入落点已变化。");
             phase = "定位"; adapter.Move(point); await adapter.PauseAsync(80);
             if (target.Revalidate() != point) throw new InvalidOperationException("实际发送前的真实输入落点已变化。");
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("发送前相关输入被外部按住。");
+            if (codes.Any(code => !code.Pointer)) target.VerifyKeyboard();
             phase = "按下";
             foreach (var code in codes)
             {
