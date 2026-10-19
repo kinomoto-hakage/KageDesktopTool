@@ -89,18 +89,18 @@ internal static class FrostedStrengthControlsChecks
                 Require(dialog.FrostedStrength.IsEnabled && ResetButton().IsEnabled && header.Record.Frosted && header.Record.FrostedStrength == 100,
                     "重新勾选后恢复键盘与默认按钮并保留强度");
                 await Click(ResetButton()); CheckPreview(50, "重新启用后恢复默认仍沿用完整草稿");
-                store.FailNext = true; await Click(dialog.ApplyButton);
+                store.FailNext = true; await Apply(succeeds: false);
                 Require(dialog.IsVisible && dialog.Error.Text.Length != 0 && !dialog.Interaction.Closed,
                     "恢复默认保存失败后保留可重试草稿并显示错误");
                 CheckPreview(50, "保存失败不发布正式记录或 JSON");
-                await Click(dialog.ApplyButton);
+                await Apply();
                 Require(!dialog.IsVisible && workspace.Snapshot.Folders.First().Folder == original with { FrostedStrength = 50 },
                     "真实应用重试只保存当前强度 50%");
                 original = workspace.Snapshot.Folders.First().Folder; originalJson = File.ReadAllBytes(jsonPath);
                 dialog = ShowStyle(); Require(dialog.StrengthValue.Text == "50%", "应用后重新打开显示 50%");
                 await Press(0x1B); await Restart();
                 Require(header.Record == original, "恢复默认应用后的完整样式重启恢复");
-                dialog = ShowStyle(); await FocusStrength(); await Press(0x23); await Click(dialog.ApplyButton);
+                dialog = ShowStyle(); await FocusStrength(); await Press(0x23); await Apply();
                 original = workspace.Snapshot.Folders.First().Folder; originalJson = File.ReadAllBytes(jsonPath);
                 await Restart(); Require(header.Record.FrostedStrength == 100, "键盘 End 的有效强度应用并重启恢复 100%");
                 dialog = ShowStyle(); await FocusStrength(); await Press(0x24); await Click(ResetButton());
@@ -111,7 +111,7 @@ internal static class FrostedStrengthControlsChecks
                 original = workspace.Snapshot.Folders.First().Folder; originalJson = File.ReadAllBytes(jsonPath);
                 dialog = ShowStyle(); await FocusStrength(); await Press(0x24); CheckPreview(0, "完全不透明时键盘仍可调整至零");
                 await Click(ResetButton()); CheckPreview(50, "完全不透明时恢复默认仍可预览");
-                await Click(dialog.ApplyButton); await Restart();
+                await Apply(); await Restart();
                 Require(header.Record.FrostedStrength == 50 && header.Record.Opacity == 1 && header.Record.Frosted,
                     "完全不透明时恢复默认应用和重启保留强度与开启意图");
                 Require(workspace.Snapshot.Folders.Last().Folder == records[1] && File.ReadAllBytes(content).SequenceEqual(new byte[] { 0, 42, 255 }),
@@ -126,6 +126,17 @@ internal static class FrostedStrengthControlsChecks
                 }
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
                 Task Press(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
+                async Task Apply(bool succeeds = true)
+                {
+                    var expected = dialog.Interaction.Draft;
+                    await Click(dialog.ApplyButton);
+                    // 输入已松开不代表异步保存完成；等待场景自己的成功或可重试错误结果。
+                    await DesktopCheckSession.WaitAsync(() => succeeds
+                        ? !dialog.IsVisible && dialog.Interaction.Closed
+                            && workspace.Snapshot.Folders.Single(f => f.Folder.Id == id).Folder == expected
+                        : dialog.IsVisible && !dialog.Interaction.Closed && dialog.ApplyButton.IsEnabled && dialog.Error.Text.Length != 0,
+                        succeeds ? "真实应用尚未完成保存、发布正式记录并关闭样式窗口。" : "真实保存故障尚未显示可重试错误。");
+                }
                 void CheckPreview(int strength, string message)
                 {
                     Require(header.Record == original with { FrostedStrength = strength }

@@ -93,28 +93,32 @@ internal static class FrostedStrengthChecks
                 Require(!dialog.IsVisible && workspace.Snapshot.Folders.First().Folder == original && !header.Record.Frosted,
                     "真实 Esc 撤销本次开关与强度预览");
                 dialog = ShowStyle(); await Click(dialog.Frosted); await DragSlider(dialog.FrostedStrength, 75);
-                store.FailNext = true; await Click(dialog.ApplyButton);
+                store.FailNext = true; await Apply(succeeds: false);
                 Require(dialog.IsVisible && !dialog.Interaction.Closed && dialog.Error.Text.Length != 0
                     && workspace.Snapshot.Folders.First().Folder == original && File.ReadAllBytes(statePath).SequenceEqual(originalJson)
                     && header.Record.FrostedStrength == 75, "真实应用故障保持原正式 JSON 与可重试强度草稿");
-                await Click(dialog.ApplyButton);
+                await Apply();
                 Require(workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75
                     && workspace.Snapshot.Folders.Last().Folder == records[1], "真实重试整体保存目标强度且其他 Folder 不受影响");
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                await DesktopCheckSession.WaitAsync(() => !header.Record.Expanded && !workspace.Snapshot.Folders.First().Folder.Expanded,
+                    "真实折叠尚未完成保存与正式展示更新。");
                 Require(!header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实折叠后头部保留已保存 75% 强度");
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                await DesktopCheckSession.WaitAsync(() => header.Record.Expanded && workspace.Snapshot.Folders.First().Folder.Expanded,
+                    "真实展开尚未完成保存与正式展示更新。");
                 Require(header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实展开后头部和展示部分继续统一 75% 强度");
                 dialog = ShowStyle(); Require(dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
                 await DragSlider(dialog.FrostedStrength, 25); await Key(0x73, alt: true); await Task.Delay(300);
                 Require(!dialog.IsVisible && header.Record.FrostedStrength == 75 && workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75,
                     "真实 Alt+F4 关闭窗口撤销尚未应用的修改");
-                dialog = ShowStyle(); await DragSlider(dialog.FrostedStrength, 0); await Click(dialog.ApplyButton);
+                dialog = ShowStyle(); await DragSlider(dialog.FrostedStrength, 0); await Apply();
                 runtime.Dispose(); runtime = null;
                 workspace = new DesktopWorkspace(store, new NoStartup()); Require((await workspace.InitializeAsync(displays)).Succeeded, "重建真实磁盘工作区");
                 runtime = new Runtime(workspace); header = runtime.Headers[id]; await DesktopCheckSession.WaitAsync(() => header.FrostedVisible, "重建后背景不可用");
                 Require(header.Record.FrostedStrength == 0 && header.Record.Frosted && File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }),
                     "重启恢复清晰零值与开启意图，内容字节未变");
-                dialog = ShowStyle(); await DragSlider(dialog.Transparency, 0); await DragSlider(dialog.FrostedStrength, 100); await Click(dialog.ApplyButton);
+                dialog = ShowStyle(); await DragSlider(dialog.Transparency, 0); await DragSlider(dialog.FrostedStrength, 100); await Apply();
                 Require(header.Record.FrostedStrength == 100 && header.Record.Opacity == 1, "完全不透明时仍可通过真实滑块调整并保存强度");
                 runtime.Dispose(); runtime = null; workspace = new DesktopWorkspace(store, new NoStartup()); await workspace.InitializeAsync(displays);
                 runtime = new Runtime(workspace); header = runtime.Headers[id];
@@ -135,7 +139,7 @@ internal static class FrostedStrengthChecks
                 dialog = ShowStyle();
                 Require(dialog.FrostedStrength.IsEnabled && !header.FrostedVisible && dialog.FrostedStatus.Text == "当前环境无法显示毛玻璃",
                     "平台不可用时保留原因提示，已勾选强度仍可编辑");
-                await DragSlider(dialog.FrostedStrength, 75); await Click(dialog.ApplyButton);
+                await DragSlider(dialog.FrostedStrength, 75); await Apply();
                 runtime.Dispose(); runtime = null; workspace = new DesktopWorkspace(store, new NoStartup()); await workspace.InitializeAsync(displays);
                 runtime = new Runtime(workspace, frostedCapability: () => false); header = runtime.Headers[id];
                 Require(header.Record.Frosted && header.Record.FrostedStrength == 75 && !header.FrostedVisible && header.Record.Opacity == 1,
@@ -150,6 +154,16 @@ internal static class FrostedStrengthChecks
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
                 Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
                 Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
+                async Task Apply(bool succeeds = true)
+                {
+                    var expected = dialog.Interaction.Draft;
+                    await Click(dialog.ApplyButton);
+                    await DesktopCheckSession.WaitAsync(() => succeeds
+                        ? !dialog.IsVisible && dialog.Interaction.Closed
+                            && workspace.Snapshot.Folders.Single(f => f.Folder.Id == id).Folder == expected
+                        : dialog.IsVisible && !dialog.Interaction.Closed && dialog.ApplyButton.IsEnabled && dialog.Error.Text.Length != 0,
+                        succeeds ? "真实应用尚未完成保存、发布正式记录并关闭样式窗口。" : "真实保存故障尚未显示可重试错误。");
+                }
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
             finally
