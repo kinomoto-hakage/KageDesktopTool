@@ -102,6 +102,9 @@ internal static class FrostedCombinedChecks
                 Require(dialog.FrostedStrength.IsEnabled, "真实系统暂停时正式滑块仍可编辑");
                 await DragStrength(100);
                 await Click(dialog.ApplyButton);
+                await Wait(() => !dialog.IsVisible && dialog.Interaction.Closed
+                    && workspace.Snapshot.Folders.Single(f => f.Folder.Id == previewId).Folder is { Frosted: true, FrostedStrength: 100 },
+                    "真实暂停期间应用已完成异步保存并关闭样式窗口");
                 Require(workspace.Snapshot.Folders.Single(f => f.Folder.Id == previewId).Folder is { Frosted: true, FrostedStrength: 100 }
                     && !runtime.Headers[previewId].FrostedVisible, "真实暂停期间应用保存100%，继续保留系统回退");
                 dialog = runtime.CreateAppearance(previewId)!; dialog.WindowStartupLocation = WindowStartupLocation.Manual;
