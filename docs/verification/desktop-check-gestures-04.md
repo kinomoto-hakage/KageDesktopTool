@@ -1,5 +1,7 @@
 # 组合手势、真实准备边界与完整恢复验收
 
+> 本文保留票据 04 在代码 `8202c1b` 的验收快照。后续审查修复与最终 `531b1dc` 同包结果见[最终交付](desktop-check-gestures-final.md)及[最新覆盖索引](desktop-check-gestures-coverage.md)；不把旧失败日志当作新诊断合同的证明。
+
 日期：2026-10-19。对应 `.scratch/desktop-check-gestures/issues/04-combined-checks-and-recovery.md`。首个代码检查点为 `f42b537`，合入集成后为 `c6a226b`；主根真实回归暴露异步保存等待边界，第二代码检查点为 `43ebf8f`，再次合入集成后为 `1dc2a7a`。
 
 ## 实现与范围

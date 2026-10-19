@@ -2,23 +2,26 @@
 
 日期：2026-10-19。合同为 `.scratch/desktop-check-gestures/spec.md`。本表逐条核对全部 74 条用户故事；真实与协议证据分开，不以定向 adapter 的记录冒充 Windows 输入后果。
 
-最终主工作区同一 `8202c1b` 完整包的 20 项检查已全部通过。本表“通过”仅指列明的源码、协议或真实证据及其明确边界；未实测的环境组合仍在限制中列出。没有把不同二进制或前三票旧包拼接为最终通过。
+最终主工作区同一 `531b1dc` 完整包的 20 项检查已全部通过。本表“通过”仅指列明的源码、协议或真实证据及其明确边界；未实测的环境组合仍在限制中列出。没有把不同二进制或前三票旧包拼接为最终通过。
+
+本轮二十个检查各有独立通过结果，共二十一次 attempt；其中一次 Explorer 恢复超时保留 NeedsAttention／强制退出 -1 与手动恢复记录，第二次独立重试通过。未把该超时改判通过，也不宣称其未修改的生产捕获路径问题已修复，见[独立待评估问题](../../.scratch/desktop-backdrop-capture-lock/issues/01-explorer-recovery-stall.md)。
 
 ## 证据索引
 
-- `审`：集成基点 `dce1573` 至最终代码 `8202c1b` 的源码／调用关系和 diff，尤其 `DesktopCheckGestures`、`DesktopCheckSession` 及四个迁移调用方（含 `43ebf8f` 的场景业务等待修复）。
-- `G`：主工作区最终提交 `8202c1b` 的 `.scratch/check-runs/20261019T211535-ad3125aa/run.json`；同一最终包六项 gestures suite 全部通过，包和摘要见 [04 验收](desktop-check-gestures-04.md)。下列 P／HP／W／K／H／J 均指该最终包原运行。
+- `审`：集成基点 `dce1573` 至最终代码 `531b1dc` 的源码／调用关系和 diff，尤其 `DesktopCheckGestures`、`DesktopCheckSession` 及四个迁移调用方（含 `43ebf8f` 的场景业务等待修复及 `9b01328` 的审查修复）。
+- `G`：主工作区最终提交 `531b1dc` 的 `.scratch/check-runs/20261019T222550-99d81e4a/run.json`；同一最终包六项 gestures suite 全部通过，包和摘要见 [04 验收](desktop-check-gestures-04.md)。下列 P／HP／W／K／H／J 均指该最终包原运行。
 - `P`：G 的 `desktop-gestures-protocol/1/责任协议.txt`，包含指针、键盘和联合协议；仅协议。
 - `HP`：G 的 `desktop-held-gestures-protocol/1/持有协议.txt`；仅协议。
 - `W`：G 的 `desktop-gestures/1/真实指针.txt`；真实 Windows 指针和局部松开。
 - `K`：G 的 `desktop-keyboard/1/真实键盘.txt`；真实键盘、焦点、部分发送和局部松开。
 - `H`：G 的 `desktop-held-gestures/1/真实持有.txt`；真实捕获、隐藏／销毁、菜单、异常及作用域。
 - `J`：G 的 `desktop-gestures-recovery/1/真实准备与联合恢复.txt`，以及 `01-真实遮挡.png`；真实准备边界和完整联合恢复。
-- `S`：主工作区最终包 `.scratch/check-runs/20261019T211613-3212237c/run.json`；`frosted-strength/1/01-正式强度.txt` 及五档蓝绿物理像素截图。
-- `B`：同包 `.scratch/check-runs/20261019T211700-6241d413/run.json`；`frosted-strength-controls/1/02-键盘和恢复默认.txt` 及提示／Tab 截图。
-- `C`：同包 `.scratch/check-runs/20261019T211758-9a9d7efe/run.json`；`frosted-capture/1/review-native-capture.txt`。
-- `X`：同包 `.scratch/check-runs/20261019T211806-282c7e39/run.json`；`frosted-combined/1/03-combined.txt` 和全部组合截图。四组均 Passed、退出 0、恢复完成。
-- `R`：最终同包的十项受影响回归，详见 [04 验收的完整运行索引](desktop-check-gestures-04.md)：原生失败 `20261019T211847-bd5a8e21`、保留 `20261019T211917-0ab82ecf`、失败 OLE `20261019T211924-cc8e098d`、有效显示 `20261019T212016-7904f304`、生命周期 `20261019T212024-3b3a4ea3`、确定性系统 `20261019T212116-9e67b2f1`、正式输入 `20261019T212120-0afd1781`、Explorer 恢复 `20261019T212131-3fbc7d7b`、真实系统设置 `20261019T212158-c3bcf705`、真实节能 `20261019T212215-c2b87124`；全部 Passed、退出 0。
+- `S`：主工作区最终包 `.scratch/check-runs/20261019T222628-a93eadbc/run.json`；`frosted-strength/1/01-正式强度.txt` 及五档蓝绿物理像素截图。
+- `B`：同包 `.scratch/check-runs/20261019T222716-f6b40698/run.json`；`frosted-strength-controls/1/02-键盘和恢复默认.txt` 及提示／Tab 截图。
+- `C`：同包 `.scratch/check-runs/20261019T222815-2baa61e6/run.json`；`frosted-capture/1/review-native-capture.txt`。
+- `D`：最终真实 Folder 捕获失败诊断 `.scratch/check-runs/20261019T222815-2baa61e6/frosted-capture/1/gesture-1c60b7c30d3d4245bb074847a3f79755.txt`；分开记录已验证与当前落点／命中、目标 HWND、控件及捕获身份。根实际读回已验证 1042,336 与当前 1042,348，属于同一最终包的真实故障轨迹，未用协议模拟代替。
+- `X`：同包 `.scratch/check-runs/20261019T222823-2e5d9106/run.json`；`frosted-combined/1/03-combined.txt` 和全部组合截图。四组均 Passed、退出 0、恢复完成。
+- `R`：最终同包的十项受影响回归，详见 [04 验收的完整运行索引](desktop-check-gestures-04.md)：原生失败 `20261019T222905-f65c8b5c`、保留 `20261019T222934-640a0fb1`、失败 OLE `20261019T222941-f3df7454`、有效显示 `20261019T223033-0d6f81bc`、生命周期 `20261019T223042-bfd71254`、确定性系统 `20261019T223134-72f588a5`、正式输入 `20261019T223138-bf2cf067`、Explorer 恢复 `20261019T223150-f1121f69`、真实系统设置 `20261019T225634-c6f8b39e`、真实节能 `20261019T225651-c270eb35`；全部 Passed、退出 0。
 - `V`：主工作区 `.scratch/check-runs/desktop-gestures-final-verification.json`，保存二十项／十五份原运行的最终复核：同提交／零修改、实际 EXE／完整包／清单重算一致、逐 PID／启动时刻核对已退出、系统恢复及版本。
 
 ## 用户故事逐条核对
@@ -30,7 +33,7 @@
 | 3 | 完整与持有动作共用同一 interface | 审、P、HP：通过；所有入口到同一责任核心。 |
 | 4 | 复用稳定命中与已有恢复 | 审、J：通过；原会话准备与恢复继续使用。 |
 | 5 | 隔离内容、状态与证据 | G、S/B/C/X、审：通过；GUID 临时夹具与独立证据，正式文件结果与原内容字节完整。 |
-| 6 | 失败包含目标、命中和阶段 | J、W、K、H：通过；目标 HWND／控件、实际落点／命中及准备／持有／释放日志可追溯。 |
+| 6 | 失败包含目标、命中和阶段 | J、W、K、H：通过；目标 HWND／控件、实际落点／命中及准备／持有／释放日志可追溯。；D 补齐真实 Folder HWND 与已验证／实时命中的分别取证。 |
 | 7 | 每次使用当前窗口与控件身份 | J、审：通过；已毁旧 HWND 不替换目标，重新创建的场景建立新 target。 |
 | 8 | 落点依据当前布局 | J：通过；持续移动超时与定位后窗口移动均拒绝新增按下。 |
 | 9 | 保持物理像素与 DPI 换算 | 审、J、W：通过；沿用 PointToScreen 与真实 HWND 命中；多屏／混合 DPI 未实测。 |
@@ -95,7 +98,7 @@
 | 68 | 组合系统／Explorer／四向／动态像素 | X：通过；按真实 HWND 保留有效前景、释放旧背景、恢复草稿／正式值及实际像素；未自然触发的前景失效分支见限制。 |
 | 69 | 原生失败／保留／有效显示保持基线 | R、审：通过；原检查未整体迁移，同包原生失败／保留／OLE／有效显示及其他受影响回归完整。 |
 | 70 | 真实输入／Shell／系统／Explorer 串行 | G 与各票运行、主任务独占时段记录：通过；完整 CI 与真实执行同样串行。 |
-| 71 | 证据关联确切代码／包／进程／结果 | G、S/B/C/X、R、V：通过；提交8202c1b＋零dirty、同一EXE／完整包／清单实际重算、PID／启动／退出与恢复均保留。 |
+| 71 | 证据关联确切代码／包／进程／结果 | G、S/B/C/X、R、V：通过；提交531b1dc＋零dirty、同一EXE／完整包／清单实际重算、PID／启动／退出与恢复均保留。 |
 | 72 | 明确未实测硬件／DPI／系统限制 | 各票及本表限制：通过；没有推广到未测环境。 |
 | 73 | 调用方删除稳定性／节奏／释放知识 | 审：通过；四组只表达输入意图与场景断言，共用深层责任核心。 |
 | 74 | 复用会话而不增加脚本框架 | 审：通过；无动作语言、产品设置／存储字段或通用自动化框架。 |

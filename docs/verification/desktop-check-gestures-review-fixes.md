@@ -50,3 +50,7 @@ D:/UserFiles/Desktop/CodexWorkSpace/KageDesktopTool/.scratch/worktrees/gestures-
 - 最终完整包摘要：`1D718319F37C132E8B05339BAAAA8F42DB486B7A09209F7DDBE3A79E060CEC4D`；清单摘要及每次 PID／启动时刻／退出结果见原始 `run.json`。仅 apphost EXE 的相同摘要不作为代码相同的证明。
 
 上述真实检查与 CI 执行器契约串行执行。接手时已核对 red 检查进程退出及恢复日志；存活的 dotnet 12388 是 VS Code 项目系统 BuildHost，不是验收执行器。每个 green 记录均为 Passed／退出码 0，真实检查日志确认鼠标、临时窗口与资源恢复。验证仍限本机当前交互式 Windows、硬件和 DPI；全量最终同包复验由集成分支合回后另行记录，不把本轮定向结果扩大为全部系统／多屏组合通过。
+
+## 主工作区最终复验
+
+修复合回为 `531b1dc`，主工作区重新完整 CI 并以唯一同包完成二十个检查的独立通过结果（十五份原运行／二十一次 attempt，保留一次生产路径超时及手动恢复）。新协议、真实 held／capture 诊断及两个共享 Apply 场景均通过。当前包、完整摘要、逐项原运行与未修复生产路径风险见[最终交付](desktop-check-gestures-final.md)；故事 6 由最新覆盖索引 D 的真实 Folder 日志取证。代码未在最终复验后修改。
