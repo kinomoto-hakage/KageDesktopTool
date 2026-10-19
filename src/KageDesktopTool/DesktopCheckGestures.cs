@@ -184,8 +184,9 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
 
     public async Task RestoreAsync()
     {
-        dispatcher?.VerifyAccess(); ended = true;
+        dispatcher?.VerifyAccess();
         if (active) throw new InvalidOperationException("不能在活动手势中恢复会话。");
+        ended = true;
         var errors = new List<Exception>(); await ReleaseAsync(errors); Throw(errors);
     }
 
@@ -223,12 +224,16 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
 internal sealed class DesktopPointerHold(Dispatcher dispatcher, IDesktopInputAdapter adapter, Point start)
 {
     private bool ended;
+    private bool moving;
     internal Point Start { get; } = start;
     internal async Task MoveAsync(Point point, int delay = 25)
     {
         dispatcher.VerifyAccess();
         if (ended) throw new InvalidOperationException("持有能力已结束。");
-        adapter.Move(point); await adapter.PauseAsync(delay);
+        if (moving) throw new InvalidOperationException("持有范围存在竞争移动。");
+        moving = true;
+        try { adapter.Move(point); await adapter.PauseAsync(delay); }
+        finally { moving = false; }
     }
     internal void End() => ended = true;
 }
