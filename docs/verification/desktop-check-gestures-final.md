@@ -40,7 +40,7 @@
 
 主工作区 `531b1dc1a28de40cd765fb2935b21e094ac9963a` 的完整 CI 通过：34 项隔离业务检查、49 项清单检查／51 个程序入口的仓库约束、PowerShell 语法、Windows Release Rebuild（0 警告、0 错误）和执行器契约。执行检查点为 `.scratch/check-runs/desktop-gestures-final-ci-531b1dc.json`。
 
-同一完整包的 20 个检查各有独立通过结果：2 项记录协议与 18 项交互检查，包含六项手势套件、四组迁移场景及十项受影响回归。原生失败／保留／OLE、有效显示、背景生命周期、透明像素输入、Explorer、真实系统设置及节能均保留原入口和断言。详细原运行索引见 [04 验收](desktop-check-gestures-04.md)。
+同一完整包的 20 个检查各有独立通过结果：2 项记录协议与 18 项交互检查，包含六项手势套件、四组迁移场景及十项受影响回归。原生失败／保留／OLE、有效显示、背景生命周期、透明像素输入、Explorer、真实系统设置及节能均保留原入口和断言。最终原运行索引见[覆盖表](desktop-check-gestures-coverage.md)；[04 验收](desktop-check-gestures-04.md)保留该票交付时的历史快照。
 
 `.scratch/check-runs/desktop-gestures-final-plan.json` 为 `Passed`；`.scratch/check-runs/desktop-gestures-final-verification.json` 再次核对十五份原运行的提交、零工作区修改、完整包／EXE／清单摘要、每次启动身份及退出码均一致，全部检查进程已退出。二十个检查共二十一次 attempt，按开始／结束时刻核对没有检查执行重叠；其中一次超时和手动恢复不改判为通过。
 
@@ -73,3 +73,9 @@ ProductVersion: 1.1.3+531b1dc1a28de40cd765fb2935b21e094ac9963a
 实际环境为 Windows NT 10.0.26300、单屏 2560×1600／工作区 2560×1528、150%。未实测其他硬件、多显示器、混合 DPI、其他 Windows／显卡组合或外部并发物理输入。真实节能覆盖 STANDARD 的 0→1→0，HIGH 未实际触发；Explorer 本次自然恢复走有效前景保留分支，未自然触发失效前景重建，未用定向销毁冒充该自然分支的实测。
 
 固定审查基点为 `dce15732c9bf2e75dcb0f54e5fe81ca8fe1d89d0`。初审 Standards 两项与 Spec 一项均已实现修复，见[原报告及独立复核](desktop-check-gestures-review.md)和[修复验收](desktop-check-gestures-review-fixes.md)。两名代理分别对修复范围 `76af3f8…5a49fc7` 独立只读复核；Standards 原项关闭 2、未解决 0，Spec 原项关闭 1、未解决 0，均未发现新增问题。复核未额外运行输入或测试。
+
+## 归档与工作树清理
+
+2026-10-19：清理前再次逐文件比较五个工作树与主工作区归档，10393 个文件全部匹配；44 份原运行记录对应的 25 个完整受测包摘要与原记录一致，原检查进程均已退出。逐个确认工作树干净、分支完整合入及归档索引未变后，已移除 `gestures-01`、`gestures-02`、`gestures-03`、`gestures-04`、`gestures-review` 五个临时工作树及对应临时分支，保留集成分支。
+
+清理记录 `.scratch/check-runs/desktop-gestures-cleanup-verification.json` 为 `Complete`。Git 列表仅剩主工作区，五个目录均不存在；最终主工作区 EXE 与完整包摘要再次核对一致，`src/` 和 `tools/` 与受测提交 `531b1dc` 相同，真实进程视图中无遗留检查进程。首次 Git 移除 01 遇到 261 字符文件路径后中断，重新核对指定残留目录及无重解析点后用原生 PowerShell 清理；其余 Git 移除仅对本次命令启用长路径选项。未更改系统或全局 Git 配置，原始证据和失败记录均保留在主工作区。
