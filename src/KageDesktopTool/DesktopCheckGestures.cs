@@ -185,7 +185,7 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
     public async Task RestoreAsync()
     {
         dispatcher?.VerifyAccess();
-        if (active) throw new InvalidOperationException("不能在活动手势中恢复会话。");
+        if (active) throw new DesktopGestureActiveException();
         ended = true;
         var errors = new List<Exception>(); await ReleaseAsync(errors); Throw(errors);
     }
@@ -220,6 +220,9 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         if (errors.Count > 1) throw new AggregateException("输入操作与清理失败，保留全部原因。", errors);
     }
 }
+
+// 生命周期拒绝不能触发场景资源恢复；释放失败仍交给会话聚合并继续恢复。
+internal sealed class DesktopGestureActiveException() : InvalidOperationException("不能在活动手势中恢复会话。");
 
 internal sealed class DesktopPointerHold(Dispatcher dispatcher, IDesktopInputAdapter adapter, Point start)
 {

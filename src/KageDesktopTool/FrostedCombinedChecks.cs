@@ -77,8 +77,8 @@ internal static class FrostedCombinedChecks
                 dialog = runtime.CreateAppearance(previewId)!; dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = (area.X + 1600) / scale; dialog.Top = (area.Y + 80) / scale;
                 dialog.Show(); await Task.Delay(250);
-                var point = dialog.Frosted.PointToScreen(new Point(15, dialog.Frosted.ActualHeight / 2));
-                SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, dialog.Frosted,
+                    () => new Point(15, dialog.Frosted.ActualHeight / 2)));
                 await Wait(() => runtime.Headers.Values.All(h => h.FrostedVisible), "真实开关使第四个实例即时预览，四向同时显示");
                 await DragStrength(25);
                 await Click(dialog.ResetStrengthButton);
@@ -196,34 +196,28 @@ internal static class FrostedCombinedChecks
                 exit = 0;
                 });
 
-                async Task Click(FrameworkElement element)
-                {
-                    var point = await DesktopCheckSession.InputPointAsync(runtime, dialog!, element, new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-                    SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
-                    await Task.Delay(300);
-                }
-                async Task DragStrength(int value)
-                {
-                    var slider = dialog!.FrostedStrength; slider.UpdateLayout();
-                    var track = (Track)slider.Template.FindName("PART_Track", slider); var thumb = track.Thumb;
-                    var from = await DesktopCheckSession.InputPointAsync(runtime, dialog, thumb, new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2));
-                    var to = track.PointToScreen(new Point(thumb.ActualWidth / 2 + (track.ActualWidth - thumb.ActualWidth) * value / 100.0, track.ActualHeight / 2));
-                    SetCursorPos((int)from.X, (int)from.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                    for (var step = 1; step <= 8; step++) { SetCursorPos((int)Math.Round(from.X + (to.X - from.X) * step / 8), (int)Math.Round(to.Y)); await Task.Delay(30); }
-                    mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(300);
-                }
+                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog!, element));
+                Task DragStrength(int value) => session.Input.DragSliderAsync(runtime, dialog!, dialog!.FrostedStrength, value);
                 async Task KeyboardStrength25()
                 {
                     var slider = dialog!.FrostedStrength; slider.UpdateLayout();
                     var track = (Track)slider.Template.FindName("PART_Track", slider);
                     await Click(track.Thumb);
                     foreach (var key in new byte[] { 0x24, 0x21, 0x21, 0x27, 0x27, 0x27, 0x27, 0x27 })
-                    { WindowsDesktop.keybd_event(key, 0, 0, UIntPtr.Zero); WindowsDesktop.keybd_event(key, 0, 2, UIntPtr.Zero); await Task.Delay(60); }
+                        await session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, slider), key);
                     Require(slider.IsKeyboardFocusWithin && runtime.Headers[previewId].Record.FrostedStrength == 25,
                         "实际聚焦滑块后Home、大步进和方向键预览25%，后续系统与Explorer恢复应使用该有效草稿");
                 }
             }
-            catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); await Screenshot("02-03-combined-failure.png", false); }
+            catch (Exception error)
+            {
+                // 原操作已经失败；失败截图自身不能逃出 Startup 或掩盖主因。
+                exit = 1;
+                File.AppendAllText(log, "失败：" + error + "\n");
+                try { await Screenshot("02-03-combined-failure.png", false); }
+                catch (Exception diagnostic)
+                { File.AppendAllText(log, "失败证据：" + new AggregateException("组合操作与失败截图均失败。", error, diagnostic) + "\n"); }
+            }
             finally
             {
                 try
@@ -269,6 +263,4 @@ internal static class FrostedCombinedChecks
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SystemParametersInfo(uint action, uint size, ref HighContrast value, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wp, string parameter, uint flags, uint timeout, out IntPtr result);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }

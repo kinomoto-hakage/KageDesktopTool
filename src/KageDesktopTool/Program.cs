@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
         if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();
         if (args.Contains("--desktop-held-gestures-check")) return DesktopHeldGestureWindowsChecks.Run();
         if (args.Contains("--desktop-gestures-protocol-check")) return DesktopGestureProtocolChecks.Run();

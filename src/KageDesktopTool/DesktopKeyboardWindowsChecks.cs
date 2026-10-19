@@ -30,6 +30,8 @@ internal static class DesktopKeyboardWindowsChecks
                 window = new Window { Title = "Kage 键盘隔离检查", Width = 420, Height = 230, Content = panel, Topmost = true,
                     WindowStartupLocation = WindowStartupLocation.Manual, Left = area.Left + 50, Top = area.Top + 50 };
                 window.Show(); window.Activate(); field.Focus();
+                // 后台检查进程的 Activate 可能被 Windows 拒绝；由场景真实点击准备前景与初始焦点。
+                await session.Input.ClickAsync(DesktopInputTarget.For(null, window, field));
                 var target = DesktopInputTarget.For(null, window, button);
                 await session.Input.HoverAsync(target);
                 Require(field.IsKeyboardFocused, "真实悬停保留颜色框对应的初始焦点");
@@ -76,6 +78,7 @@ internal static class DesktopKeyboardWindowsChecks
                 closing = new Window { Title = "Kage 关闭目标", Content = closeButton, Width = 280, Height = 150, Topmost = true,
                     WindowStartupLocation = WindowStartupLocation.Manual, Left = area.Left + 540, Top = area.Top + 80 };
                 closing.Show(); closing.Activate(); closeButton.Focus();
+                await session.Input.ClickAsync(DesktopInputTarget.For(null, closing, closeButton));
                 error = await Failure(() => session.Input.KeyAsync(target, 0x73, 0x12));
                 Require(error.ToString().Contains("失去活动焦点") && window.IsVisible && closing.IsVisible && Released(0x12, 0x73),
                     "旧目标仍可见但失去焦点时拒绝 Alt+F4，两个窗口均未误关");
@@ -85,6 +88,7 @@ internal static class DesktopKeyboardWindowsChecks
                     "Alt+F4 目标实际关闭后局部松开，不重新命中旧窗口");
 
                 window.Activate(); button.Focus();
+                await session.Input.ClickAsync(target);
                 adapter.FailReleaseKey = 0x11;
                 error = await Failure(() => session.Input.HoldKeysAsync(target, [0x11, 0x10], () => throw new IOException("释放场景主因")));
                 Require(error.ToString().Contains("释放场景主因") && error.ToString().Contains("指定按键释放异常")
