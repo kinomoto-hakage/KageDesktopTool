@@ -1,10 +1,11 @@
 # 真实输入检查手势深化规格
 
-Status: ready-for-agent
+Status: resolved
 Publication: published
 Test-seam-review: approved
-Implementation: not-started
-Tickets: not-created
+Implementation: complete
+Tickets: resolved
+Integration-branch: codex/desktop-check-gestures
 
 日期：2026-10-18
 
@@ -211,4 +212,12 @@ Q6 已批准失败清理轨迹与四组真实验收，Q7 已确认完整合同�
 - “清理自己的输入”表示配对处理本次登记的责任，不等于释放所有全局输入；目标失效也不免除本次责任。
 - 正常与异常使用同一核心并不等于忽略失败：未确认释放必须保留责任，不能成功返回或继续新手势。
 - “输入处理完成”只表示相应输入处理机会和释放合同，不表示业务、菜单、焦点或材质达到场景期望。
-- `ready-for-agent` 表示规格可进入实施准备，不表示已经实现或通过验收。后续按可独立验收的行为切片生成票据并声明阻塞关系。
+- 发布时的 `ready-for-agent` 表示规格可进入实施准备，不表示已经实现或通过验收；随后按可独立验收的行为切片发布四票及阻塞关系。
+
+## 实施完成
+
+2026-10-19：四张实施票据均已 `resolved`，按 `01 → {02, 03} → 04` 合入 `codex/desktop-check-gestures`。[集成交付与验收](../../docs/verification/desktop-check-gestures-final.md)记录最终受测代码 `531b1dc`、完整包及逐项证据；[覆盖表](../../docs/verification/desktop-check-gestures-coverage.md)核对全部 74 条故事与 11 条验收轨迹。
+
+完整 CI 通过，同包 20 项检查均有独立通过记录。21 次尝试中保留一次 Explorer 恢复超时、手动恢复及独立重试，不将失败改判通过。Standards 两项与 Spec 一项均完成修复及独立复核，未解决项各为 0，见[双轴审查](../../docs/verification/desktop-check-gestures-review.md)。
+
+发现的生产捕获锁停滞[另立 needs-triage 票据](../desktop-backdrop-capture-lock/issues/01-explorer-recovery-stall.md)，未扩大本规格范围修改产品代码；重试通过不代表该问题已修复。实测环境及未覆盖组合见验收记录。

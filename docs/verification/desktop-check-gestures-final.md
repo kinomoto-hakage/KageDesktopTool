@@ -20,7 +20,7 @@
 
 ## 实施与最终证据
 
-四张票据均已 `resolved` 并合入集成分支。最终受测代码为 `531b1dc`；后续只提交票据及验收文档，`src/` 与 `tools/` 保持该受测版本。全部 [74 条故事和 11 条轨迹](desktop-check-gestures-coverage.md)已逐条核对。父规格最终关闭和工作树清理将在双轴审查完成后进行。
+四张票据、父规格及票据计划均已 `resolved`，实施合入集成分支。最终受测代码为 `531b1dc`；后续只提交票据及验收文档，`src/` 与 `tools/` 保持该受测版本。全部 [74 条故事和 11 条轨迹](desktop-check-gestures-coverage.md)已逐条核对。
 
 | 票据 | 验收记录 | 主工作区原始证据归档 | 文件／原始运行数 |
 | --- | --- | --- | --- |
@@ -72,4 +72,4 @@ ProductVersion: 1.1.3+531b1dc1a28de40cd765fb2935b21e094ac9963a
 
 实际环境为 Windows NT 10.0.26300、单屏 2560×1600／工作区 2560×1528、150%。未实测其他硬件、多显示器、混合 DPI、其他 Windows／显卡组合或外部并发物理输入。真实节能覆盖 STANDARD 的 0→1→0，HIGH 未实际触发；Explorer 本次自然恢复走有效前景保留分支，未自然触发失效前景重建，未用定向销毁冒充该自然分支的实测。
 
-固定审查基点为 `dce15732c9bf2e75dcb0f54e5fe81ca8fe1d89d0`。初审 Standards 两项与 Spec 一项均已实现修复，见[原报告](desktop-check-gestures-review.md)和[修复验收](desktop-check-gestures-review-fixes.md)；独立复核与最终工作树清理待完成；此处将在收尾时记录报告和清理复核。
+固定审查基点为 `dce15732c9bf2e75dcb0f54e5fe81ca8fe1d89d0`。初审 Standards 两项与 Spec 一项均已实现修复，见[原报告及独立复核](desktop-check-gestures-review.md)和[修复验收](desktop-check-gestures-review-fixes.md)。两名代理分别对修复范围 `76af3f8…5a49fc7` 独立只读复核；Standards 原项关闭 2、未解决 0，Spec 原项关闭 1、未解决 0，均未发现新增问题。复核未额外运行输入或测试。

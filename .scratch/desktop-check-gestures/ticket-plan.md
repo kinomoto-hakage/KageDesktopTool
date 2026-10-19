@@ -1,9 +1,11 @@
 # 真实输入检查手势深化：票据计划
 
-Status: approved
+Status: resolved
 Approval: approved
 Publication: published
-Tickets: published
+Tickets: resolved
+Implementation: complete
+Integration-branch: codex/desktop-check-gestures
 
 日期：2026-10-18
 
@@ -129,6 +131,12 @@ Tickets: published
 
 用户确认：“批准，按四票及当前依赖发布”。
 
-四张独立票据均为 `ready-for-agent`，阻塞关系为 `01 → {02, 03} → 04`。当前可开始的 frontier 只有 01；01 完成后 02、03 可分别开始，二者完成后才可开始 04。真实检查始终串行。
+发布时四张独立票据均为 `ready-for-agent`，阻塞关系为 `01 → {02, 03} → 04`。发布时可开始的 frontier 只有 01；01 完成后 02、03 可分别开始，二者完成后才可开始 04。真实检查始终串行。
 
-本次不修改或关闭父规格。父规格保留原发布状态快照，当前票据发布状态以本计划和独立 issue 为准；已发布不表示已实现或验收通过。
+发布票据时未修改或关闭父规格，保留当时的发布状态快照；已发布不表示已实现或验收通过。
+
+## 实施完成
+
+2026-10-19：四票已按批准依赖全部实施、测试、审查、提交并合入 `codex/desktop-check-gestures`，各票及父规格均为 `resolved`，无剩余 frontier。[集成交付与验收](../../docs/verification/desktop-check-gestures-final.md)及[覆盖表](../../docs/verification/desktop-check-gestures-coverage.md)保存最终代码 `531b1dc` 的完整 CI、同包 20 项独立通过与全部故事／验收轨迹的对应关系。
+
+Standards 与 Spec 初审三项已修复，独立复核两轴未解决项均为 0，见[双轴审查](../../docs/verification/desktop-check-gestures-review.md)。最终 21 次尝试包含一次原样保留的 Explorer 超时及手动恢复，独立重试通过；未修改的生产捕获锁问题已单列 needs-triage。实施 worktree 的归档与清理核验见集成交付记录。
