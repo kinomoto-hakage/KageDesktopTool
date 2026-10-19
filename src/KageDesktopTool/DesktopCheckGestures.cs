@@ -41,13 +41,18 @@ internal interface IDesktopInputAdapter
     Task PauseAsync(int milliseconds);
 }
 
-internal sealed class DesktopInputTarget(Dispatcher dispatcher, string description, Func<Task<Point>> prepare, Func<Point> revalidate, Action? verifyKeyboard = null)
+internal readonly record struct DesktopInputObservation(Point Point, IntPtr HitWindow, string Identity);
+
+internal sealed class DesktopInputTarget(Dispatcher dispatcher, string description, Func<Task<Point>> prepare, Func<Point> revalidate,
+    Action? verifyKeyboard = null, Func<Point?, DesktopInputObservation>? observe = null)
 {
     internal Dispatcher Dispatcher { get; } = dispatcher;
     internal string Description { get; } = description;
     internal Task<Point> PrepareAsync() => prepare();
     internal Point Revalidate() => revalidate();
     internal void VerifyKeyboard() => verifyKeyboard?.Invoke();
+    internal DesktopInputObservation Observe(Point? point) => observe?.Invoke(point)
+        ?? new(point ?? new Point(double.NaN, double.NaN), IntPtr.Zero, "协议目标未提供原生现场；零句柄不代表真实 Windows 命中");
 
     internal static DesktopInputTarget For(Runtime? runtime, Window window, FrameworkElement element, Func<Point>? offset = null)
     {
@@ -65,7 +70,7 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
                 if (GetAncestor(hit, 2) != handle) throw new InvalidOperationException($"真实输入目标被遮挡：目标={handle}；命中={hit}；落点={point}。");
                 VerifyControl(window, element, point);
                 return point;
-            }, () => VerifyKeyboardWindow(window, handle));
+            }, () => VerifyKeyboardWindow(window, handle), point => ObserveWindow(window, element, handle, source, point));
     }
 
     internal static DesktopInputTarget For(Runtime runtime, FolderHeader header, FrameworkElement element, Func<Point>? offset = null)
@@ -73,7 +78,7 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
         var handle = new WindowInteropHelper(header).Handle;
         Point Offset() => offset?.Invoke() ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2);
         var source = PresentationSource.FromVisual(element);
-        return new(element.Dispatcher, $"Folder={header.Record.Id}；控件={element.GetType().Name}/{element.Name}",
+        return new(element.Dispatcher, $"Folder={header.Record.Id}；窗口={handle}；控件={element.GetType().Name}/{element.Name}",
             () => DesktopCheckSession.InputPointAsync(runtime, header, element, Offset()), () =>
             {
                 if (!element.IsVisible || source == null || PresentationSource.FromVisual(element) != source)
@@ -82,7 +87,27 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
                 if (!DesktopCheckSession.OwnsPoint(header, point)) throw new InvalidOperationException($"Folder 输入目标被遮挡：落点={point}。");
                 VerifyControl(header, element, point);
                 return point;
-            }, () => VerifyKeyboardWindow(header, handle));
+            }, () => VerifyKeyboardWindow(header, handle), point => ObserveWindow(header, element, handle, source, point));
+    }
+
+    // 只读现场；不重新准备、命中等待、激活或访问已脱离视觉源的控件坐标。
+    private static DesktopInputObservation ObserveWindow(Window window, FrameworkElement element, IntPtr originalHandle,
+        PresentationSource? originalSource, Point? point)
+    {
+        if (point == null)
+        {
+            if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("诊断无法读取当前鼠标位置。");
+            point = new Point(cursor.X, cursor.Y);
+        }
+        var currentHandle = new WindowInteropHelper(window).Handle;
+        var sourceMatches = originalSource != null && PresentationSource.FromVisual(element) == originalSource;
+        var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.Value.X, Y = (int)point.Value.Y });
+        var control = currentHandle != IntPtr.Zero && sourceMatches && window.IsVisible
+            ? window.InputHitTest(window.PointFromScreen(point.Value)) as DependencyObject : null;
+        var identity = $"目标HWND={originalHandle}；当前目标HWND={currentHandle}；目标存活={WindowsDesktop.IsWindow(originalHandle)}"
+            + $"；目标源一致={sourceMatches}；控件={element.GetType().Name}/{element.Name}；命中根HWND={GetAncestor(hit, 2)}"
+            + $"；目标窗口内落点控件={control?.GetType().Name ?? "空或目标已脱离"}/{(control as FrameworkElement)?.Name}；捕获HWND={GetCapture()}";
+        return new(point.Value, hit, identity);
     }
 
     private static void VerifyKeyboardWindow(Window window, IntPtr handle)
@@ -104,6 +129,7 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
 
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetCapture();
 }
 
 internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<string> diagnose) : IDesktopCheckGestures
@@ -112,7 +138,8 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
     private bool active;
     private bool ended;
     private Dispatcher? dispatcher;
-    private string lastTarget = "尚无目标";
+    private DesktopInputTarget? lastTarget;
+    private DesktopInputObservation? lastVerified;
     public bool HasPendingInput => pending.Count != 0;
 
     public Task HoverAsync(DesktopInputTarget target) => RunAsync(target, [], _ => Task.CompletedTask);
@@ -145,7 +172,7 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         target.Dispatcher.VerifyAccess();
         if (ended || active || pending.Count != 0) throw new InvalidOperationException("会话已结束、存在竞争手势或仍有待清理输入。");
         if (dispatcher != null && dispatcher != target.Dispatcher) throw new InvalidOperationException("同一会话只能使用一个目标 Dispatcher。");
-        dispatcher = target.Dispatcher; lastTarget = target.Description; active = true;
+        dispatcher = target.Dispatcher; lastTarget = target; lastVerified = null; active = true;
         var errors = new List<Exception>(); var phase = "准备"; DesktopPointerHold? hold = null;
         try
         {
@@ -153,8 +180,10 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("相关输入已由外部按住，拒绝接管或松开。");
             var point = await target.PrepareAsync();
             if (target.Revalidate() != point) throw new InvalidOperationException("准备后的真实输入落点已变化。");
+            lastVerified = target.Observe(point);
             phase = "定位"; adapter.Move(point); await adapter.PauseAsync(80);
             if (target.Revalidate() != point) throw new InvalidOperationException("实际发送前的真实输入落点已变化。");
+            lastVerified = target.Observe(point);
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("发送前相关输入被外部按住。");
             if (codes.Any(code => !code.Pointer)) target.VerifyKeyboard();
             phase = "按下";
@@ -170,8 +199,7 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         catch (Exception error)
         {
             errors.Add(error);
-            try { diagnose($"阶段={phase}；目标={target.Description}；待清理={string.Join(",", pending)}；错误={error}"); }
-            catch (Exception diagnostic) { errors.Add(diagnostic); }
+            Diagnose(phase, error, errors);
         }
         finally
         {
@@ -205,13 +233,32 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
             catch (Exception error)
             {
                 errors.Add(error);
-                try { diagnose($"阶段=释放；目标={lastTarget}；输入={code}；错误={error}"); }
-                catch (Exception diagnostic) { errors.Add(diagnostic); }
+                Diagnose("释放", error, errors, $"输入={code}；");
             }
         }
         // 只提供消息处理机会；不猜测业务、菜单、焦点或材质完成。
         try { await adapter.PauseAsync(200); }
-        catch (Exception error) { errors.Add(error); }
+        catch (Exception error) { errors.Add(error); Diagnose("释放消息处理", error, errors); }
+    }
+
+    private void Diagnose(string phase, Exception error, List<Exception> errors, string extra = "")
+    {
+        var verified = lastVerified is { } previous
+            ? $"已验证落点={previous.Point}；已验证命中HWND={previous.HitWindow}；已验证身份={previous.Identity}"
+            : "已验证落点=未完成验证；已验证命中HWND=未完成验证";
+        string current;
+        try
+        {
+            var observation = lastTarget!.Observe(null);
+            current = $"当前落点={observation.Point}；当前命中HWND={observation.HitWindow}；{observation.Identity}";
+        }
+        catch (Exception diagnostic)
+        {
+            errors.Add(diagnostic);
+            current = $"现场采集失败={diagnostic}；当前命中未知，不能沿用已验证命中";
+        }
+        try { diagnose($"阶段={phase}；目标={lastTarget?.Description}；{verified}；现场={current}；{extra}待清理={string.Join(",", pending)}；错误={error}"); }
+        catch (Exception diagnostic) { errors.Add(diagnostic); }
     }
 
     private static void Throw(List<Exception> errors)

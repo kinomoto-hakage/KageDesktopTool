@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
@@ -67,6 +68,18 @@ internal static class DesktopHeldGestureWindowsChecks
                 Require(GetCapture() == recipientHandle, "局部输入清理保留其他窗口的场景捕获");
                 ReleaseCapture();
 
+                error = await Failure(() => session.Input.HoldPointerAsync(target, _ =>
+                {
+                    SetCapture(recipientHandle);
+                    throw new IOException("诊断：捕获转移后中断");
+                }));
+                var diagnostic = Diagnostic("诊断：捕获转移后中断");
+                Require(error.Message.Contains("捕获转移后中断") && GetCapture() == recipientHandle
+                    && diagnostic.Contains($"捕获HWND={recipientHandle}") && diagnostic.Contains("现场=当前落点="),
+                    "真实转移捕获后的诊断记录当前接收HWND，局部释放保留场景捕获");
+                Released("转移捕获中断后真实左键已局部释放");
+                ReleaseCapture();
+
                 await session.Input.HoldPointerAsync(target, _ => { window.Hide(); return Task.CompletedTask; });
                 Released("持有目标隐藏后无需重建或重新命中旧目标即可松开");
                 window.Show(); window.Activate();
@@ -75,6 +88,17 @@ internal static class DesktopHeldGestureWindowsChecks
                 { window.Close(); return Task.CompletedTask; });
                 Require(!WindowsDesktop.IsWindow(oldHandle), "持有期间目标 HWND 确实已销毁");
                 Released("目标关闭及销毁后仍局部松开，不重放点击");
+
+                (window, button) = CreateWindow("目标销毁诊断");
+                oldHandle = new WindowInteropHelper(window).Handle;
+                error = await Failure(() => session.Input.HoldPointerAsync(DesktopInputTarget.For(null, window, button), _ =>
+                { window.Close(); throw new IOException("诊断：目标销毁后中断"); }));
+                diagnostic = Diagnostic("诊断：目标销毁后中断");
+                Require(error.Message.Contains("目标销毁后中断") && !WindowsDesktop.IsWindow(oldHandle)
+                    && diagnostic.Contains($"目标HWND={oldHandle}；当前目标HWND=0；目标存活=False")
+                    && diagnostic.Contains("现场=当前落点=") && !diagnostic.Contains("现场采集失败"),
+                    "真实销毁目标后的诊断保留原HWND并如实标明当前零句柄与新命中，不访问旧控件坐标");
+                Released("销毁目标的诊断不阻断局部释放");
 
                 (window, button) = CreateWindow("后续合法业务目标");
                 var menu = new ContextMenu(); menu.Items.Add(new MenuItem { Header = "合法保持打开的菜单" });
@@ -123,6 +147,8 @@ internal static class DesktopHeldGestureWindowsChecks
             window.Show(); window.Activate(); return (window, button);
         }
         void Released(string message) => Require(!adapter.IsDown(DesktopInputCode.LeftButton) && !session.Input.HasPendingInput, message);
+        string Diagnostic(string reason) => Directory.GetFiles(Path.GetDirectoryName(log)!, "gesture-*.txt")
+            .Select(File.ReadAllText).Single(detail => detail.Contains(reason));
         void Require(bool value, string message)
         { if (!value) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
     }

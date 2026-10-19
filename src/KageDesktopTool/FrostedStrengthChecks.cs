@@ -154,16 +154,7 @@ internal static class FrostedStrengthChecks
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
                 Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
                 Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
-                async Task Apply(bool succeeds = true)
-                {
-                    var expected = dialog.Interaction.Draft;
-                    await Click(dialog.ApplyButton);
-                    await DesktopCheckSession.WaitAsync(() => succeeds
-                        ? !dialog.IsVisible && dialog.Interaction.Closed
-                            && workspace.Snapshot.Folders.Single(f => f.Folder.Id == id).Folder == expected
-                        : dialog.IsVisible && !dialog.Interaction.Closed && dialog.ApplyButton.IsEnabled && dialog.Error.Text.Length != 0,
-                        succeeds ? "真实应用尚未完成保存、发布正式记录并关闭样式窗口。" : "真实保存故障尚未显示可重试错误。");
-                }
+                Task Apply(bool succeeds = true) => StyleDialogChecks.ApplyAsync(session.Input, runtime, dialog, workspace, succeeds);
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
             finally
