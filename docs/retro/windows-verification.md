@@ -1,6 +1,6 @@
 # Windows 验证与交接
 
-先运行 `tools/windows/verify-ci.ps1`；CI 只执行隔离业务分组、仓库约束和 Windows 构建。需要真实输入、Shell 或系统状态的检查在用户交互会话串行执行。
+先运行 `tools/windows/verify-ci.ps1`；CI 执行隔离业务分组、仓库约束、Windows 构建及执行器契约。末尾执行器契约也取得真实检查使用的同一 Windows 会话 mutex，所以完整 CI 必须与 `verify-release.ps1` 及其他工作树的完整 CI 串行。独立编译和隔离业务检查可以并行；需要真实输入、Shell 或系统状态的检查在用户交互会话串行执行。
 
 ## 选择与运行
 

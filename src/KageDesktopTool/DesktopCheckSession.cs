@@ -62,6 +62,7 @@ internal sealed class DesktopCheckSession : IDisposable
         var errors = new List<Exception>();
         // 输入责任优先于场景恢复，不依赖普通恢复栈的登记顺序。
         try { await Input.RestoreAsync(); }
+        catch (DesktopGestureActiveException) { throw; }
         catch (Exception error) { errors.Add(error); }
         while (restore.TryPop(out var action))
         {
