@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result"],
   "checks": [
+    { "name": "desktop-held-gestures-protocol", "arguments": ["--desktop-held-gestures-protocol-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
+    { "name": "desktop-held-gestures", "arguments": ["--desktop-held-gestures-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
     { "name": "desktop-gestures-protocol", "arguments": ["--desktop-gestures-protocol-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
     { "name": "desktop-gestures", "arguments": ["--desktop-gestures-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
     { "name": "effective-display-transition", "arguments": ["--effective-display-transition-check"], "suites": ["release", "effective-display"], "interactive": true, "changesSystem": false },
