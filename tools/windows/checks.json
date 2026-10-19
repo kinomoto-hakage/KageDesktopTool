@@ -4,6 +4,7 @@
   "checks": [
     { "name": "desktop-gestures-protocol", "arguments": ["--desktop-gestures-protocol-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
     { "name": "desktop-gestures", "arguments": ["--desktop-gestures-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
+    { "name": "desktop-keyboard", "arguments": ["--desktop-keyboard-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
     { "name": "effective-display-transition", "arguments": ["--effective-display-transition-check"], "suites": ["release", "effective-display"], "interactive": true, "changesSystem": false },
     { "name": "native-host-retention", "arguments": ["--native-host-retention-check"], "suites": ["release", "native-host", "native-failure"], "interactive": true, "changesSystem": false },
     { "name": "native-host-failure", "arguments": ["--native-host-failure-check"], "suites": ["release", "native-host", "native-failure"], "interactive": true, "changesSystem": false },
