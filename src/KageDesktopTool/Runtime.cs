@@ -31,8 +31,9 @@ internal sealed class Runtime : IDisposable
     internal SelectionCoordinator Selection { get; } = new();
     private readonly WindowsSelectionInput? selectionInput;
     internal Dictionary<Guid, FolderHeader> Headers { get; } = new();
+    private readonly HashSet<NativeFolderHost> finalizingHosts = new();
     internal bool DesktopAvailable => WindowsDesktop.Host() != IntPtr.Zero
-        && Headers.Values.All(h => WindowsDesktop.Attached(h.Handle, h.Host));
+        && Headers.Values.All(h => h.NativeHost.Attached);
     internal string SessionStatus => (HotkeyRegistered ? "Ctrl+Alt+K 已启用。" : "Ctrl+Alt+K 注册失败，可能被占用；可从托盘创建。")
         + (DesktopAvailable ? "" : "\n桌面展示暂不可用，头部和展示部分等待恢复；内容及配置保留，可在设置中打开实际目录。");
     internal Window Controller { get; }
@@ -47,6 +48,7 @@ internal sealed class Runtime : IDisposable
     private string? iconChoice;
     private readonly Dictionary<string, Forms.ToolStripMenuItem> iconMenu = new();
     private StyleDialog? appearance;
+    internal AppearanceInteraction? CurrentAppearance => appearance?.Interaction;
     private SettingsWindow? settings;
     private bool refreshing;
     private bool creating;
@@ -58,6 +60,8 @@ internal sealed class Runtime : IDisposable
     private bool displayRefreshPending;
     private DisplayArea[] displayEnvironment = WindowsDesktop.Displays();
     private LayoutInteraction? activeInteraction;
+    private FolderHeader? interactionOwner;
+    private LayoutInteraction? committingInteraction;
     private readonly DispatcherTimer layoutInput = new() { Interval = TimeSpan.FromMilliseconds(25) };
     private readonly DispatcherTimer frostedThemeRecovery = new(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromSeconds(1) };
     internal bool Interacting => activeInteraction != null;
@@ -167,6 +171,7 @@ internal sealed class Runtime : IDisposable
 
     internal void RefreshFrostedEnvironment(bool recreateBackdrop = false)
     {
+        FinalizeNativeHosts();
         if (Exiting) return;
         try
         {
@@ -175,13 +180,7 @@ internal sealed class Runtime : IDisposable
         }
         catch { FrostedEnvironment = new FrostedEnvironment(Available: false); }
         // 效果刷新独立于目录、布局和输入刷新，保留最近显示的有效草稿／拖动几何。
-        foreach (var header in Headers.Values)
-        {
-            if (appearance is { Interaction.Closed: false } && appearance.Interaction.FolderId == header.FolderId
-                && Workspace.Snapshot.Folders.Any(folder => folder.Folder.Id == header.FolderId))
-                header.RefreshFrostedEnvironment(appearance.Interaction.Preview, recreateBackdrop);
-            else header.RefreshFrostedEnvironment(recreateBackdrop: recreateBackdrop);
-        }
+        foreach (var header in Headers.Values) header.Display.RefreshEnvironment(recreateBackdrop);
         appearance?.RefreshFrostedStatus();
     }
 
@@ -272,32 +271,30 @@ internal sealed class Runtime : IDisposable
 
     internal void Render()
     {
+        FinalizeNativeHosts();
         if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles) return;
         var snapshot = Workspace.Snapshot;
         ApplyIcons(snapshot.IconChoice);
         foreach (var obsolete in Headers.Keys.Where(id => !snapshot.Folders.Any(folder => folder.Folder.Id == id)).ToArray())
         {
-            Headers[obsolete].Close();
+            CloseHeader(Headers[obsolete]);
             Headers.Remove(obsolete);
         }
         foreach (var folder in snapshot.Folders)
         {
-            // 一次刷新只绘制当前有效草稿，避免正式方向与预览方向之间的瞬时回切。
-            var displayed = appearance is { Interaction.Closed: false } && appearance.Interaction.FolderId == folder.Folder.Id
-                ? appearance.Interaction.Preview : folder;
             // Explorer 退出可销毁跨进程子窗口；失效 HWND 必须重建 WPF 窗口。
-            if (Headers.TryGetValue(folder.Folder.Id, out var lost) && !WindowsDesktop.IsWindow(lost.Handle))
+            if (Headers.TryGetValue(folder.Folder.Id, out var lost) && !lost.NativeHost.ForegroundValid)
             {
-                lost.Close();
+                CloseHeader(lost);
                 Headers.Remove(folder.Folder.Id);
             }
             if (!Headers.TryGetValue(folder.Folder.Id, out var header))
             {
-                header = new FolderHeader(displayed);
+                header = new FolderHeader(folder);
                 new WindowInteropHelper(header).EnsureHandle();
                 Headers.Add(folder.Folder.Id, header);
             }
-            header.Update(displayed);
+            header.Display.Refresh();
         }
         settings?.Refresh();
     }
@@ -388,13 +385,7 @@ internal sealed class Runtime : IDisposable
 
     internal void PreviewAppearance(AppearanceInteraction interaction)
     {
-        if (Headers.TryGetValue(interaction.FolderId, out var header)
-            && Workspace.Snapshot.Folders.Any(f => f.Folder.Id == interaction.FolderId))
-        {
-            var preview = interaction.Preview;
-            header.ApplyGeometry(preview, preview: true);
-            header.ApplyStyle(preview.Folder.Color, preview.Folder.Opacity);
-        }
+        if (Headers.TryGetValue(interaction.FolderId, out var header)) header.Display.Preview();
     }
 
     internal void EndAppearance(StyleDialog dialog)
@@ -426,25 +417,61 @@ internal sealed class Runtime : IDisposable
     {
         if (Interacting || Exiting || Moving || ChangingFolder || appearance != null || refreshing || displayRefreshPending) return null;
         activeInteraction = Workspace.BeginLayout(id);
+        interactionOwner = Headers.GetValueOrDefault(id);
         if (activeInteraction != null) layoutInput.Start();
         return activeInteraction;
     }
 
     internal void Preview(LayoutInteraction interaction)
     {
+        if (!ReferenceEquals(CurrentLayoutForDisplay, interaction)) return;
         foreach (var folder in interaction.Folders)
-            if (Headers.TryGetValue(folder.Folder.Id, out var header) && header.Record != folder.Folder) header.ApplyGeometry(folder, preview: true);
+            if (Headers.TryGetValue(folder.Folder.Id, out var header) && header.Record != folder.Folder) header.Display.Preview();
     }
+
+    // 当前会话与原始拥有窗口由运行时裁定；其他显示目标并不要求等于 owner。
+    internal LayoutInteraction? CurrentLayoutForDisplay => activeInteraction != null
+        && interactionOwner is { DisplayCurrent: true } ? activeInteraction : null;
 
     internal async Task CommitInteractionAsync(LayoutInteraction interaction)
     {
+        if (!ReferenceEquals(activeInteraction, interaction) || ReferenceEquals(committingInteraction, interaction)) return;
+        committingInteraction = interaction;
         layoutInput.Stop();
         try
         {
             var result = await Workspace.CommitLayoutAsync(interaction);
             Complete("Folder 布局", result);
         }
-        finally { activeInteraction = null; layoutInput.Stop(); Render(); }
+        finally
+        {
+            if (ReferenceEquals(activeInteraction, interaction))
+            { activeInteraction = null; interactionOwner = null; layoutInput.Stop(); Render(); }
+            if (ReferenceEquals(committingInteraction, interaction)) committingInteraction = null;
+        }
+    }
+
+    internal bool OwnsInteraction(FolderHeader header, LayoutInteraction interaction) =>
+        ReferenceEquals(activeInteraction, interaction) && ReferenceEquals(interactionOwner, header);
+
+    internal bool Owns(FolderHeader header) => !Exiting
+        && Headers.TryGetValue(header.FolderId, out var current) && ReferenceEquals(current, header);
+
+    internal void RetainForFinalization(NativeFolderHost host)
+    {
+        host.Dispose();
+        if (host.Finalized) finalizingHosts.Remove(host); else finalizingHosts.Add(host);
+    }
+
+    private void FinalizeNativeHosts()
+    {
+        foreach (var host in finalizingHosts.ToArray()) RetainForFinalization(host);
+    }
+
+    private void CloseHeader(FolderHeader header)
+    {
+        header.Close();
+        RetainForFinalization(header.NativeHost);
     }
 
     internal async Task CreateAsync()
@@ -566,7 +593,7 @@ internal sealed class Runtime : IDisposable
 
     public void Dispose()
     {
-        if (disposed) return;
+        if (disposed) { FinalizeNativeHosts(); return; }
         disposed = true;
         if (systemFrostedEnvironment != null)
         {
@@ -588,8 +615,10 @@ internal sealed class Runtime : IDisposable
         settings?.Close();
         appearance?.Close();
         folderAction?.Close();
-        foreach (var header in Headers.Values) header.Close();
+        foreach (var header in Headers.Values.ToArray()) CloseHeader(header);
         Headers.Clear();
+        // 全部前景 Close 返回后同步复查，不依赖已经停止的计时器。
+        FinalizeNativeHosts();
         Tray.Visible = false;
         var menu = Tray.ContextMenuStrip;
         Tray.Dispose();

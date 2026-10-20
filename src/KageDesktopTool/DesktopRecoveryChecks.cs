@@ -18,13 +18,20 @@ namespace Kage.Desktop;
 // 验收真实 HWND 命中、物理鼠标和 OLE；Explorer 重启前拒绝存在文件操作的会话。
 internal static class DesktopRecoveryChecks
 {
-    internal static async Task RestartExplorerAsync(Func<Task> unavailable, Func<Task> restored)
+    internal static DesktopRecoveryJournal CreateJournal(string fixture, string evidence, string? shortcut = null)
+    {
+        if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("无法保存入口光标位置。");
+        return new(Path.Combine(evidence, "recovery.json"), fixture, cursor.X, cursor.Y, ExplorerPaths(), shortcut);
+    }
+
+    internal static async Task RestartExplorerAsync(DesktopRecoveryJournal journal, Func<Task> unavailable, Func<Task> restored)
     {
         GetWindowThreadProcessId(WindowsDesktop.Host(), out var shellId);
         using var shell = Process.GetProcessById((int)shellId);
         if (shell.SessionId != Process.GetCurrentProcess().SessionId) throw new InvalidOperationException("桌面宿主不属于当前交互会话。");
         var reopen = ExplorerPaths();
         EnsureNoFileOperations(shell.Id);
+        journal.BeforeExplorerRestart(reopen);
         var attempted = false;
         try
         {
@@ -60,8 +67,13 @@ internal static class DesktopRecoveryChecks
         IntPtr explorerWindow = IntPtr.Zero;
         string[] reopen = [];
         var retainedName = "Kage-recovery-" + Guid.NewGuid().ToString("N");
+        var plannedShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), retainedName + ".lnk");
+        if (File.Exists(plannedShortcut)) throw new IOException("随机夹具快捷方式已存在。");
+        var journal = CreateJournal(fixture, evidence, plannedShortcut);
         string? retainedShortcut = null;
         var restartAttempted = false;
+        var restorationFailed = false;
+        var restorationErrors = new List<Exception>();
         var exit = 1;
         app.Startup += async (_, _) =>
         {
@@ -86,6 +98,13 @@ internal static class DesktopRecoveryChecks
                 File.WriteAllText(Path.Combine(retainedPath, "保留.txt"), "保留状态及字节");
                 Check((await workspace.DeleteFolderAsync(retainedId, FolderDeleteChoice.KeepContents)).Succeeded, "创建随机保留内容及真实链接");
                 retainedShortcut = new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.Single().ShortcutPath;
+                journal.ShortcutCreated(retainedShortcut);
+                // 与用户既有实例共存；仅重排隔离状态中的活动记录，不移动真实用户 Folder。
+                var fixtureStore = new JsonWorkspaceStore(Path.Combine(fixture, "状态"));
+                var fixtureState = fixtureStore.Read().State;
+                fixtureStore.Save(fixtureState with { Folders = DesktopCheckSession.PlaceRecords(fixtureState.Folders, WindowsDesktop.Displays().First(), Rect.Empty) });
+                workspace = new DesktopWorkspace(fixtureStore, new NoStartup());
+                Check((await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded, "避开已有实例后重新加载隔离布局");
                 runtime = new Runtime(workspace);
                 runtime.Tray.Text = "Kage 恢复检查 " + Guid.NewGuid().ToString("N")[..8];
                 await WaitUntil(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable);
@@ -93,8 +112,9 @@ internal static class DesktopRecoveryChecks
                 var hotkeyProbe = WindowsDesktop.RegisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98, 0x4003, 0x4B);
                 if (hotkeyProbe) WindowsDesktop.UnregisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98);
                 Check(runtime.HotkeyRegistered || !hotkeyProbe, "热键由控制器或现有应用占用，托盘创建入口继续有效");
-                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X,
-                    Top = first.Record.Y, Width = first.Width + 60, Height = first.Height + 60,
+                var fixtureScale = WindowsDesktop.Displays().First().Scale;
+                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
+                    Top = first.Record.Y / fixtureScale, Width = first.Width + 60, Height = first.Height + 60,
                     Background = Brushes.DarkBlue };
                 covering.Show();
                 covering.Activate();
@@ -132,6 +152,7 @@ internal static class DesktopRecoveryChecks
                 EnsureNoFileOperations(shellProcess.Id);
                 Check(!runtime.Moving && !runtime.Interacting && !runtime.ChangingFolder, "重启前本工具没有未完成文件或布局操作");
                 File.AppendAllText(log, $"准备重启：Explorer PID {shellId}，需恢复 {reopen.Length} 个实际目录窗口。\n");
+                journal.BeforeExplorerRestart(reopen);
                 restartAttempted = true;
                 shellProcess.Kill();
                 await shellProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
@@ -177,13 +198,20 @@ internal static class DesktopRecoveryChecks
                         foreach (var path in reopen)
                             if (!existing.Contains(path, StringComparer.OrdinalIgnoreCase)) OpenExplorer(path);
                     }
-                    catch (Exception e) { File.AppendAllText(log, "恢复 Explorer 失败：" + e + "\n"); exit = 1; }
+                    catch (Exception e) { restorationErrors.Add(e); exit = 1; restorationFailed = true; }
                 }
-                if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero);
-                covering?.Close();
-                runtime?.Dispose();
-                FileMoveChecks.DesktopVisibility(false);
-                app.Shutdown();
+                Restore(() => { if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero); });
+                Restore(() => covering?.Close());
+                Restore(() => runtime?.Dispose());
+                Restore(() => FileMoveChecks.DesktopVisibility(false));
+                Restore(() => journal.RestoreCursor((x, y) => { if (!SetCursorPos(x, y)) throw new IOException("恢复入口光标失败。"); }));
+                try
+                {
+                    if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : "RestoringFiles", restorationErrors)) { restorationFailed = true; exit = 1; }
+                    if (restorationErrors.Count != 0) File.AppendAllText(log, "恢复错误：" + new AggregateException(restorationErrors) + "\n");
+                }
+                catch (Exception diagnostic) { restorationErrors.Add(diagnostic); Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
+                finally { app.Shutdown(); }
             }
         };
         try { app.Run(); }
@@ -203,8 +231,16 @@ internal static class DesktopRecoveryChecks
                 || !Path.GetFileName(full).StartsWith("Kage-desktop-recovery-", StringComparison.Ordinal))
                 throw new IOException("拒绝清理隔离目录之外的内容。");
             Directory.Delete(full, true);
+            if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : exit == 0 ? "Completed" : "FailedAndRestored", restorationErrors))
+            { Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
         }
         return exit;
+
+        void Restore(Action action)
+        {
+            try { action(); }
+            catch (Exception error) { restorationErrors.Add(error); restorationFailed = true; exit = 1; }
+        }
 
         void Check(bool condition, string description)
         { if (!condition) throw new Exception(description); File.AppendAllText(log, "通过：" + description + "\n"); }
@@ -225,7 +261,7 @@ internal static class DesktopRecoveryChecks
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
-            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：展开按钮真实命中");
+            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
             Click(togglePoint);
             await WaitUntil(() => header.Record.Expanded);
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);

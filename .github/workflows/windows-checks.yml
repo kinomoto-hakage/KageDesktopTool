@@ -17,6 +17,9 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - name: 检查清单、正式代码诊断、业务行为与 Windows 构建
         shell: pwsh
         run: ./tools/windows/verify-ci.ps1

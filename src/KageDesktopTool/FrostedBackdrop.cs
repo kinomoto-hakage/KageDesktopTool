@@ -27,22 +27,20 @@ internal sealed class FrostedBackdrop : IDisposable
     private int sampleX, sampleY, sampleWidth = 1, sampleHeight = 1;
     private readonly WindowProcedure procedure;
     private IntPtr previousProcedure;
-    private IntPtr foreground;
-    private FolderHeader? foregroundWindow;
-    private BackdropDropTarget? dropTarget;
-    private bool oleInitialized;
+    private NativeFolderBridge? bridge;
     private static IntPtr queueController;
 
-    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost)
+    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
-        try { return new FrostedBackdrop(desktopHost); }
+        try { return new FrostedBackdrop(desktopHost, bridge, host); }
         catch (Exception) { return null; }
     }
 
-    private FrostedBackdrop(IntPtr desktopHost)
+    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
     {
         DesktopHost = desktopHost;
+        this.bridge = bridge;
         procedure = WindowMessage;
         try
         {
@@ -58,8 +56,12 @@ internal sealed class FrostedBackdrop : IDisposable
             compositor.As<ICompositorDesktopInterop>().CreateDesktopWindowTarget(Handle, false, out var pointer);
             try { target = MarshalInterface<DesktopWindowTarget>.FromAbi(pointer); }
             finally { Marshal.Release(pointer); }
+            if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterWindow, Handle))
+                throw new InvalidOperationException("检查定向拒绝：已取得背景窗口与 Composition target。");
             visual = compositor.CreateSpriteVisual();
             source = DesktopBackdropSource.Acquire(owner);
+            if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterSource, Handle))
+                throw new InvalidOperationException("检查定向拒绝：已取得共享背景来源引用。");
             swapChain = new CanvasSwapChain(source.Canvas, 1, 1, 96);
             var iid = new Guid("790a45f7-0d42-4876-983a-0a55cfe6f4aa");
             swapChain.As<ICanvasResourceWrapperNative>().GetNativeResource(IntPtr.Zero, 96, in iid, out var chainPointer);
@@ -95,21 +97,6 @@ internal sealed class FrostedBackdrop : IDisposable
             };
             return new Compositor();
         }
-    }
-
-    internal bool Attach(FolderHeader window, IntPtr foreground, Guid folderId)
-    {
-        var style = WindowsDesktop.GetWindowLongPtr(foreground, -16).ToInt64();
-        WindowsDesktop.SetWindowLongPtr(foreground, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
-        WindowsDesktop.SetParent(foreground, Handle);
-        if (!WindowsDesktop.Attached(foreground, Handle)) return false;
-        this.foreground = foreground;
-        foregroundWindow = window;
-        var initialized = OleInitialize(IntPtr.Zero);
-        if (initialized < 0) return false;
-        oleInitialized = true;
-        dropTarget = new BackdropDropTarget(folderId);
-        return RegisterDragDrop(Handle, dropTarget) >= 0;
     }
 
     internal bool Position(int x, int y, int width, int height, double scale, int strength)
@@ -162,14 +149,13 @@ internal sealed class FrostedBackdrop : IDisposable
     {
         if (message == 0x21) return new IntPtr(3);
         if (message == 0x84) return new IntPtr(1);
-        if (message is 0x215 or 0x1F) foregroundWindow?.BackdropCaptureLost();
+        if (message is 0x215 or 0x1F) bridge?.CaptureLost();
         // layered 前景在 alpha=0 的空白处让原生背景命中。将实际输入送回同一
         // WPF 输入入口，不能用额外颜色 alpha 换取命中，否则改变完全透明语义。
-        if (WindowsDesktop.IsWindow(foreground) && (message is >= 0x200 and <= 0x20E || message == 0x7B))
+        if (bridge != null && WindowsDesktop.IsWindow(bridge.Foreground()) && (message is >= 0x200 and <= 0x20E || message == 0x7B))
         {
-            foregroundWindow?.BackdropInput(message, wp, hwnd);
-            if (message == 0x200 && foregroundWindow != null && System.Windows.Input.Mouse.Captured == foregroundWindow.NameDisplay)
-                SendMessage(foreground, message, wp, lp);
+            if (bridge.Pointer(message, wp, hwnd))
+                SendMessage(bridge.Foreground(), message, wp, lp);
             return IntPtr.Zero;
         }
         return CallWindowProc(previousProcedure, hwnd, message, wp, lp);
@@ -177,10 +163,7 @@ internal sealed class FrostedBackdrop : IDisposable
 
     public void Dispose()
     {
-        foregroundWindow?.BackdropCaptureLost();
-        if (dropTarget != null && Handle != IntPtr.Zero) RevokeDragDrop(Handle);
-        dropTarget = null;
-        if (oleInitialized) { OleUninitialize(); oleInitialized = false; }
+        bridge = null;
         if (source != null)
         {
             source.Release(renderer);
@@ -223,61 +206,4 @@ internal sealed class FrostedBackdrop : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CallWindowProc(IntPtr procedure, IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-    [DllImport("ole32.dll")] private static extern int RegisterDragDrop(IntPtr hwnd, IBackdropDropTarget target);
-    [DllImport("ole32.dll")] private static extern int RevokeDragDrop(IntPtr hwnd);
-    [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
-    [DllImport("ole32.dll")] private static extern void OleUninitialize();
-
-    [ComVisible(true), Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IBackdropDropTarget
-    {
-        [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect);
-        [PreserveSig] int DragOver(uint keys, long point, ref uint effect);
-        [PreserveSig] int DragLeave();
-        [PreserveSig] int Drop([MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect);
-    }
-
-    // 只接收真实 OLE 的 FileDrop，移动仍由原 FileDrag/Workspace 路径执行。
-    // WPF 有色像素继续由 WPF 自己接收，空白像素由此背景 HWND 接收。
-    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    private sealed class BackdropDropTarget(Guid folderId) : IBackdropDropTarget
-    {
-        private bool files;
-        private static System.Runtime.InteropServices.ComTypes.FORMATETC Format => new()
-        { cfFormat = 15, dwAspect = System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
-            lindex = -1, tymed = System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL };
-
-        public int DragEnter(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
-        { var format = Format; files = data.QueryGetData(ref format) == 0; return DragOver(keys, point, ref effect); }
-        public int DragOver(uint keys, long point, ref uint effect)
-        { effect = files && FileDrag.CanReceive ? effect & 2 : 0; return 0; }
-        public int DragLeave() { files = false; return 0; }
-        public int Drop(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
-        {
-            effect = 0;
-            try
-            {
-                if (!FileDrag.CanReceive) return 0;
-                var format = Format;
-                data.GetData(ref format, out var medium);
-                try
-                {
-                    var count = DragQueryFile(medium.unionmember, uint.MaxValue, null, 0);
-                    var paths = new string[count];
-                    for (uint i = 0; i < count; i++)
-                    {
-                        var text = new System.Text.StringBuilder((int)DragQueryFile(medium.unionmember, i, null, 0) + 1);
-                        DragQueryFile(medium.unionmember, i, text, (uint)text.Capacity); paths[i] = text.ToString();
-                    }
-                    Application.Current.Dispatcher.BeginInvoke(async () => await FileDrag.ReceiveAsync(folderId, paths));
-                }
-                finally { ReleaseStgMedium(ref medium); }
-            }
-            catch (COMException) { }
-            finally { files = false; }
-            return 0;
-        }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint DragQueryFile(IntPtr drop, uint index, System.Text.StringBuilder? path, uint length);
-        [DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
-    }
 }

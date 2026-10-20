@@ -52,7 +52,13 @@ internal static class LayoutInputChecks
                 FolderRecord Saved() => workspace.Snapshot.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
                 async Task Start(Point point)
                 {
-                    Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) == header.Handle, "输入点命中真实窗口");
+                    var actual = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+                    if (actual != header.Handle)
+                    {
+                        DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "layout-hit-failure.png"));
+                        File.AppendAllText(log, $"命中诊断：屏幕点={point}；期望 HWND={header.Handle}；实际 HWND={actual}；实际父 HWND={WindowsDesktop.GetParent(actual)}\n");
+                    }
+                    Require(actual == header.Handle, "输入点命中真实窗口");
                     Move(point); Mouse(2); await Wait(() => runtime.Interacting);
                 }
                 async Task Release() { Mouse(4); await Wait(() => !runtime.Interacting); await Task.Delay(150); }

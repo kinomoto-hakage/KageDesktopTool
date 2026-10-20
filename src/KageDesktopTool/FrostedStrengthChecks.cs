@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Kage.Workspace;
@@ -22,7 +21,6 @@ internal static class FrostedStrengthChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; Window? background = null; var exit = 1;
         session.Defer(() => background?.Close()); session.Defer(() => runtime?.Dispose());
-        session.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -91,36 +89,36 @@ internal static class FrostedStrengthChecks
                     "关闭开关保留 100%，滑块置灰");
                 await Click(dialog.Frosted); await Task.Delay(350);
                 Require(header.FrostedVisible && header.Record.FrostedStrength == 100, "重新开启使用保留强度");
-                Key(0x1B); await Task.Delay(350);
+                await Key(0x1B); await Task.Delay(350);
                 Require(!dialog.IsVisible && workspace.Snapshot.Folders.First().Folder == original && !header.Record.Frosted,
                     "真实 Esc 撤销本次开关与强度预览");
                 dialog = ShowStyle(); await Click(dialog.Frosted); await DragSlider(dialog.FrostedStrength, 75);
-                store.FailNext = true; await Click(dialog.ApplyButton);
+                store.FailNext = true; await Apply(succeeds: false);
                 Require(dialog.IsVisible && !dialog.Interaction.Closed && dialog.Error.Text.Length != 0
                     && workspace.Snapshot.Folders.First().Folder == original && File.ReadAllBytes(statePath).SequenceEqual(originalJson)
                     && header.Record.FrostedStrength == 75, "真实应用故障保持原正式 JSON 与可重试强度草稿");
-                await Click(dialog.ApplyButton);
+                await Apply();
                 Require(workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75
                     && workspace.Snapshot.Folders.Last().Folder == records[1], "真实重试整体保存目标强度且其他 Folder 不受影响");
-                var toggle = await DesktopCheckSession.InputPointAsync(runtime, header, header.ExpandButton,
-                    new Point(header.ExpandButton.ActualWidth / 2, header.ExpandButton.ActualHeight / 2));
-                await ClickAt(toggle);
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                await DesktopCheckSession.WaitAsync(() => !header.Record.Expanded && !workspace.Snapshot.Folders.First().Folder.Expanded,
+                    "真实折叠尚未完成保存与正式展示更新。");
                 Require(!header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实折叠后头部保留已保存 75% 强度");
-                toggle = await DesktopCheckSession.InputPointAsync(runtime, header, header.ExpandButton,
-                    new Point(header.ExpandButton.ActualWidth / 2, header.ExpandButton.ActualHeight / 2));
-                await ClickAt(toggle);
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                await DesktopCheckSession.WaitAsync(() => header.Record.Expanded && workspace.Snapshot.Folders.First().Folder.Expanded,
+                    "真实展开尚未完成保存与正式展示更新。");
                 Require(header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实展开后头部和展示部分继续统一 75% 强度");
                 dialog = ShowStyle(); Require(dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
-                await DragSlider(dialog.FrostedStrength, 25); Key(0x73, alt: true); await Task.Delay(300);
+                await DragSlider(dialog.FrostedStrength, 25); await Key(0x73, alt: true); await Task.Delay(300);
                 Require(!dialog.IsVisible && header.Record.FrostedStrength == 75 && workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75,
                     "真实 Alt+F4 关闭窗口撤销尚未应用的修改");
-                dialog = ShowStyle(); await DragSlider(dialog.FrostedStrength, 0); await Click(dialog.ApplyButton);
+                dialog = ShowStyle(); await DragSlider(dialog.FrostedStrength, 0); await Apply();
                 runtime.Dispose(); runtime = null;
                 workspace = new DesktopWorkspace(store, new NoStartup()); Require((await workspace.InitializeAsync(displays)).Succeeded, "重建真实磁盘工作区");
                 runtime = new Runtime(workspace); header = runtime.Headers[id]; await DesktopCheckSession.WaitAsync(() => header.FrostedVisible, "重建后背景不可用");
                 Require(header.Record.FrostedStrength == 0 && header.Record.Frosted && File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }),
                     "重启恢复清晰零值与开启意图，内容字节未变");
-                dialog = ShowStyle(); await DragSlider(dialog.Transparency, 0); await DragSlider(dialog.FrostedStrength, 100); await Click(dialog.ApplyButton);
+                dialog = ShowStyle(); await DragSlider(dialog.Transparency, 0); await DragSlider(dialog.FrostedStrength, 100); await Apply();
                 Require(header.Record.FrostedStrength == 100 && header.Record.Opacity == 1, "完全不透明时仍可通过真实滑块调整并保存强度");
                 runtime.Dispose(); runtime = null; workspace = new DesktopWorkspace(store, new NoStartup()); await workspace.InitializeAsync(displays);
                 runtime = new Runtime(workspace); header = runtime.Headers[id];
@@ -135,13 +133,13 @@ internal static class FrostedStrengthChecks
                 process.Refresh(); File.AppendAllText(log, $"连续 12 次全范围拖动：{watch.Elapsed.TotalMilliseconds:F0} ms；CPU {(process.TotalProcessorTime - cpu).TotalMilliseconds:F0} ms；私有内存 {memory / 1048576.0:F1}→{process.PrivateMemorySize64 / 1048576.0:F1} MiB；GDI {GetGuiResources(process.Handle, 0)}，USER {GetGuiResources(process.Handle, 1)}。\n");
                 Require(header.FrostedVisible && !runtime.Interacting && header.Record.FrostedStrength == 100,
                     "连续鼠标调整后仍可操作并显示最终强度");
-                Key(0x1B); await Task.Delay(250);
+                await Key(0x1B); await Task.Delay(250);
                 runtime.Dispose(); runtime = null;
                 runtime = new Runtime(workspace, frostedCapability: () => false); header = runtime.Headers[id];
                 dialog = ShowStyle();
                 Require(dialog.FrostedStrength.IsEnabled && !header.FrostedVisible && dialog.FrostedStatus.Text == "当前环境无法显示毛玻璃",
                     "平台不可用时保留原因提示，已勾选强度仍可编辑");
-                await DragSlider(dialog.FrostedStrength, 75); await Click(dialog.ApplyButton);
+                await DragSlider(dialog.FrostedStrength, 75); await Apply();
                 runtime.Dispose(); runtime = null; workspace = new DesktopWorkspace(store, new NoStartup()); await workspace.InitializeAsync(displays);
                 runtime = new Runtime(workspace, frostedCapability: () => false); header = runtime.Headers[id];
                 Require(header.Record.Frosted && header.Record.FrostedStrength == 75 && !header.FrostedVisible && header.Record.Opacity == 1,
@@ -153,25 +151,10 @@ internal static class FrostedStrengthChecks
                     var result = runtime.CreateAppearance(id)!; result.WindowStartupLocation = WindowStartupLocation.Manual;
                     result.Left = area.X / area.Scale + 20; result.Top = area.Y / area.Scale + 20; result.Show(); result.Activate(); return result;
                 }
-                async Task Click(FrameworkElement element)
-                {
-                    var point = await DesktopCheckSession.InputPointAsync(runtime, dialog, element,
-                        new Point(element.ActualWidth / 2, element.ActualHeight / 2));
-                    await ClickAt(point);
-                }
-                async Task DragSlider(Slider slider, int value)
-                {
-                    slider.UpdateLayout();
-                    var track = (Track)slider.Template.FindName("PART_Track", slider); var thumb = track.Thumb;
-                    var end = await DesktopCheckSession.InputPointAsync(runtime, dialog, track,
-                        new Point(thumb.ActualWidth / 2 + (track.ActualWidth - thumb.ActualWidth) * value / 100.0, track.ActualHeight / 2));
-                    // 最后确认当前 Thumb 的真实命中，避免布局或遮挡变化时误按其他窗口。
-                    var start = await DesktopCheckSession.InputPointAsync(runtime, dialog, thumb,
-                        new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2));
-                    SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                    for (var step = 1; step <= 8; step++) { SetCursorPos((int)Math.Round(start.X + (end.X - start.X) * step / 8), (int)Math.Round(end.Y)); await Task.Delay(25); }
-                    mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(250);
-                }
+                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
+                Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
+                Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
+                Task Apply(bool succeeds = true) => StyleDialogChecks.ApplyAsync(session.Input, runtime, dialog, workspace, succeeds);
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
             finally
@@ -185,25 +168,15 @@ internal static class FrostedStrengthChecks
         void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
     }
 
-    private static async Task ClickAt(Point point)
-    {
-        SetCursorPos((int)point.X, (int)point.Y); await Task.Delay(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-        mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(200);
-    }
     private static double Deviation(int x, int y, int width)
     {
         using var bitmap = new System.Drawing.Bitmap(width, 1); using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.CopyFromScreen(x, y, 0, 0, bitmap.Size);
         double sum = 0, squares = 0; for (var i = 0; i < width; i++) { var value = bitmap.GetPixel(i, 0).R; sum += value; squares += value * value; }
         return Math.Sqrt(Math.Max(0, squares / width - sum / width * (sum / width)));
     }
-    private static void Key(byte key, bool alt = false)
-    { if (alt) keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); if (alt) keybd_event(0x12, 0, 2, UIntPtr.Zero); }
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     private sealed class FaultStore(IWorkspaceStore inner) : IWorkspaceStore
     { internal bool FailNext; public StateRead Read() => inner.Read(); public void Save(WorkspaceState state) { if (FailNext) { FailNext = false; throw new IOException("指定强度保存故障"); } inner.Save(state); } public void RestoreBackup() => inner.RestoreBackup(); }
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] private static extern int GetGuiResources(IntPtr process, uint flags);
 }

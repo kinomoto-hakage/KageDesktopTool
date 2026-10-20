@@ -1,5 +1,21 @@
 using Kage.Workspace;
 
+// 子进程立即退出，证明恢复清单独立于 finally 仍可读取；不接触桌面或 Explorer。
+if (args.Length == 3 && args[0] == "--recovery-journal-child")
+{
+    var journal = new Kage.Desktop.DesktopRecoveryJournal(args[1], args[2], -42, 900, ["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    journal.CaptureSystemState(new { transparencyValuePresent = false, highContrastFlags = 0 });
+    File.WriteAllText(Path.Combine(args[2], "隔离内容.txt"), "中断后保留");
+    journal.BeforeExplorerRestart(["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    var cause = new IOException("原始恢复错误");
+    var errors = new List<Exception> { cause };
+    Directory.CreateDirectory(args[1] + ".tmp");
+    if (journal.TryCheckpoint("NeedsAttention", errors) || errors.Count != 2 || !ReferenceEquals(errors[0], cause)) return 24;
+    Directory.Delete(args[1] + ".tmp");
+    File.WriteAllText(Path.Combine(args[2], "清单失败后仍继续.txt"), "保留原因并继续外层清理");
+    Environment.Exit(23);
+}
+
 // 执行器契约检查的隔离子进程，只向执行器指定的证据目录写入。
 if (args.Length == 1 && args[0] == "--workflow-child")
 {
@@ -22,6 +38,10 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("有效显示窗口代际与迟到请求", FolderDisplayChecks.WindowLifetime),
+    ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
+    ("有效显示工作区事务和多目标独立", FolderDisplayChecks.Transactions),
+    ("有效显示布局与环境来源", FolderDisplayChecks.LayoutAndEnvironment),
     ("尺寸受阻保留位置与立即反向", ResizeBoundaryChecks.ScreenAndFolders),
     ("尺寸四边分隔线受阻与 DPI 外缘", ResizeBoundaryChecks.DividerEdges),
     ("快捷方式显示名称保留实际类型", ContentViewChecks.ShortcutNames),
@@ -107,7 +127,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

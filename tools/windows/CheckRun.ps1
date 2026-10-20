@@ -16,15 +16,34 @@ function Read-CheckPackageStamp([string]$Directory) {
     finally { $hash.Dispose() }
 }
 
-# 同时核对启动时刻和 EXE，避免把复用的 PID 误认为旧检查。
-function Test-CheckProcess([object]$Attempt) {
-    if (-not $Attempt.processId) { return $false }
-    $process = Get-Process -Id $Attempt.processId -ErrorAction SilentlyContinue
-    if (-not $process) { return $false }
+# 查询失败属于未知；只有原生查询确认退出或 PID 已复用时，才允许继续。
+function Get-CheckProcessState([object]$Attempt, [scriptblock]$Query) {
+    $result = [pscustomobject]@{ state = 'Unknown'; reason = ''; processId = $Attempt.processId }
+    if (-not $Attempt.processId) {
+        if ($Attempt.status -eq 'Failed') { $result.state = 'Exited'; $result.reason = '记录确认启动失败且没有子进程身份' }
+        else { $result.reason = '缺少待核对的进程身份' }
+        return $result
+    }
     try {
-        # PowerShell 新版本反序列化 ISO 日期时会生成 DateTime，按 UTC ticks 比较兼容两种形态。
+        if (-not $Query) {
+            if (-not ('Kage.Verification.ProcessSnapshot' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'CheckProcess.cs') }
+            $Query = { param($processId) [Kage.Verification.ProcessSnapshot]::Read($processId) }
+        }
+        $snapshot = & $Query ([int]$Attempt.processId)
+        if ($null -eq $snapshot -or $snapshot.State -notin @('Alive','Exited','Unknown')) { throw '进程查询没有返回有效状态' }
+        $result.state = $snapshot.State; $result.reason = $snapshot.Reason
+        if ($snapshot.State -ne 'Alive') { return $result }
+        if (-not $Attempt.processStarted -or -not $Attempt.executable -or -not $snapshot.Executable -or -not $snapshot.StartedTicks) { throw '无法读取完整进程身份' }
         $started = [DateTimeOffset]$Attempt.processStarted
-        return $process.StartTime.ToUniversalTime().Ticks -eq $started.UtcDateTime.Ticks -and $process.Path -eq $Attempt.executable
-    } catch { throw "无法核对检查进程身份：PID=$($Attempt.processId)，请先人工核对。" }
-    finally { $process.Dispose() }
+        if ($snapshot.StartedTicks -ne $started.UtcDateTime.Ticks -or -not [string]::Equals($snapshot.Executable, $Attempt.executable, [StringComparison]::OrdinalIgnoreCase)) {
+            $result.state = 'Exited'; $result.reason = 'PID 已复用或当前进程不是原检查'
+        }
+    } catch { $result.state = 'Unknown'; $result.reason = $_.Exception.Message }
+    return $result
+}
+
+function Test-CheckProcess([object]$Attempt) {
+    $state = Get-CheckProcessState $Attempt
+    if ($state.state -eq 'Unknown') { throw "无法核对检查进程身份：PID=$($Attempt.processId)，状态未知，后续执行与清理已停止。$($state.reason)" }
+    return $state.state -eq 'Alive'
 }

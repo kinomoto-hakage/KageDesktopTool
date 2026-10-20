@@ -12,6 +12,17 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
+        if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();
+        if (args.Contains("--desktop-held-gestures-check")) return DesktopHeldGestureWindowsChecks.Run();
+        if (args.Contains("--desktop-gestures-protocol-check")) return DesktopGestureProtocolChecks.Run();
+        if (args.Contains("--desktop-gestures-check")) return DesktopGestureWindowsChecks.Run();
+        if (args.Contains("--desktop-keyboard-check")) return DesktopKeyboardWindowsChecks.Run();
+        if (args.Contains("--effective-display-transition-check")) return EffectiveDisplayTransitionChecks.Run();
+        if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
+        if (args.Contains("--native-host-retention-check")) return NativeFolderRetentionChecks.Run();
+        if (args.Contains("--native-host-failure-check")) return NativeFolderFailureChecks.Run();
+        if (args.Contains("--native-host-failure-ole-check")) return FileMoveChecks.Run(true, nativeFailures: true);
         if (args.Contains("--frosted-strength-check")) return FrostedStrengthChecks.Run();
         if (args.Contains("--frosted-strength-controls-check")) return FrostedStrengthControlsChecks.Run();
         if (args.Contains("--frosted-system-check")) return FrostedSystemChecks.Run(args.Contains("--real-settings"), args.Contains("--real-energy"));
