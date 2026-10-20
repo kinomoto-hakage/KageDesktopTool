@@ -18,13 +18,20 @@ namespace Kage.Desktop;
 // 验收真实 HWND 命中、物理鼠标和 OLE；Explorer 重启前拒绝存在文件操作的会话。
 internal static class DesktopRecoveryChecks
 {
-    internal static async Task RestartExplorerAsync(Func<Task> unavailable, Func<Task> restored)
+    internal static DesktopRecoveryJournal CreateJournal(string fixture, string evidence, string? shortcut = null)
+    {
+        if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("无法保存入口光标位置。");
+        return new(Path.Combine(evidence, "recovery.json"), fixture, cursor.X, cursor.Y, ExplorerPaths(), shortcut);
+    }
+
+    internal static async Task RestartExplorerAsync(DesktopRecoveryJournal journal, Func<Task> unavailable, Func<Task> restored)
     {
         GetWindowThreadProcessId(WindowsDesktop.Host(), out var shellId);
         using var shell = Process.GetProcessById((int)shellId);
         if (shell.SessionId != Process.GetCurrentProcess().SessionId) throw new InvalidOperationException("桌面宿主不属于当前交互会话。");
         var reopen = ExplorerPaths();
         EnsureNoFileOperations(shell.Id);
+        journal.BeforeExplorerRestart(reopen);
         var attempted = false;
         try
         {
@@ -60,8 +67,12 @@ internal static class DesktopRecoveryChecks
         IntPtr explorerWindow = IntPtr.Zero;
         string[] reopen = [];
         var retainedName = "Kage-recovery-" + Guid.NewGuid().ToString("N");
+        var plannedShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), retainedName + ".lnk");
+        if (File.Exists(plannedShortcut)) throw new IOException("随机夹具快捷方式已存在。");
+        var journal = CreateJournal(fixture, evidence, plannedShortcut);
         string? retainedShortcut = null;
         var restartAttempted = false;
+        var restorationFailed = false;
         var exit = 1;
         app.Startup += async (_, _) =>
         {
@@ -86,6 +97,7 @@ internal static class DesktopRecoveryChecks
                 File.WriteAllText(Path.Combine(retainedPath, "保留.txt"), "保留状态及字节");
                 Check((await workspace.DeleteFolderAsync(retainedId, FolderDeleteChoice.KeepContents)).Succeeded, "创建随机保留内容及真实链接");
                 retainedShortcut = new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.Single().ShortcutPath;
+                journal.ShortcutCreated(retainedShortcut);
                 runtime = new Runtime(workspace);
                 runtime.Tray.Text = "Kage 恢复检查 " + Guid.NewGuid().ToString("N")[..8];
                 await WaitUntil(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable);
@@ -132,6 +144,7 @@ internal static class DesktopRecoveryChecks
                 EnsureNoFileOperations(shellProcess.Id);
                 Check(!runtime.Moving && !runtime.Interacting && !runtime.ChangingFolder, "重启前本工具没有未完成文件或布局操作");
                 File.AppendAllText(log, $"准备重启：Explorer PID {shellId}，需恢复 {reopen.Length} 个实际目录窗口。\n");
+                journal.BeforeExplorerRestart(reopen);
                 restartAttempted = true;
                 shellProcess.Kill();
                 await shellProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
@@ -177,12 +190,14 @@ internal static class DesktopRecoveryChecks
                         foreach (var path in reopen)
                             if (!existing.Contains(path, StringComparer.OrdinalIgnoreCase)) OpenExplorer(path);
                     }
-                    catch (Exception e) { File.AppendAllText(log, "恢复 Explorer 失败：" + e + "\n"); exit = 1; }
+                    catch (Exception e) { File.AppendAllText(log, "恢复 Explorer 失败：" + e + "\n"); exit = 1; restorationFailed = true; }
                 }
-                if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero);
-                covering?.Close();
-                runtime?.Dispose();
-                FileMoveChecks.DesktopVisibility(false);
+                Restore(() => { if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero); });
+                Restore(() => covering?.Close());
+                Restore(() => runtime?.Dispose());
+                Restore(() => FileMoveChecks.DesktopVisibility(false));
+                Restore(() => journal.RestoreCursor((x, y) => { if (!SetCursorPos(x, y)) throw new IOException("恢复入口光标失败。"); }));
+                journal.Checkpoint(restorationFailed ? "NeedsAttention" : "RestoringFiles");
                 app.Shutdown();
             }
         };
@@ -203,8 +218,15 @@ internal static class DesktopRecoveryChecks
                 || !Path.GetFileName(full).StartsWith("Kage-desktop-recovery-", StringComparison.Ordinal))
                 throw new IOException("拒绝清理隔离目录之外的内容。");
             Directory.Delete(full, true);
+            journal.Checkpoint(restorationFailed ? "NeedsAttention" : exit == 0 ? "Completed" : "FailedAndRestored");
         }
         return exit;
+
+        void Restore(Action action)
+        {
+            try { action(); }
+            catch (Exception error) { restorationFailed = true; exit = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+        }
 
         void Check(bool condition, string description)
         { if (!condition) throw new Exception(description); File.AppendAllText(log, "通过：" + description + "\n"); }

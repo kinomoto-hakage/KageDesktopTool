@@ -1,5 +1,15 @@
 using Kage.Workspace;
 
+// 子进程立即退出，证明恢复清单独立于 finally 仍可读取；不接触桌面或 Explorer。
+if (args.Length == 3 && args[0] == "--recovery-journal-child")
+{
+    var journal = new Kage.Desktop.DesktopRecoveryJournal(args[1], args[2], -42, 900, ["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    journal.CaptureSystemState(new { transparencyValuePresent = false, highContrastFlags = 0 });
+    File.WriteAllText(Path.Combine(args[2], "隔离内容.txt"), "中断后保留");
+    journal.BeforeExplorerRestart(["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    Environment.Exit(23);
+}
+
 // 执行器契约检查的隔离子进程，只向执行器指定的证据目录写入。
 if (args.Length == 1 && args[0] == "--workflow-child")
 {

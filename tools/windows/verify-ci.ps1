@@ -10,4 +10,5 @@ try {
     & dotnet build src/KageDesktopTool/KageDesktopTool.csproj -c Release -t:Rebuild --disable-build-servers "-p:BaseOutputPath=$buildDirectory"
     if ($LASTEXITCODE -ne 0) { throw 'Windows 构建失败。' }
     & (Join-Path $PSScriptRoot 'Test-VerificationWorkflow.ps1')
+    & (Join-Path $PSScriptRoot 'Test-VerificationTools.ps1')
 } finally { Pop-Location }

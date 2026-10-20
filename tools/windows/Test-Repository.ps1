@@ -36,4 +36,8 @@ Get-ChildItem -LiteralPath $Repository -Recurse -Filter '*.ps1' -File |
         $null = [Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors)
         if ($parseErrors.Count) { throw "PowerShell 语法错误：$($_.FullName)：$parseErrors" }
     }
+if (Test-Path -LiteralPath (Join-Path $Repository 'docs')) {
+    & python (Join-Path $PSScriptRoot '../html/check_html.py') --root $Repository
+    if ($LASTEXITCODE -ne 0) { throw 'HTML 结构、ID 或本地链接检查失败。' }
+}
 Write-Output "仓库约束通过：$($catalog.checks.Count) 项检查、$($entryPoints.Count) 个入口；正式代码诊断与 PowerShell 语法正常。"

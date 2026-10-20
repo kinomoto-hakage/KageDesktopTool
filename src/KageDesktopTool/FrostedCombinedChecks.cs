@@ -23,6 +23,7 @@ internal static class FrostedCombinedChecks
         var fixture = session.DirectoryPath;
         var evidence = DesktopCheckSession.EvidenceFor("folder-frosted-strength");
         Directory.CreateDirectory(fixture); Directory.CreateDirectory(evidence);
+        var journal = DesktopRecoveryChecks.CreateJournal(fixture, evidence);
         var log = Path.Combine(evidence, "03-combined.txt"); File.WriteAllText(log, "独立0/25/100/75%四向＋真实系统限制＋Explorer 生命周期组合\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; StyleDialog? dialog = null; Window? patternWindow = null; var exit = 1;
@@ -51,6 +52,8 @@ internal static class FrostedCombinedChecks
             try
             {
                 Require(SystemParametersInfo(0x42, contrast.Size, ref contrast, 0), "读取高对比度原设置");
+                journal.CaptureSystemState(new { transparencyValuePresent = transparency != null, transparencyValue = transparency,
+                    highContrastFlags = contrast.Flags, highContrastScheme = Marshal.PtrToStringUni(contrast.Scheme) });
                 var ui = new UISettings();
                 Require(ui.AdvancedEffectsEnabled && !SystemParameters.HighContrast, "组合验收从原无限制系统状态开始");
                 var displays = WindowsDesktop.Displays(); var area = displays.First(); var scale = area.Scale;
@@ -113,7 +116,7 @@ internal static class FrostedCombinedChecks
                 Require(dialog.StrengthValue.Text == "50%" && dialog.FrostedStatus.Text.Contains("透明效果"), "真实暂停期间恢复默认仍可预览50%并显示原因");
                 await KeyboardStrength25();
                 await Task.Delay(1000); await Screenshot("02-03-四向真实透明暂停.png");
-                await DesktopRecoveryChecks.RestartExplorerAsync(async () =>
+                await DesktopRecoveryChecks.RestartExplorerAsync(journal, async () =>
                 {
                     await runtime.RefreshDesktopSessionAsync();
                     Require(runtime.Headers.Values.All(h => !h.FrostedVisible), "Explorer 退出期间停止旧效果且不绕过系统限制");
@@ -226,9 +229,10 @@ internal static class FrostedCombinedChecks
                 try
                 {
                     await session.RestoreAsync();
+                    journal.Checkpoint(exit == 0 ? "Restored" : "FailedAndRestored");
                     File.AppendAllText(log, $"最终恢复：透明注册值 {key.GetValue("EnableTransparency")}，实际透明 {new UISettings().AdvancedEffectsEnabled}，高对比 {SystemParameters.HighContrast}，现代节能 {runtime?.FrostedEnvironment.EnergySaver}。\n");
                 }
-                catch (Exception error) { exit = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                catch (Exception error) { exit = 1; journal.Checkpoint("NeedsAttention"); File.AppendAllText(log, "恢复失败：" + error + "\n"); }
                 finally { app.Shutdown(); }
             }
         };

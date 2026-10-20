@@ -18,7 +18,7 @@ function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
 try {
     New-Item -ItemType Directory -Path $tools, $source, $package -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repository 'verify-release.ps1') -Destination $isolated
-    foreach ($name in @('ReleasePackage.ps1', 'CheckRun.ps1', 'checks.json')) {
+    foreach ($name in @('ReleasePackage.ps1', 'CheckRun.ps1', 'CheckProcess.cs', 'checks.json')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $tools
     }
     Copy-Item -LiteralPath (Join-Path $repository 'src/KageDesktopTool/Program.cs') -Destination $source
@@ -90,6 +90,18 @@ try {
     if (-not (Test-CheckProcess $identity)) { throw '进程身份正例失败。' }
     $identity.processStarted = '1900-01-01T00:00:00Z'
     if (Test-CheckProcess $identity) { throw '进程启动时刻不同仍误判为同一进程。' }
+    $identity.processStarted = $self.StartTime.ToUniversalTime().ToString('o')
+    foreach ($query in @(
+        { param($processId) throw [UnauthorizedAccessException]::new('受限查询') },
+        { param($processId) $null },
+        { param($processId) [pscustomobject]@{ State='Unknown'; Reason='访问被拒绝' } }
+    )) {
+        if ((Get-CheckProcessState $identity -Query $query).state -ne 'Unknown') { throw '查询受限或空结果被误判为进程退出。' }
+    }
+    $unknownIdentity = [pscustomobject]@{ processId=$PID; executable=$self.Path; processStarted=$null }
+    Expect-Failure { Test-CheckProcess $unknownIdentity } '状态未知'
+    $reused = Get-CheckProcessState $identity -Query { param($processId) [pscustomobject]@{ State='Alive'; Reason='复用'; Executable='C:\其他应用.exe'; StartedTicks=1 } }
+    if ($reused.state -ne 'Exited') { throw 'PID 复用没有识别为原进程已结束。' }
     $self.Dispose()
     Write-Output '执行器契约通过：遗漏入口、临时日志、正式状态写入、计划覆盖、超时存活、恢复去重、独立证据和进程身份。'
 } finally {
