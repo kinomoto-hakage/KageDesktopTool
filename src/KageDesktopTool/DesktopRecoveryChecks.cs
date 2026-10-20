@@ -112,8 +112,9 @@ internal static class DesktopRecoveryChecks
                 var hotkeyProbe = WindowsDesktop.RegisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98, 0x4003, 0x4B);
                 if (hotkeyProbe) WindowsDesktop.UnregisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98);
                 Check(runtime.HotkeyRegistered || !hotkeyProbe, "热键由控制器或现有应用占用，托盘创建入口继续有效");
-                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X,
-                    Top = first.Record.Y, Width = first.Width + 60, Height = first.Height + 60,
+                var fixtureScale = WindowsDesktop.Displays().First().Scale;
+                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
+                    Top = first.Record.Y / fixtureScale, Width = first.Width + 60, Height = first.Height + 60,
                     Background = Brushes.DarkBlue };
                 covering.Show();
                 covering.Activate();
