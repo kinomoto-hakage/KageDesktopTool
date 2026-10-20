@@ -7,6 +7,12 @@ if (args.Length == 3 && args[0] == "--recovery-journal-child")
     journal.CaptureSystemState(new { transparencyValuePresent = false, highContrastFlags = 0 });
     File.WriteAllText(Path.Combine(args[2], "隔离内容.txt"), "中断后保留");
     journal.BeforeExplorerRestart(["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    var cause = new IOException("原始恢复错误");
+    var errors = new List<Exception> { cause };
+    Directory.CreateDirectory(args[1] + ".tmp");
+    if (journal.TryCheckpoint("NeedsAttention", errors) || errors.Count != 2 || !ReferenceEquals(errors[0], cause)) return 24;
+    Directory.Delete(args[1] + ".tmp");
+    File.WriteAllText(Path.Combine(args[2], "清单失败后仍继续.txt"), "保留原因并继续外层清理");
     Environment.Exit(23);
 }
 

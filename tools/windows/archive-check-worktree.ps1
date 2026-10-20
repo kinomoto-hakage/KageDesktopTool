@@ -11,6 +11,11 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'VerificationPaths.ps1')
 . (Join-Path $PSScriptRoot 'ReleasePackage.ps1')
 . (Join-Path $PSScriptRoot 'CheckRun.ps1')
+$mutex = [Threading.Mutex]::new($false, ('Local\KageDesktopChecks-' + [Diagnostics.Process]::GetCurrentProcess().SessionId))
+$ownsMutex = $false
+try {
+try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
+if (-not $ownsMutex) { throw '本 Windows 会话已有检查在执行，归档清理已停止。' }
 $Repository = [IO.Path]::GetFullPath($Repository)
 $worktreeRoot = Join-Path $Repository '.scratch/worktrees'
 $null = Assert-VerificationPath $worktreeRoot $Repository
@@ -51,7 +56,7 @@ if (Test-Path -LiteralPath $indexPath) {
     if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw '来源工作树不干净。' }
     $files = @(Get-VerificationFiles $source | Sort-Object FullName | ForEach-Object { [pscustomobject]@{ path=[IO.Path]::GetRelativePath($source,$_.FullName); sha256=$null } })
     if (-not $files.Count) { throw '来源没有待归档证据。' }
-    $index = [pscustomobject]@{ schemaVersion=1; sourceWorktree=$sourceTree; archive=$archive; tip=$tip; branch=$branch; phase='Copying'; updated=$null; files=$files; packages=@(); runCount=0 }
+    $index = [pscustomobject]@{ schemaVersion=1; sourceWorktree=$sourceTree; archive=$archive; tip=$tip; branch=$branch; phase='Copying'; updated=$null; files=$files; packages=@(); runCount=0; cleanupFiles=@() }
     Assert-Merged
     New-Item -ItemType Directory -Path $archive -Force | Out-Null
     Save-ArchivePhase 'Copying'
@@ -59,7 +64,7 @@ if (Test-Path -LiteralPath $indexPath) {
 Assert-Merged
 # 清理中断后仍先完整核验稳定归档；不依赖已经删除的来源文件。
 $copying = $index.phase -eq 'Copying'
-$sourceRequired = $index.phase -in @('Copying','Verified')
+$sourceRequired = $index.phase -in @('Copying','Verified') -or ($index.phase -eq 'Removing' -and (Test-Path -LiteralPath (Join-Path $sourceTree '.git')))
 if ($sourceRequired) {
     if (-not (Test-Path -LiteralPath (Join-Path $sourceTree '.git'))) { throw '来源工作树在清理开始前已失去 Git 登记。' }
     if ((& git -C $sourceTree rev-parse HEAD).Trim() -ne $index.tip -or (& git -C $sourceTree branch --show-current).Trim() -ne $index.branch) { throw '来源工作树版本或分支变化。' }
@@ -123,11 +128,33 @@ foreach ($entry in @($index.files | Where-Object { [IO.Path]::GetFileName($_.pat
 $index.packages = $packages; $index.runCount = $packages.Count
 if ($copying) { Save-ArchivePhase 'Verified' }
 if ($Cleanup -or $index.phase -in @('Removing','WorktreeRemoved','Complete')) {
-    if ($index.phase -eq 'Verified') { Save-ArchivePhase 'Removing' }
+    if ($index.phase -eq 'Verified') {
+        $index.cleanupFiles = @(Get-VerificationFiles $sourceTree | Where-Object FullName -NE (Join-Path $sourceTree '.git') | ForEach-Object {
+            [pscustomobject]@{ path=[IO.Path]::GetRelativePath($sourceTree,$_.FullName); sha256=(Read-PackageSha256 $_.FullName) }
+        })
+        Save-ArchivePhase 'Removing'
+    }
     if ($index.phase -eq 'Removing') {
         Assert-Merged
         if (Test-Path -LiteralPath $sourceTree) {
             $null = Assert-VerificationPath $sourceTree $worktreeRoot
+            if (-not $index.cleanupFiles.Count) { throw '缺少删除前完整工作树快照。' }
+            $snapshot = @{}
+            foreach ($entry in $index.cleanupFiles) {
+                $file = Assert-VerificationPath (Join-Path $sourceTree $entry.path) $sourceTree
+                if ($snapshot.ContainsKey($file) -or $entry.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw '清理快照无效。' }
+                $snapshot[$file] = $entry.sha256
+            }
+            if (Test-Path -LiteralPath (Join-Path $sourceTree '.git')) {
+                $currentEvidence = @(Get-VerificationFiles $source | ForEach-Object { [IO.Path]::GetRelativePath($source,$_.FullName) } | Sort-Object)
+                if (@(Compare-Object $currentEvidence @($index.files.path | Sort-Object)).Count) { throw '清理前来源证据集合变化。' }
+                foreach ($entry in $index.files) {
+                    if ($snapshot[(Join-Path $source $entry.path)] -ne $entry.sha256) { throw '清理前来源证据摘要变化。' }
+                }
+            }
+            foreach ($file in @(Get-VerificationFiles $sourceTree | Where-Object FullName -NE (Join-Path $sourceTree '.git'))) {
+                if (-not $snapshot.ContainsKey($file.FullName) -or (Read-PackageSha256 $file.FullName) -ne $snapshot[$file.FullName]) { throw '来源内容超出清理快照或摘要变化，保留现场。' }
+            }
             if (Test-Path -LiteralPath (Join-Path $sourceTree '.git')) {
                 $dirty = @(& git -C $sourceTree status --porcelain)
                 if ($LASTEXITCODE -ne 0 -or $dirty.Count -or (& git -C $sourceTree rev-parse HEAD).Trim() -ne $index.tip) { throw '清理前工作树发生变化。' }
@@ -154,3 +181,4 @@ if ($Cleanup -or $index.phase -in @('Removing','WorktreeRemoved','Complete')) {
     }
 }
 [pscustomobject]@{ phase=$index.phase; archive=$archive; files=$index.files.Count; runs=$index.runCount; packages=$packageCache.Count; sourceWorktree=$sourceTree }
+} finally { if ($ownsMutex) { $mutex.ReleaseMutex() }; $mutex.Dispose() }

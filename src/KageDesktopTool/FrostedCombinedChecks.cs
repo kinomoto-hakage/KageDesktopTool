@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -226,13 +227,16 @@ internal static class FrostedCombinedChecks
             }
             finally
             {
+                var errors = new List<Exception>();
                 try
                 {
-                    await session.RestoreAsync();
-                    journal.Checkpoint(exit == 0 ? "Restored" : "FailedAndRestored");
-                    File.AppendAllText(log, $"最终恢复：透明注册值 {key.GetValue("EnableTransparency")}，实际透明 {new UISettings().AdvancedEffectsEnabled}，高对比 {SystemParameters.HighContrast}，现代节能 {runtime?.FrostedEnvironment.EnergySaver}。\n");
+                    try { await session.RestoreAsync(); }
+                    catch (Exception error) { errors.Add(error); exit = 1; }
+                    if (!journal.TryCheckpoint(errors.Count != 0 ? "NeedsAttention" : exit == 0 ? "Restored" : "FailedAndRestored", errors)) exit = 1;
+                    if (errors.Count != 0) File.AppendAllText(log, "恢复失败：" + new AggregateException(errors) + "\n");
+                    else File.AppendAllText(log, $"最终恢复：透明注册值 {key.GetValue("EnableTransparency")}，实际透明 {new UISettings().AdvancedEffectsEnabled}，高对比 {SystemParameters.HighContrast}，现代节能 {runtime?.FrostedEnvironment.EnergySaver}。\n");
                 }
-                catch (Exception error) { exit = 1; journal.Checkpoint("NeedsAttention"); File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                catch (Exception diagnostic) { errors.Add(diagnostic); Console.Error.WriteLine(new AggregateException(errors)); exit = 1; }
                 finally { app.Shutdown(); }
             }
         };

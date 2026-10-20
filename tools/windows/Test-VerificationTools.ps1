@@ -22,6 +22,7 @@ try {
     $plan = Get-DesktopRecoveryPlan $journalPath
     if (-not $plan.readyForManualRecovery -or $plan.phase -ne 'ExplorerRestartPlanned' -or $plan.originalCursor.x -ne -42 -or $plan.originalCursor.y -ne 900 -or $plan.explorerPaths.Count -ne 1 -or $plan.systemState.transparencyValuePresent -ne $false -or $plan.systemState.highContrastFlags -ne 0) { throw '异常退出后的恢复信息不完整。' }
     if ((Read-PackageSha256 $journalPath) -ne $before -or -not (Test-Path -LiteralPath (Join-Path $desktopFixture '隔离内容.txt'))) { throw '只读核验修改了清单或夹具。' }
+    if (-not (Test-Path -LiteralPath (Join-Path $desktopFixture '清单失败后仍继续.txt'))) { throw '清单写入失败阻止了后续清理。' }
     $ownerPath = Join-Path $desktopFixture '.kage-check-owner.json'
     $ownerBytes = [IO.File]::ReadAllBytes($ownerPath)
     Save-CheckJson $ownerPath ([pscustomobject]@{token=[Guid]::NewGuid().ToString('N');manifest=$journalPath})
@@ -87,17 +88,30 @@ try {
     Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '新改动'
     & git -C $tree restore -- .gitignore
     $nativeGit = @(Get-Command git -CommandType Application)[0].Source
+    $interruptBeforeRemove = $true
     # 实际 Git 完成注销后模拟中断及残留；恢复不得假定目录与 Git 登记同时消失。
     function git {
+        if ('remove' -in $args -and 'worktree' -in $args -and $interruptBeforeRemove) { throw '模拟移除前中断' }
         & $nativeGit @args
         if ('remove' -in $args -and 'worktree' -in $args -and $LASTEXITCODE -eq 0) {
-            New-Item -ItemType Directory -Path $tree | Out-Null
-            [IO.File]::WriteAllText((Join-Path $tree '残留.bin'),'Git 移除后中断')
+            $residual = Join-Path $tree '.scratch/check-runs/build/含空格完整包/依赖.dll'
+            New-Item -ItemType Directory -Path (Split-Path $residual -Parent) -Force | Out-Null
+            [IO.File]::WriteAllBytes($residual,$saved)
             throw '模拟注销后中断'
         }
     }
-    try { Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '模拟注销后中断' }
+    try {
+        Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '模拟移除前中断'
+        [IO.File]::WriteAllText((Join-Path $runs '新运行.json'),'清理中断后新证据')
+        Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '文件集合变化'
+        Remove-Item -LiteralPath (Join-Path $runs '新运行.json')
+        $interruptBeforeRemove = $false
+        Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '模拟注销后中断'
+    }
     finally { Remove-Item Function:git }
+    [IO.File]::WriteAllText((Join-Path $tree '新文件.txt'),'注销后不得删除新文件')
+    Expect-ToolFailure { & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup } '超出清理快照'
+    Remove-Item -LiteralPath (Join-Path $tree '新文件.txt')
     $result = & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup
     if ($result.phase -ne 'Complete' -or (Test-Path -LiteralPath $tree)) { throw '中断恢复没有完成指定工作树清理。' }
     $again = & $archiveTool -Repository $isolated -SourceWorktree $tree -ArchiveName evidence -Resume -Cleanup

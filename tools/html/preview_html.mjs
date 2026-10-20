@@ -38,6 +38,10 @@ child.on('error', error => { childError = error; });
 child.stderr.on('data', value => { stderr = (stderr + value).slice(-12000); });
 let ws, serial = 0;
 const pending = new Map();
+const scripts = new Map();
+const scriptErrors = [];
+const expectedScripts = [...original.matchAll(/<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)]
+  .map(match => new URL(match[1] ?? match[2] ?? match[3], pathToFileURL(source)).href);
 async function until(action, description, milliseconds = 20000) {
   const deadline = Date.now() + milliseconds;
   while (Date.now() < deadline) {
@@ -71,17 +75,37 @@ try {
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   ws.onmessage = event => {
-    const message = JSON.parse(event.data), request = pending.get(message.id);
+    const message = JSON.parse(event.data), parameters = message.params;
+    if (message.method === 'Network.requestWillBeSent' && parameters.type === 'Script') {
+      const previous = scripts.get(parameters.requestId);
+      scripts.set(parameters.requestId, { url: parameters.request.url, urls: [...(previous?.urls ?? []), parameters.request.url], loaded: false, status: null, error: null });
+    }
+    const script = parameters?.requestId && scripts.get(parameters.requestId);
+    if (script && message.method === 'Network.responseReceived') script.status = parameters.response.status;
+    if (script && message.method === 'Network.loadingFinished') script.loaded = true;
+    if (script && message.method === 'Network.loadingFailed') script.error = parameters.errorText;
+    if (message.method === 'Runtime.exceptionThrown') scriptErrors.push(parameters.exceptionDetails.exception?.description ?? parameters.exceptionDetails.text);
+    const request = pending.get(message.id);
     if (!request) return;
     pending.delete(message.id); clearTimeout(request.timer);
     if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
   };
   await send('Page.enable');
+  await send('Network.enable');
+  await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: pathToFileURL(target).href });
   await until(() => evaluate('Boolean(document.body && document.readyState !== "loading" && document.body.innerText.trim().length > 50)'), '等待正文解析');
   if (!options.offline) {
     await until(() => evaluate('document.readyState === "complete" && [...document.querySelectorAll(".mermaid")].every(e => e.querySelector("svg") && !e.querySelector(".error-text"))'), '等待完整依赖与 Mermaid 绘制');
+    await until(async () => {
+      const observed = [...scripts.values()];
+      if (scriptErrors.length) throw new Error(`脚本初始化失败：${scriptErrors.join('; ')}`);
+      const failed = observed.find(script => script.error || (script.status !== null && script.status >= 400));
+      if (failed) throw new Error(`脚本加载失败：${failed.url}；${failed.error ?? failed.status}`);
+      if (expectedScripts.some(url => !observed.some(script => script.urls.includes(url) && script.loaded && script.status >= 200 && script.status < 400))) return false;
+      return observed.every(script => script.loaded && script.status >= 200 && script.status < 400);
+    }, '核验每个外部脚本与模块的加载结果');
     report.remoteScriptsVerified = true;
   }
   const selector = options.section ? `document.getElementById(${JSON.stringify(options.section)})` : 'document.querySelector("main") || document.body';
@@ -105,6 +129,8 @@ try {
   report.sha256 = createHash('sha256').update(bytes).digest('hex'); report.status = 'Passed';
 } catch (error) { report.error = error.message; report.browserLog = stderr; process.exitCode = 1; }
 finally {
+  report.scriptLoads = [...scripts.values()];
+  report.scriptErrors = scriptErrors;
   if (ws?.readyState === WebSocket.OPEN) { try { await send('Browser.close'); } catch {} ws.close(); }
   for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('浏览器已关闭')); }
   if (child.exitCode === null) { await Promise.race([new Promise(resolve => child.once('exit', resolve)), pause(3000)]); }

@@ -73,6 +73,7 @@ internal static class DesktopRecoveryChecks
         string? retainedShortcut = null;
         var restartAttempted = false;
         var restorationFailed = false;
+        var restorationErrors = new List<Exception>();
         var exit = 1;
         app.Startup += async (_, _) =>
         {
@@ -98,6 +99,12 @@ internal static class DesktopRecoveryChecks
                 Check((await workspace.DeleteFolderAsync(retainedId, FolderDeleteChoice.KeepContents)).Succeeded, "创建随机保留内容及真实链接");
                 retainedShortcut = new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.Single().ShortcutPath;
                 journal.ShortcutCreated(retainedShortcut);
+                // 与用户既有实例共存；仅重排隔离状态中的活动记录，不移动真实用户 Folder。
+                var fixtureStore = new JsonWorkspaceStore(Path.Combine(fixture, "状态"));
+                var fixtureState = fixtureStore.Read().State;
+                fixtureStore.Save(fixtureState with { Folders = DesktopCheckSession.PlaceRecords(fixtureState.Folders, WindowsDesktop.Displays().First(), Rect.Empty) });
+                workspace = new DesktopWorkspace(fixtureStore, new NoStartup());
+                Check((await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded, "避开已有实例后重新加载隔离布局");
                 runtime = new Runtime(workspace);
                 runtime.Tray.Text = "Kage 恢复检查 " + Guid.NewGuid().ToString("N")[..8];
                 await WaitUntil(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable);
@@ -190,15 +197,20 @@ internal static class DesktopRecoveryChecks
                         foreach (var path in reopen)
                             if (!existing.Contains(path, StringComparer.OrdinalIgnoreCase)) OpenExplorer(path);
                     }
-                    catch (Exception e) { File.AppendAllText(log, "恢复 Explorer 失败：" + e + "\n"); exit = 1; restorationFailed = true; }
+                    catch (Exception e) { restorationErrors.Add(e); exit = 1; restorationFailed = true; }
                 }
                 Restore(() => { if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero); });
                 Restore(() => covering?.Close());
                 Restore(() => runtime?.Dispose());
                 Restore(() => FileMoveChecks.DesktopVisibility(false));
                 Restore(() => journal.RestoreCursor((x, y) => { if (!SetCursorPos(x, y)) throw new IOException("恢复入口光标失败。"); }));
-                journal.Checkpoint(restorationFailed ? "NeedsAttention" : "RestoringFiles");
-                app.Shutdown();
+                try
+                {
+                    if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : "RestoringFiles", restorationErrors)) { restorationFailed = true; exit = 1; }
+                    if (restorationErrors.Count != 0) File.AppendAllText(log, "恢复错误：" + new AggregateException(restorationErrors) + "\n");
+                }
+                catch (Exception diagnostic) { restorationErrors.Add(diagnostic); Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
+                finally { app.Shutdown(); }
             }
         };
         try { app.Run(); }
@@ -218,14 +230,15 @@ internal static class DesktopRecoveryChecks
                 || !Path.GetFileName(full).StartsWith("Kage-desktop-recovery-", StringComparison.Ordinal))
                 throw new IOException("拒绝清理隔离目录之外的内容。");
             Directory.Delete(full, true);
-            journal.Checkpoint(restorationFailed ? "NeedsAttention" : exit == 0 ? "Completed" : "FailedAndRestored");
+            if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : exit == 0 ? "Completed" : "FailedAndRestored", restorationErrors))
+            { Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
         }
         return exit;
 
         void Restore(Action action)
         {
             try { action(); }
-            catch (Exception error) { restorationFailed = true; exit = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+            catch (Exception error) { restorationErrors.Add(error); restorationFailed = true; exit = 1; }
         }
 
         void Check(bool condition, string description)
@@ -247,7 +260,7 @@ internal static class DesktopRecoveryChecks
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
-            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：展开按钮真实命中");
+            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
             Click(togglePoint);
             await WaitUntil(() => header.Record.Expanded);
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);

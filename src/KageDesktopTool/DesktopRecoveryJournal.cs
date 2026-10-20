@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -52,6 +53,12 @@ internal sealed class DesktopRecoveryJournal
     });
 
     internal void RestoreCursor(Action<int, int> restore) => restore(cursorX, cursorY);
+
+    internal bool TryCheckpoint(string phase, ICollection<Exception> errors)
+    {
+        try { Checkpoint(phase); return true; }
+        catch (Exception error) { errors.Add(error); return false; }
+    }
 
     private static void WriteAtomic(string destination, object value)
     {
