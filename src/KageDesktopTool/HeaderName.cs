@@ -27,8 +27,8 @@ internal sealed class HeaderName : FrameworkElement
         var iterator = StringInfo.GetTextElementEnumerator(text);
         while (iterator.MoveNext()) elements.Add(iterator.GetTextElement());
         FormattedText Format(string value) => new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
-            14, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+            13, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         drawing.PushClip(new RectangleGeometry(new Rect(RenderSize)));
         if (orientation == NameOrientation.Horizontal)
         {

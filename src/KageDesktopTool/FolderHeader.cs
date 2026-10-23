@@ -20,7 +20,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal IFolderDisplay Display { get; }
     internal bool DisplayCurrent => !closed && ReferenceEquals(runtime, Runtime.Current)
         && runtime.Owns(this) && NativeHost.ForegroundValid;
-    internal Border Surface { get; }
+    internal FolderSurface Surface { get; }
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
     internal Thumb HeaderDivider { get; }
@@ -37,8 +37,10 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private readonly HeaderName title;
     internal HeaderName NameDisplay => title;
     internal Button ExpandButton => expand;
+    internal Button MenuButton => more;
     private readonly TextBlock count;
     private readonly Button expand;
+    private readonly Button more;
     private LayoutInteraction? interaction;
     private bool closed;
     private double displayScale = 1;
@@ -71,7 +73,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        Surface = new Border { CornerRadius = new CornerRadius(10) };
+        Surface = new FolderSurface();
         layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Record.HeaderHeight) });
         layout.RowDefinitions.Add(new RowDefinition());
@@ -81,13 +83,26 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
         title = new HeaderName { Cursor = Cursors.SizeAll };
         count = new TextBlock { Foreground = Brushes.WhiteSmoke, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0) };
-        expand = new Button { Content = "▾", FontSize = 20, Foreground = Brushes.White, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(1), ToolTip = "展开／折叠" };
+        expand = FolderVisualStyle.Action("▾", "展开／折叠");
+        expand.Foreground = FolderVisualStyle.MutedForeground;
+        more = FolderVisualStyle.Action("⋯", "Folder 菜单");
+        more.Foreground = FolderVisualStyle.MutedForeground;
+        more.Click += (_, _) =>
+        {
+            if (ContextMenu == null) return;
+            ContextMenu.PlacementTarget = more;
+            ContextMenu.Placement = PlacementMode.Bottom;
+            ContextMenu.IsOpen = true;
+        };
         expand.Click += async (_, _) => await ToggleAsync();
         Grid.SetColumn(count, 1);
         Grid.SetColumn(expand, 2);
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+        Grid.SetColumn(more, 3);
         header.Children.Add(title);
         header.Children.Add(count);
         header.Children.Add(expand);
+        header.Children.Add(more);
         header.MouseLeftButtonDown += (_, e) =>
         {
             if (FindParent<Button>(e.OriginalSource as DependencyObject) != null) return;
@@ -122,7 +137,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         divider.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var line = new FrameworkElementFactory(typeof(Border));
         line.SetValue(Border.HeightProperty, 1.0);
-        line.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)));
+        line.SetValue(Border.BackgroundProperty, FolderVisualStyle.Separator);
         line.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
         divider.AppendChild(line);
         HeaderDivider.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = divider };
@@ -131,8 +146,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         ConfigureResize(HeaderDivider, true);
         // 装饰描边叠在几何上，避免下／右头部的锚点受边框占用尺寸影响。
         var surfaceLayout = new Grid(); surfaceLayout.Children.Add(layout);
-        surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255)), IsHitTestVisible = false });
+        surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius), BorderThickness = new Thickness(1),
+            BorderBrush = FolderVisualStyle.Outline, IsHitTestVisible = false });
         Surface.Child = surfaceLayout;
         Content = Surface;
         PreviewMouseMove += (_, e) =>
@@ -164,6 +179,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             else selection.Clear();
         };
         var menu = new ContextMenu();
+        menu.Closed += (_, _) =>
+        {
+            // 省略号入口的锚点只用于本次打开，右键仍按标准鼠标位置弹出。
+            menu.ClearValue(ContextMenu.PlacementTargetProperty);
+            menu.ClearValue(ContextMenu.PlacementProperty);
+        };
         Menu(menu, "展开／折叠", async () => await ToggleAsync());
         Menu(menu, "打开内容文件夹", () =>
         {
@@ -401,7 +422,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         if (closed) return;
         var folder = application.State;
-        ApplyStyle(folder.Folder.Color, folder.Folder.Opacity);
+        Surface.Apply(folder.Folder);
         var refresh = application.Purpose switch
         {
             FolderDisplayPurpose.EnvironmentRetry => NativeFolderRefresh.Retry,
@@ -448,13 +469,6 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         if (scaleChanged && updateContentsOnScale) Contents.Update(folder, displayScale);
     }
 
-    private void ApplyStyle(string value, double opacity)
-    {
-        var color = (Color)ColorConverter.ConvertFromString(value);
-        color.A = (byte)Math.Round(opacity * 255);
-        Surface.Background = new SolidColorBrush(color);
-    }
-
     private HeaderPosition? arrangedDirection;
     private void ConfigureDirection()
     {
@@ -490,13 +504,14 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         grip.SetValue(TextBlock.ForegroundProperty, Brushes.White);
         ResizeGrip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = grip };
         header.RowDefinitions.Clear(); header.ColumnDefinitions.Clear();
-        header.Margin = side ? new Thickness(8, 8, 8, 6) : new Thickness(14, 0, 12, 0);
+        header.Margin = side ? new Thickness(8, 8, 8, 6) : new Thickness(13, 0, 8, 0);
         if (side)
         {
             header.ColumnDefinitions.Add(new ColumnDefinition());
             header.RowDefinitions.Add(new RowDefinition());
             header.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
             header.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+            header.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
         }
         else
         {
@@ -504,10 +519,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             header.ColumnDefinitions.Add(new ColumnDefinition());
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         }
         Grid.SetRow(title, 0); Grid.SetColumn(title, 0);
         Grid.SetRow(count, side ? 1 : 0); Grid.SetColumn(count, side ? 0 : 1);
         Grid.SetRow(expand, side ? 2 : 0); Grid.SetColumn(expand, side ? 0 : 2);
+        Grid.SetRow(more, side ? 3 : 0); Grid.SetColumn(more, side ? 0 : 3);
         count.Margin = side ? new Thickness(0) : new Thickness(10, 0, 8, 0);
         count.HorizontalAlignment = side ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         HeaderDivider.Width = side ? 8 : double.NaN; HeaderDivider.Height = side ? double.NaN : 8;
@@ -515,12 +532,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         HeaderDivider.ToolTip = side ? "拖动调整侧栏宽度" : "拖动调整头部高度";
         HeaderDivider.HorizontalAlignment = side ? reverse ? HorizontalAlignment.Left : HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         HeaderDivider.VerticalAlignment = side ? VerticalAlignment.Stretch : reverse ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        HeaderDivider.Margin = side ? reverse ? new Thickness(-4, 8, 0, 8) : new Thickness(0, 8, -4, 8)
-            : reverse ? new Thickness(8, -4, 8, 0) : new Thickness(8, 0, 8, -4);
+        HeaderDivider.Margin = side ? reverse ? new Thickness(-4, 0, 0, 0) : new Thickness(0, 0, -4, 0)
+            : reverse ? new Thickness(0, -4, 0, 0) : new Thickness(0, 0, 0, -4);
         var divider = new FrameworkElementFactory(typeof(Border)); divider.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var line = new FrameworkElementFactory(typeof(Border));
         line.SetValue(side ? Border.WidthProperty : Border.HeightProperty, 1.0);
-        line.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)));
+        line.SetValue(Border.BackgroundProperty, FolderVisualStyle.Separator);
         line.SetValue(side ? Border.HorizontalAlignmentProperty : Border.VerticalAlignmentProperty,
             side ? (object)HorizontalAlignment.Center : VerticalAlignment.Center);
         divider.AppendChild(line); HeaderDivider.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = divider };

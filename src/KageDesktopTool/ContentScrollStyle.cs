@@ -18,7 +18,7 @@ internal static class ContentScrollStyle
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ScrollBar">
-                    <Border Background="#18000000" CornerRadius="7" Margin="1,0">
+                    <Border Background="#0AFFFFFF" CornerRadius="6" Margin="1,0">
                       <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True"
                              Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
                              Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
@@ -28,7 +28,7 @@ internal static class ContentScrollStyle
                           </RepeatButton>
                         </Track.DecreaseRepeatButton>
                         <Track.Thumb>
-                          <Thumb MinHeight="24" Margin="2,1" Background="#B8FFFFFF">
+                          <Thumb MinHeight="24" Margin="4,1" Background="#B89DB4AD">
                             <Thumb.Template>
                               <ControlTemplate TargetType="Thumb"><Border Background="{TemplateBinding Background}" CornerRadius="5"/></ControlTemplate>
                             </Thumb.Template>

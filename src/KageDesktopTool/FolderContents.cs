@@ -37,12 +37,13 @@ internal sealed partial class FolderContents : DockPanel
     {
         this.id = id;
         Margin = new Thickness(10, 0, 10, 10);
-        var toolbar = new DockPanel { Margin = new Thickness(3, 7, 3, 8) };
-        view = new Button { Foreground = Brushes.White, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(8, 3, 8, 3), ToolTip = "查看方式、图标尺寸和排序" };
+        var toolbar = new DockPanel { Height = 38, Margin = new Thickness(3, 0, 0, 0) };
+        view = FolderVisualStyle.Action("查看 ▾", "查看方式、图标尺寸和排序");
+        view.VerticalAlignment = VerticalAlignment.Center;
         view.Click += (_, _) => ShowViewMenu();
         SetDock(view, Dock.Right);
         toolbar.Children.Add(view);
-        toolbar.Children.Add(new TextBlock { Text = "内容", Foreground = Brushes.WhiteSmoke, VerticalAlignment = VerticalAlignment.Center });
+        toolbar.Children.Add(new TextBlock { Text = "内容", Foreground = Brushes.WhiteSmoke, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         SetDock(toolbar, Dock.Top);
         Children.Add(toolbar);
         notice = new TextBlock { Foreground = Brushes.WhiteSmoke, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 0, 3, 5), FontSize = 11 };
@@ -80,7 +81,7 @@ internal sealed partial class FolderContents : DockPanel
     {
         notice.Text = folder.Notice ?? "";
         notice.Visibility = folder.Notice == null ? Visibility.Collapsed : Visibility.Visible;
-        view.Content = "查看 ▾";
+        view.Content = folder.Folder.Grid ? "网格 ▾" : "列表 ▾";
         var rebuild = snapshot == null || folder.Folder.Grid != snapshot.Folder.Grid || currentScale != scale
             || folder.Folder.ListIconSize != snapshot.Folder.ListIconSize || folder.Folder.GridIconSize != snapshot.Folder.GridIconSize
             || metricsRevision != NativeViewMetrics.Revision || !folder.Entries.SequenceEqual(snapshot.Entries);

@@ -121,7 +121,7 @@ internal sealed class FrostedBackdrop : IDisposable
         }
         catch (Exception) { renderFailed = true; return false; }
         visual.Size = new Vector2(width, height);
-        var diameter = Math.Max(1, (int)Math.Round(20 * scale));
+        var diameter = Math.Max(1, (int)Math.Round(FolderVisualStyle.CornerRadius * 2 * scale));
         var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
         if (region == IntPtr.Zero) return false;
         // 成功时窗口取得 HRGN 所有权；失败时由本适配器释放。
