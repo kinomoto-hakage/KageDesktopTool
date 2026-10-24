@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,6 +22,8 @@ internal static class AboutSettingsChecks
         var log = Path.Combine(evidence, "关于页.txt");
         File.WriteAllText(log, "关于页确切包、隔离身份夹具与真实 Windows 输入检查\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var originalForeground = GetForegroundWindow();
+        session.Defer(() => { if (originalForeground != IntPtr.Zero && WindowsDesktop.IsWindow(originalForeground)) SetForegroundWindow(originalForeground); });
         Runtime? runtime = null;
         SettingsWindow? settings = null;
         var exit = 1;
@@ -92,6 +96,8 @@ internal static class AboutSettingsChecks
                 links.OpenFails = links.CopyFails = false;
                 var release = Rows().First(row => !Equals(row.Tag, "未发布"));
                 release.IsExpanded = true;
+                settings.UpdateLayout();
+                await Task.Delay(150);
                 var releaseButton = Descendants<Button>(release).Single(button => Equals(button.Content, "查看该版本发布说明"));
                 await session.Input.ClickAsync(Target(releaseButton));
                 Require(links.Opened == ReleaseHistory.RepositoryUrl + "/releases/tag/v" + release.Tag, "正式版链接对应本版 Release");
@@ -131,6 +137,9 @@ internal static class AboutSettingsChecks
                 await Select("通用");
                 Require(Descendants<CheckBox>(settings!).Any(box => Equals(box.Content, "登录 Windows 后自动运行") && box.IsVisible), "坏日志不阻止其他设置");
                 await Capture("坏日志后其他设置.png");
+                settings.Topmost = false;
+                await DefaultBrowser();
+                settings.Activate();
                 exit = 0;
 
                 void WriteIdentity(string channel, string identityVersion) => File.WriteAllText(Path.Combine(package, "build-info.json"),
@@ -159,6 +168,50 @@ internal static class AboutSettingsChecks
                     var visible = Descendants<ListBoxItem>(settings!).Single(item => Equals(item.Content, "关于"));
                     await DesktopCheckSession.InputPointAsync(runtime, settings!, visible, new Point(20, 20));
                     DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name));
+                }
+                async Task DefaultBrowser()
+                {
+                    // 唯一片段用于确认且只关闭本次新打开的标签，绝不按窗口结束用户浏览器。
+                    var marker = "kage-about-check-" + Guid.NewGuid().ToString("N");
+                    new WindowsAboutLinks().Open(ReleaseHistory.RepositoryUrl + "#" + marker);
+                    await DesktopCheckSession.WaitAsync(() =>
+                    {
+                        var active = GetForegroundWindow();
+                        GetWindowThreadProcessId(active, out var processId);
+                        if (active == IntPtr.Zero || processId == Environment.ProcessId) return false;
+                        using var process = Process.GetProcessById((int)processId);
+                        return new[] { "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "iexplore" }.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase);
+                    }, "默认浏览器没有成为前台；保留实际失败，不发送关闭命令", attempts: 80, delay: 100);
+                    var browser = GetForegroundWindow();
+                    var target = new DesktopInputTarget(settings.Dispatcher, "本次默认浏览器标签", Prepare, Point, Verify);
+                    await Task.Delay(500);
+                    await Address();
+                    Require(Clipboard.GetText().Contains(marker, StringComparison.Ordinal)
+                        && Clipboard.GetText().StartsWith(ReleaseHistory.RepositoryUrl, StringComparison.Ordinal), "真实默认浏览器地址栏显示本次仓库链接，不声称网页加载成功");
+                    try { DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "默认浏览器真实链接.png")); }
+                    finally
+                    {
+                        await Address();
+                        if (!Clipboard.GetText().Contains(marker, StringComparison.Ordinal))
+                            throw new InvalidOperationException("浏览器当前标签已变化，拒绝关闭未知标签。");
+                        await session.Input.KeyAsync(target, 0x57, 0x11);
+                        await Task.Delay(200);
+                        File.AppendAllText(log, "恢复完成：已关闭仅属于本次检查的唯一片段标签。\n");
+                    }
+                    Task<System.Windows.Point> Prepare() { Verify(); return Task.FromResult(Point()); }
+                    System.Windows.Point Point()
+                    {
+                        Verify();
+                        if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("浏览器输入无法读取光标。");
+                        return new(cursor.X, cursor.Y);
+                    }
+                    void Verify()
+                    { if (!WindowsDesktop.IsWindow(browser) || GetForegroundWindow() != browser) throw new InvalidOperationException("默认浏览器焦点已变化，拒绝发送键盘。"); }
+                    async Task Address()
+                    {
+                        await session.Input.KeyAsync(target, 0x4C, 0x11);
+                        await session.Input.KeyAsync(target, 0x43, 0x11);
+                    }
                 }
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
@@ -194,4 +247,8 @@ internal static class AboutSettingsChecks
         public void Open(string url) { if (OpenFails) throw new IOException("指定浏览器启动故障"); Opened = url; }
         public void Copy(string url) { if (CopyFails) throw new IOException("指定剪贴板故障"); Clipboard.SetText(url); }
     }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 }
