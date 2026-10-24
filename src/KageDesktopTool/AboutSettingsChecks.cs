@@ -138,6 +138,7 @@ internal static class AboutSettingsChecks
                 Require(Descendants<CheckBox>(settings!).Any(box => Equals(box.Content, "登录 Windows 后自动运行") && box.IsVisible), "坏日志不阻止其他设置");
                 await Capture("坏日志后其他设置.png");
                 settings.Topmost = false;
+                await DefaultBrowser(failBeforeAddress: true);
                 await DefaultBrowser();
                 settings.Activate();
                 exit = 0;
@@ -169,34 +170,91 @@ internal static class AboutSettingsChecks
                     await DesktopCheckSession.InputPointAsync(runtime, settings!, visible, new Point(20, 20));
                     DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name));
                 }
-                async Task DefaultBrowser()
+                async Task DefaultBrowser(bool failBeforeAddress = false)
                 {
                     // 唯一片段用于确认且只关闭本次新打开的标签，绝不按窗口结束用户浏览器。
                     var marker = "kage-about-check-" + Guid.NewGuid().ToString("N");
-                    new WindowsAboutLinks().Open(ReleaseHistory.RepositoryUrl + "#" + marker);
-                    await DesktopCheckSession.WaitAsync(() =>
+                    var url = ReleaseHistory.RepositoryUrl + "#" + marker;
+                    var recoveryPath = Path.Combine(evidence, "browser-recovery-" + marker + ".json");
+                    var browser = IntPtr.Zero;
+                    DesktopInputTarget? target = null;
+                    var pending = false;
+                    // 在启动前登记：前台等待、首次地址栏读取和断言失败也必须进入同一恢复路径。
+                    session.Defer(RestoreBrowser);
+                    Exception? failure = null;
+                    try
                     {
-                        var active = GetForegroundWindow();
-                        GetWindowThreadProcessId(active, out var processId);
-                        if (active == IntPtr.Zero || processId == Environment.ProcessId) return false;
-                        using var process = Process.GetProcessById((int)processId);
-                        return new[] { "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "iexplore" }.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase);
-                    }, "默认浏览器没有成为前台；保留实际失败，不发送关闭命令", attempts: 80, delay: 100);
-                    var browser = GetForegroundWindow();
-                    var target = new DesktopInputTarget(settings.Dispatcher, "本次默认浏览器标签", Prepare, Point, Verify);
-                    await Task.Delay(500);
-                    await Address();
-                    Require(Clipboard.GetText().Contains(marker, StringComparison.Ordinal)
-                        && Clipboard.GetText().StartsWith(ReleaseHistory.RepositoryUrl, StringComparison.Ordinal), "真实默认浏览器地址栏显示本次仓库链接，不声称网页加载成功");
-                    try { DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "默认浏览器真实链接.png")); }
-                    finally
-                    {
+                        Checkpoint("Opening");
+                        pending = true;
+                        new WindowsAboutLinks().Open(url);
+                        await DesktopCheckSession.WaitAsync(() =>
+                        {
+                            var active = GetForegroundWindow();
+                            GetWindowThreadProcessId(active, out var processId);
+                            if (active == IntPtr.Zero || processId == Environment.ProcessId) return false;
+                            using var process = Process.GetProcessById((int)processId);
+                            return new[] { "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "iexplore" }.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase);
+                        }, "默认浏览器没有成为前台；保留实际失败，不发送关闭命令", attempts: 80, delay: 100);
+                        browser = GetForegroundWindow();
+                        target = new DesktopInputTarget(settings.Dispatcher, "本次默认浏览器标签", Prepare, Point, Verify);
+                        Checkpoint("BrowserBound");
+                        await Task.Delay(500);
+                        if (failBeforeAddress) throw new EarlyBrowserFailure();
                         await Address();
-                        if (!Clipboard.GetText().Contains(marker, StringComparison.Ordinal))
-                            throw new InvalidOperationException("浏览器当前标签已变化，拒绝关闭未知标签。");
-                        await session.Input.KeyAsync(target, 0x57, 0x11);
-                        await Task.Delay(200);
-                        File.AppendAllText(log, "恢复完成：已关闭仅属于本次检查的唯一片段标签。\n");
+                        Require(IsOwnedAddress(), "真实默认浏览器地址栏显示本次仓库链接，不声称网页加载成功");
+                        DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "默认浏览器真实链接.png"));
+                    }
+                    catch (Exception error) { failure = error; }
+                    try { await RestoreBrowser(); }
+                    catch (Exception recovery)
+                    {
+                        if (failure != null) throw new AggregateException("浏览器检查与恢复均失败。", failure, recovery);
+                        throw;
+                    }
+                    if (failBeforeAddress && failure is EarlyBrowserFailure)
+                        Require(!pending, "首次地址栏读取前的故障仍关闭本次标签并完成恢复");
+                    else if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+
+                    bool IsOwnedAddress() => Clipboard.ContainsText() && Clipboard.GetText().Contains(marker, StringComparison.Ordinal)
+                        && Clipboard.GetText().StartsWith(ReleaseHistory.RepositoryUrl, StringComparison.Ordinal);
+
+                    async Task RestoreBrowser()
+                    {
+                        if (!pending) return;
+                        try
+                        {
+                            if (browser == IntPtr.Zero || target == null)
+                                throw new InvalidOperationException("未确认本次浏览器窗口，拒绝关闭未知标签。");
+                            await Address();
+                            if (!IsOwnedAddress()) throw new InvalidOperationException("浏览器当前标签已变化，拒绝关闭未知标签。");
+                            await session.Input.KeyAsync(target, 0x57, 0x11);
+                            await Task.Delay(200);
+                            if (WindowsDesktop.IsWindow(browser) && GetForegroundWindow() == browser)
+                            {
+                                await Address();
+                                if (IsOwnedAddress()) throw new InvalidOperationException("本次浏览器标签关闭后仍可见，恢复未完成。");
+                            }
+                            pending = false;
+                            Checkpoint("Restored");
+                            File.AppendAllText(log, "恢复完成：已关闭仅属于本次检查的唯一片段标签。\n");
+                        }
+                        catch (Exception error)
+                        {
+                            try { Checkpoint("NeedsAttention", error.Message); }
+                            catch (Exception checkpoint) { throw new AggregateException("浏览器恢复及状态记录均失败。", error, checkpoint); }
+                            throw;
+                        }
+                    }
+
+                    void Checkpoint(string phase, string? reason = null)
+                    {
+                        var temporary = recoveryPath + ".tmp";
+                        File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            phase, reason, marker, url, browser = browser.ToInt64(), failBeforeAddress,
+                            processId = Environment.ProcessId, updated = DateTime.UtcNow
+                        }));
+                        File.Move(temporary, recoveryPath, true);
                     }
                     Task<System.Windows.Point> Prepare() { Verify(); return Task.FromResult(Point()); }
                     System.Windows.Point Point()
@@ -209,8 +267,8 @@ internal static class AboutSettingsChecks
                     { if (!WindowsDesktop.IsWindow(browser) || GetForegroundWindow() != browser) throw new InvalidOperationException("默认浏览器焦点已变化，拒绝发送键盘。"); }
                     async Task Address()
                     {
-                        await session.Input.KeyAsync(target, 0x4C, 0x11);
-                        await session.Input.KeyAsync(target, 0x43, 0x11);
+                        await session.Input.KeyAsync(target!, 0x4C, 0x11);
+                        await session.Input.KeyAsync(target!, 0x43, 0x11);
                     }
                 }
             }
@@ -239,6 +297,9 @@ internal static class AboutSettingsChecks
 
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离关于页检查"; public string? ReadCommand() => null; public void WriteCommand(string? command) { } }
+
+    private sealed class EarlyBrowserFailure : IOException
+    { internal EarlyBrowserFailure() : base("指定首次地址栏读取前的检查故障") { } }
 
     private sealed class LinkBoundary : IAboutLinks
     {
