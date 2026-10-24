@@ -13,6 +13,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
+        if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run();
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
         if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();
         if (args.Contains("--desktop-held-gestures-check")) return DesktopHeldGestureWindowsChecks.Run();
