@@ -18,7 +18,7 @@ public static class Program
         if (args.Contains("--transparent-content-check")) return ContentInputChecks.Run(transparent: true);
         if (args.Contains("--frosted-geometry-check")) return FrostedGeometryChecks.Run(args.Contains("--smoke"), args.Contains("--hotspots"));
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
-        if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run();
+        if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
         if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();
         if (args.Contains("--desktop-held-gestures-check")) return DesktopHeldGestureWindowsChecks.Run();
