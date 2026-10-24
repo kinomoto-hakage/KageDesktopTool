@@ -68,7 +68,9 @@ internal static class FrostedGeometryChecks
                     Expanded: true, Color: "#18334A");
                 var content = Path.Combine(root, source.Name); Directory.CreateDirectory(content);
                 File.WriteAllText(Path.Combine(content, ".kage-folder-id"), source.Id.ToString("N"));
-                var targetFile = Path.Combine(session.DirectoryPath, "链接目标.bin"); File.WriteAllBytes(targetFile, [0, 42, 255]);
+                var shortcutTarget = Path.Combine(session.DirectoryPath, "快捷方式目标"); Directory.CreateDirectory(shortcutTarget);
+                File.WriteAllText(Path.Combine(shortcutTarget, ".kage-folder-id"), Guid.NewGuid().ToString("N"));
+                File.WriteAllBytes(Path.Combine(shortcutTarget, "保留.bin"), [0, 42, 255]);
                 var neighbor = source with { Id = Guid.NewGuid(), Name = "保持独立的相邻夹具", Opacity = .5, Frosted = false };
                 neighbor = DesktopCheckSession.PlaceRecords([neighbor], area,
                     new Rect(originX, originY, envelopeWidth, envelopeHeight))[0];
@@ -89,7 +91,7 @@ internal static class FrostedGeometryChecks
                     if (fixtureKind != 0)
                     {
                         File.WriteAllBytes(file, [0, 42, 255]);
-                        new WindowsFolderShell().CreateShortcut(shortcut, targetFile);
+                        new WindowsFolderShell().CreateShortcut(shortcut, shortcutTarget);
                     }
                     var record = source with { X = originX + 36 + (scene.Direction == HeaderPosition.Right ? (int)Math.Ceiling(source.HeaderWidth * area.Scale) : 0),
                         Y = originY + 36 + (scene.Direction == HeaderPosition.Bottom ? (int)Math.Ceiling(source.BodyHeight * area.Scale) : 0),

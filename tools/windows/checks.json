@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result"],
   "checks": [
+    { "name": "transparent-input", "arguments": ["--transparent-input-check"], "suites": ["transparent-input", "native-host"], "interactive": true, "changesSystem": false },
     { "name": "frosted-geometry", "arguments": ["--frosted-geometry-check"], "suites": ["frosted-geometry"], "interactive": true, "changesSystem": false },
     { "name": "frosted-geometry-smoke", "arguments": ["--frosted-geometry-check", "--smoke"], "suites": ["frosted-geometry-smoke"], "interactive": true, "changesSystem": false },
     { "name": "frosted-geometry-hotspots", "arguments": ["--frosted-geometry-check", "--hotspots"], "suites": ["frosted-geometry-hotspots"], "interactive": true, "changesSystem": false },
