@@ -47,7 +47,7 @@ internal sealed class FrostedBackdrop : IDisposable
             var owner = GetAncestor(desktopHost, 2);
             if (owner == IntPtr.Zero) throw new InvalidOperationException("桌面宿主不可用。");
             compositor = CreateCompositor();
-            Handle = CreateWindowEx(0x08000080, "STATIC", "Kage 毛玻璃背景", 0x80000000,
+            Handle = CreateWindowEx(0x08000080, "STATIC", "", 0x80000000,
                 0, 0, 1, 1, owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new InvalidOperationException("无法建立背景窗口。");
             previousProcedure = WindowsDesktop.SetWindowLongPtr(Handle, -4, Marshal.GetFunctionPointerForDelegate(procedure));
@@ -124,9 +124,12 @@ internal sealed class FrostedBackdrop : IDisposable
         var diameter = Math.Max(1, (int)Math.Round(FolderVisualStyle.CornerRadius * 2 * scale));
         var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
         if (region == IntPtr.Zero) return false;
+        // 在新的窗口矩形上应用裁剪；不请求旧位置的默认擦底或旧像素拷贝。
         // 成功时窗口取得 HRGN 所有权；失败时由本适配器释放。
-        if (SetWindowRgn(Handle, region, true) == 0) { DeleteObject(region); return false; }
-        return WindowsDesktop.SetWindowPos(Handle, new IntPtr(1), x, y, width, height, 0x10 | 0x40);
+        if (!WindowsDesktop.SetWindowPos(Handle, new IntPtr(1), x, y, width, height, 0x10 | 0x40 | 0x100))
+        { DeleteObject(region); return false; }
+        if (SetWindowRgn(Handle, region, false) == 0) { DeleteObject(region); return false; }
+        return true;
     }
 
     private void Draw(CanvasBitmap bitmap)
@@ -147,6 +150,15 @@ internal sealed class FrostedBackdrop : IDisposable
 
     private IntPtr WindowMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp)
     {
+        // Composition 是背景的唯一绘制者。首次显示前即接管擦底和绘制，
+        // STATIC 默认过程会在几何变化时填充系统画刷并写出窗口标题。
+        if (message == 0x14) return new IntPtr(1);
+        if (message == 0xF)
+        {
+            BeginPaint(hwnd, out var paint);
+            EndPaint(hwnd, in paint);
+            return IntPtr.Zero;
+        }
         if (message == 0x21) return new IntPtr(3);
         if (message == 0x84) return new IntPtr(1);
         if (message is 0x215 or 0x1F) bridge?.CaptureLost();
@@ -193,6 +205,14 @@ internal sealed class FrostedBackdrop : IDisposable
         void EnsureOnThread(int threadId);
     }
     [StructLayout(LayoutKind.Sequential)] private struct QueueOptions { internal int Size, ThreadType, ApartmentType; }
+    [StructLayout(LayoutKind.Sequential)] private struct Paint
+    {
+        internal IntPtr Device;
+        internal int Erase;
+        internal WindowsDesktop.RECT Bounds;
+        internal int Restore, Update;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] internal byte[] Reserved;
+    }
     private delegate IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("coremessaging.dll")] private static extern int CreateDispatcherQueueController(QueueOptions options, out IntPtr controller);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowEx(uint extendedStyle, string className,
@@ -200,6 +220,8 @@ internal sealed class FrostedBackdrop : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr hwnd, out Paint paint);
+    [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr hwnd, in Paint paint);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);

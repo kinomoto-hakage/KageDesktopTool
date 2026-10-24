@@ -448,8 +448,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         var compensation = displayScale / sourceScale;
         Surface.LayoutTransform = compensation == 1 ? Transform.Identity : new ScaleTransform(compensation, compensation);
         var bounds = FolderGeometry.For(Record, displayScale);
-        Width = bounds.Width / sourceScale;
-        Height = bounds.Height / sourceScale;
+        // 已显示的窗口由宿主一次定位整个原生矩形；不能先分别设置 Width、Height，
+        // 使旧坐标处先出现两个中间尺寸。首次显示前仍须准备 WPF 的初始尺寸。
+        if (!IsVisible)
+        {
+            Width = bounds.Width / sourceScale;
+            Height = bounds.Height / sourceScale;
+        }
         ConfigureDirection();
         title.Set(Record.Name, Record.NameOrientation, FolderGeometry.Side(Record));
         Contents.Visibility = Record.Expanded ? Visibility.Visible : Visibility.Collapsed;
