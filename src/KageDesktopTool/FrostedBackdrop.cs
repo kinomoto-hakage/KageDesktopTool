@@ -16,6 +16,7 @@ internal sealed class FrostedBackdrop : IDisposable
 {
     internal IntPtr Handle { get; private set; }
     internal IntPtr DesktopHost { get; }
+    internal bool HasMaterial { get; }
     private Compositor? compositor;
     private DesktopWindowTarget? target;
     private SpriteVisual? visual;
@@ -30,35 +31,44 @@ internal sealed class FrostedBackdrop : IDisposable
     private NativeFolderBridge? bridge;
     private static IntPtr queueController;
 
-    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
+    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host, bool material = true)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
-        try { return new FrostedBackdrop(desktopHost, bridge, host); }
+        if (material && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
+        try { return new FrostedBackdrop(desktopHost, bridge, host, material); }
         catch (Exception) { return null; }
     }
 
-    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
+    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host, bool material)
     {
         DesktopHost = desktopHost;
+        HasMaterial = material;
         this.bridge = bridge;
         procedure = WindowMessage;
         try
         {
             var owner = GetAncestor(desktopHost, 2);
             if (owner == IntPtr.Zero) throw new InvalidOperationException("桌面宿主不可用。");
-            compositor = CreateCompositor();
-            Handle = CreateWindowEx(0x08000080, "STATIC", "", 0x80000000,
+            // 普通透明宿主没有重定向画面：后方直接实时可见，User32 仍统一命中。
+            // 不创建额外 layered alpha，不申请捕获权限或保存背景副本。
+            Handle = CreateWindowEx(0x08000080u | (material ? 0u : 0x00200000u), "STATIC", "", 0x80000000,
                 0, 0, 1, 1, owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new InvalidOperationException("无法建立背景窗口。");
             previousProcedure = WindowsDesktop.SetWindowLongPtr(Handle, -4, Marshal.GetFunctionPointerForDelegate(procedure));
-            var enabled = 1;
-            Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(Handle, 17, ref enabled, 4));
+            if (!material)
+            {
+                if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterWindow, Handle))
+                    throw new InvalidOperationException("检查定向拒绝：已取得普通透明输入窗口。");
+                return;
+            }
+            compositor = CreateCompositor();
             compositor.As<ICompositorDesktopInterop>().CreateDesktopWindowTarget(Handle, false, out var pointer);
             try { target = MarshalInterface<DesktopWindowTarget>.FromAbi(pointer); }
             finally { Marshal.Release(pointer); }
+            visual = compositor.CreateSpriteVisual();
+            var enabled = 1;
+            Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(Handle, 17, ref enabled, 4));
             if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterWindow, Handle))
                 throw new InvalidOperationException("检查定向拒绝：已取得背景窗口与 Composition target。");
-            visual = compositor.CreateSpriteVisual();
             source = DesktopBackdropSource.Acquire(owner);
             if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterSource, Handle))
                 throw new InvalidOperationException("检查定向拒绝：已取得共享背景来源引用。");
@@ -101,26 +111,30 @@ internal sealed class FrostedBackdrop : IDisposable
 
     internal bool Position(int x, int y, int width, int height, double scale, int strength)
     {
-        if (!WindowsDesktop.IsWindow(Handle) || visual == null || source == null || renderFailed || source.Failed
-            || !WindowsDesktop.GetWindowRect(source.Root, out var rootBounds)) return false;
-        try
+        if (!WindowsDesktop.IsWindow(Handle)) return false;
+        if (HasMaterial)
         {
-            lock (source.Sync)
+            if (visual == null || source == null || renderFailed || source.Failed
+                || !WindowsDesktop.GetWindowRect(source.Root, out var rootBounds)) return false;
+            try
             {
-                if (swapChain == null || blur == null || renderer == null) return false;
-                if (sampleWidth != width || sampleHeight != height) swapChain.ResizeBuffers(width, height, 96);
-                sampleWidth = width; sampleHeight = height;
-                sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
-                // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
-                // 0 保持清晰，增强端 96。百分比不是物理像素半径。
-                var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
-                blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
-                source.RenderCurrent(renderer);
-                if (renderFailed) return false;
+                lock (source.Sync)
+                {
+                    if (swapChain == null || blur == null || renderer == null) return false;
+                    if (sampleWidth != width || sampleHeight != height) swapChain.ResizeBuffers(width, height, 96);
+                    sampleWidth = width; sampleHeight = height;
+                    sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
+                    // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
+                    // 0 保持清晰，增强端 96。百分比不是物理像素半径。
+                    var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
+                    blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
+                    source.RenderCurrent(renderer);
+                    if (renderFailed) return false;
+                }
             }
+            catch (Exception) { renderFailed = true; return false; }
         }
-        catch (Exception) { renderFailed = true; return false; }
-        visual.Size = new Vector2(width, height);
+        if (visual != null) visual.Size = new Vector2(width, height);
         var diameter = Math.Max(1, (int)Math.Round(FolderVisualStyle.CornerRadius * 2 * scale));
         var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
         if (region == IntPtr.Zero) return false;
@@ -150,7 +164,7 @@ internal sealed class FrostedBackdrop : IDisposable
 
     private IntPtr WindowMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp)
     {
-        // Composition 是背景的唯一绘制者。首次显示前即接管擦底和绘制，
+        // 材质只由 Composition 绘制，普通宿主没有画面。首次显示前接管擦底和绘制，
         // STATIC 默认过程会在几何变化时填充系统画刷并写出窗口标题。
         if (message == 0x14) return new IntPtr(1);
         if (message == 0xF)

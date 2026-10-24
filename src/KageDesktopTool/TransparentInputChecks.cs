@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Kage.Workspace;
 
@@ -19,7 +20,9 @@ internal static class TransparentInputChecks
         File.WriteAllText(log, "普通样式、完全透明、真实留白输入\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
+        Window? background = null;
         var exit = 1;
+        session.Defer(() => background?.Close());
         session.Defer(() => runtime?.Dispose());
         app.Startup += async (_, _) =>
         {
@@ -38,7 +41,14 @@ internal static class TransparentInputChecks
                 disk.Save(new WorkspaceState { Root = root, Folders = [folder] });
                 IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "隔离工作区初始化");
-                session.ShowDesktop(); runtime = new Runtime(workspace);
+                session.ShowDesktop();
+                background = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false, ShowActivated = false, Width = area.Width / area.Scale, Height = area.Height / area.Scale,
+                    Background = new SolidColorBrush(Color.FromRgb(8, 32, 64)) };
+                background.Show(); var wall = new WindowInteropHelper(background).Handle;
+                var wallHost = WindowsDesktop.Attach(wall);
+                Require(WindowsDesktop.Position(wall, wallHost, area.X, area.Y, area.Width, area.Height), "纯色后方画面已真实定位");
+                runtime = new Runtime(workspace);
                 var header = runtime.Headers[folder.Id];
                 await Task.Delay(450); header.UpdateLayout();
                 Require(!header.FrostedVisible && ((SolidColorBrush)header.Surface.Background).Color.A == 0,
@@ -48,6 +58,17 @@ internal static class TransparentInputChecks
                 var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
                 File.AppendAllText(log, $"留白位置={point}；前景={header.Handle}；背景={header.NativeHost.Background}；实际命中={hit}；环境={Environment.OSVersion}；比例={area.Scale}\n");
                 DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "普通完全透明留白.png"));
+                Require(VisibleTitle(header), "普通透明输入宿主保留屏幕上的清晰标题前景");
+                var clearPoint = header.Contents.Viewport.PointToScreen(new Point(header.Contents.Viewport.ActualWidth - 35,
+                    header.Contents.Viewport.ActualHeight - 20));
+                var blue = ScreenPixel(clearPoint);
+                Require(blue.R < 12 && Math.Abs(blue.G - 32) < 3 && Math.Abs(blue.B - 64) < 3,
+                    "完全透明普通正文直接显示真实蓝色后方画面");
+                background.Background = new SolidColorBrush(Color.FromRgb(8, 64, 32));
+                await Task.Delay(200);
+                var green = ScreenPixel(clearPoint);
+                Require(green.G > blue.G + 25 && green.B < blue.B - 25,
+                    "普通透明输入宿主不冻结或替换后方蓝变绿画面");
                 Require(header.OwnsInputWindow(hit), "普通完全透明头部留白由当前 Folder 命中");
                 var before = header.Record;
                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.HeaderInput, () => offset), async hold =>
@@ -80,6 +101,34 @@ internal static class TransparentInputChecks
         app.Run(); return exit;
         void Require(bool condition, string message)
         { if (!condition) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
+    }
+
+    private static bool VisibleTitle(FolderHeader header)
+    {
+        var title = header.NameDisplay;
+        var point = title.PointToScreen(new Point());
+        var scale = VisualTreeHelper.GetDpi(title).DpiScaleX;
+        var width = Math.Max(1, (int)Math.Ceiling(title.ActualWidth * scale));
+        var height = Math.Max(1, (int)Math.Ceiling(title.ActualHeight * scale));
+        using var pixels = new System.Drawing.Bitmap(width, height);
+        using (var graphics = System.Drawing.Graphics.FromImage(pixels))
+            graphics.CopyFromScreen((int)point.X, (int)point.Y, 0, 0, new System.Drawing.Size(width, height));
+        var bright = 0;
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var pixel = pixels.GetPixel(x, y);
+            if (pixel.R > 180 && pixel.G > 180 && pixel.B > 180) bright++;
+        }
+        return bright > 20;
+    }
+
+    private static System.Drawing.Color ScreenPixel(Point point)
+    {
+        using var pixel = new System.Drawing.Bitmap(1, 1);
+        using (var graphics = System.Drawing.Graphics.FromImage(pixel))
+            graphics.CopyFromScreen((int)point.X, (int)point.Y, 0, 0, new System.Drawing.Size(1, 1));
+        return pixel.GetPixel(0, 0);
     }
 
     private sealed class NoStartup : IStartupRegistration
