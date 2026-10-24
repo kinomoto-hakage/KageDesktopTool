@@ -2,6 +2,8 @@
 
 日期：2026-10-24（Asia/Shanghai）。规格：[采用原型的一体面板风格](../../.scratch/folder-base-appearance/spec.md)。
 
+当前状态：以下仅保留提前实施产生的历史工程检查结果。用户尚未检查看效果，已明确推迟到升级计划完成、实施对应票据时再检查实现改动。现有提交 `eeb9247` 先保留；后续须按最终规格复查代码并重新验证，不能据本报告视为用户已验收或对应实施票据已完成。接手约束见升级地图中的[确定原型风格的 Folder 基础外观与既有改动复核合同](../../.scratch/folder-desktop-upgrade/issues/14-decide-base-appearance.md)。
+
 ## 交付包
 
 - 完整包：`.scratch/manual-review/20261024T004325-a1793ee8-11a922ca/`；确切入口为该目录中的 `KageDesktopTool.exe`。

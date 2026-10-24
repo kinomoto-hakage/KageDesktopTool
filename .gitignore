@@ -15,4 +15,5 @@
 /.scratch/check-runs/
 /.scratch/manual-review/
 /.scratch/worktrees/
+/.scratch/research-worktrees/
 /.scratch/**/verification/

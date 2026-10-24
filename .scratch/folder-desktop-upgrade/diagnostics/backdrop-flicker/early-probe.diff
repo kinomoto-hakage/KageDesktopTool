@@ -1,0 +1,40 @@
+diff --git a/src/KageDesktopTool/FrostedBackdrop.cs "b/D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\.scratch\\folder-desktop-upgrade\\diagnostics\\backdrop-flicker\\ProbeBackdrop.cs.txt"
+index 748e84e..0ad0427 100644
+--- a/src/KageDesktopTool/FrostedBackdrop.cs
++++ "b/D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\.scratch\\folder-desktop-upgrade\\diagnostics\\backdrop-flicker\\ProbeBackdrop.cs.txt"
+@@ -115,17 +115,22 @@ internal sealed class FrostedBackdrop : IDisposable
+                 // 0 保持清晰，增强端 96。百分比不是物理像素半径。
+                 var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
+                 blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
++                MessageProbe.Stage(Handle, "render-current-start");
+                 source.RenderCurrent(renderer);
++                MessageProbe.Stage(Handle, "render-current-end");
+                 if (renderFailed) return false;
+             }
+         }
+         catch (Exception) { renderFailed = true; return false; }
++        MessageProbe.Stage(Handle, "visual-size-start");
+         visual.Size = new Vector2(width, height);
+         var diameter = Math.Max(1, (int)Math.Round(20 * scale));
+         var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+         if (region == IntPtr.Zero) return false;
+         // 成功时窗口取得 HRGN 所有权；失败时由本适配器释放。
++        MessageProbe.Stage(Handle, "set-region-start");
+         if (SetWindowRgn(Handle, region, true) == 0) { DeleteObject(region); return false; }
++        MessageProbe.Stage(Handle, "set-position-start");
+         return WindowsDesktop.SetWindowPos(Handle, new IntPtr(1), x, y, width, height, 0x10 | 0x40);
+     }
+ 
+@@ -147,6 +152,7 @@ internal sealed class FrostedBackdrop : IDisposable
+ 
+     private IntPtr WindowMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp)
+     {
++        if (MessageProbe.EarlySuppress(hwnd, message, out var diagnosticResult)) return diagnosticResult;
+         if (message == 0x21) return new IntPtr(3);
+         if (message == 0x84) return new IntPtr(1);
+         if (message is 0x215 or 0x1F) bridge?.CaptureLost();
+@@ -207,3 +213,4 @@ internal sealed class FrostedBackdrop : IDisposable
+     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
+     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+ }
++
