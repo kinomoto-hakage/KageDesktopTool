@@ -75,6 +75,11 @@ internal static class FrostedGeometryChecks
                 var neighborContent = Path.Combine(root, neighbor.Name); Directory.CreateDirectory(neighborContent);
                 File.WriteAllText(Path.Combine(neighborContent, ".kage-folder-id"), neighbor.Id.ToString("N"));
                 File.WriteAllText(Path.Combine(evidence, "matrix.json"), JsonSerializer.Serialize(scenes, JsonOptions));
+                File.WriteAllText(Path.Combine(evidence, "visual-review.json"), JsonSerializer.Serialize(new
+                {
+                    status = "pending", scope = "连续物理帧、边缘窄条、标题、着色、错位、漏出和残影必须逐场景复核；自动计数为零不等于画面通过",
+                    scenes = scenes.Select(s => new { scenario = s.Name, status = "pending", suspectedFrames = Array.Empty<string>(), notes = "" })
+                }, JsonOptions));
                 for (var sceneIndex = 0; sceneIndex < scenes.Length; sceneIndex++)
                 {
                     var scene = scenes[sceneIndex];
@@ -149,11 +154,6 @@ internal static class FrostedGeometryChecks
                     File.AppendAllText(log, JsonSerializer.Serialize(summary) + "\n");
                     runtime.Dispose(); runtime = null; await Task.Delay(80);
                 }
-                File.WriteAllText(Path.Combine(evidence, "visual-review.json"), JsonSerializer.Serialize(new
-                {
-                    status = "pending", scope = "连续物理帧、边缘窄条、标题、着色、错位、漏出和残影必须逐场景复核；自动计数为零不等于画面通过",
-                    scenes = scenes.Select(s => new { scenario = s.Name, status = "pending", suspectedFrames = Array.Empty<string>(), notes = "" })
-                }, JsonOptions));
                 exit = results.Any(r => JsonSerializer.Serialize(r).Contains("\"suspectedFrames\":0", StringComparison.Ordinal) == false) ? 1 : 0;
                 File.AppendAllText(log, $"采样结束 ExitCode={exit}；0 仅表示自动筛查未标记亮区，视觉复核仍待完成。\n");
             }
@@ -240,6 +240,7 @@ internal static class FrostedGeometryChecks
                     var innerRight = Math.Clamp(frontBefore.Right - bounds.Left - 4, innerLeft, bounds.Width);
                     var innerTop = Math.Clamp(frontBefore.Top - bounds.Top + 4, 0, bounds.Height);
                     var innerBottom = Math.Clamp(frontBefore.Bottom - bounds.Top - 4, innerTop, bounds.Height);
+                    var columnLight = new int[bounds.Width];
                     var left = Math.Clamp(frontBefore.Left - bounds.Left + (frontBefore.Right - frontBefore.Left) / 3, 0, bounds.Width);
                     var right = Math.Clamp(frontBefore.Right - bounds.Left - (frontBefore.Right - frontBefore.Left) / 3, left, bounds.Width);
                     for (var y = 0; y < bounds.Height; y++)
@@ -257,7 +258,8 @@ internal static class FrostedGeometryChecks
                             for (var x = innerLeft; x < innerRight; x += 2)
                             {
                                 var i = y * data.Stride + x * 4; localTotal++; rowCount++;
-                                if (bytes[i] > 150 && bytes[i + 1] > 140 && bytes[i + 2] > 130) { localLight++; rowLight++; }
+                                if (bytes[i] > 150 && bytes[i + 1] > 140 && bytes[i + 2] > 130)
+                                { localLight++; rowLight++; columnLight[x]++; }
                             }
                             localRowPeak = Math.Max(localRowPeak, rowCount == 0 ? 0 : rowLight / (double)rowCount);
                         }
@@ -266,14 +268,15 @@ internal static class FrostedGeometryChecks
                     // 全宽局部面积补充中央采样，覆盖名称／按钮两侧白块；逐行峰值覆盖窄横条。
                     // 不改变旧面积阈值，不以任何一项为零替代实际图像复核。
                     var localRatio = localTotal == 0 ? 0 : localLight / (double)localTotal;
-                    var suspect = ratio > .12 || localRatio > .15 || localRowPeak > .7;
+                    var columnPeak = innerBottom == innerTop ? 0 : columnLight.Max() / (double)(innerBottom - innerTop);
+                    var suspect = ratio > .12 || localRatio > .15 || localRowPeak > .7 || columnPeak > .7;
                     if (suspect) suspects++;
                     var path = Path.Combine(directory, count.ToString("D6", CultureInfo.InvariantCulture) + ".png");
                     bitmap.Save(path, ImageFormat.Png);
-                    var score = ratio + localRatio + localRowPeak;
+                    var score = ratio + localRatio + localRowPeak + columnPeak;
                     if (score > peakScore) { peakScore = score; peakPath = path; }
                     if (count > 0) intervals.Add(start - previous); previous = start;
-                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{clock.Elapsed.TotalMilliseconds:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{suspect}"));
+                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{clock.Elapsed.TotalMilliseconds:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect}"));
                     count++; Thread.Sleep(1);
                 }
             }
@@ -282,7 +285,7 @@ internal static class FrostedGeometryChecks
         internal void Stop()
         {
             running = false; worker?.Join(); worker = null;
-            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,suspected" }.Concat(rows));
+            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected" }.Concat(rows));
             File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action" }.Concat(marks));
             if (peakPath != null) File.Copy(peakPath, Path.Combine(directory, "peak.png"), true);
             if (error != null) throw new IOException("连续物理屏幕采样失败", error);
