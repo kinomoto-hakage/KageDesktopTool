@@ -15,24 +15,42 @@ namespace Kage.Desktop;
 
 internal static class AboutSettingsChecks
 {
-    internal static int Run()
+    internal static int Run(bool recoveryProbe = false)
     {
-        using var session = new DesktopCheckSession("about-settings");
+        if (recoveryProbe)
+            Console.SetError(new StreamWriter(Console.OpenStandardError(), new System.Text.UTF8Encoding(false)) { AutoFlush = true });
+        using var session = new DesktopCheckSession("about-settings", recoveryProbe ? new NoInput() : null);
         var evidence = DesktopCheckSession.EvidenceFor("about-settings");
         var log = Path.Combine(evidence, "关于页.txt");
         File.WriteAllText(log, "关于页确切包、隔离身份夹具与真实 Windows 输入检查\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var originalForeground = GetForegroundWindow();
-        session.Defer(() => { if (originalForeground != IntPtr.Zero && WindowsDesktop.IsWindow(originalForeground)) SetForegroundWindow(originalForeground); });
+        if (!recoveryProbe)
+            session.Defer(() => { if (originalForeground != IntPtr.Zero && WindowsDesktop.IsWindow(originalForeground)) SetForegroundWindow(originalForeground); });
         Runtime? runtime = null;
         SettingsWindow? settings = null;
         var exit = 1;
+        var errors = new List<Exception>();
+        if (recoveryProbe)
+            app.DispatcherUnhandledException += (_, failure) =>
+            {
+                Console.Error.WriteLine("Startup 异常逃逸：" + failure.Exception);
+                exit = 17; failure.Handled = true; app.Shutdown();
+            };
         session.Defer(() => runtime?.Dispose());
         session.Defer(() => settings?.Close());
         app.Startup += async (_, _) =>
         {
             try
             {
+                if (recoveryProbe)
+                {
+                    session.Defer(() => File.WriteAllText(Path.Combine(evidence, "probe-restored.txt"), "失败后仍继续其余恢复"));
+                    session.Defer(() => throw new IOException("指定恢复失败"));
+                    File.Delete(log);
+                    Directory.CreateDirectory(log);
+                    throw new IOException("指定场景主因");
+                }
                 var originalClipboard = Clipboard.GetDataObject();
                 session.Defer(() => { if (originalClipboard == null) Clipboard.Clear(); else Clipboard.SetDataObject(originalClipboard, true); });
                 var version = typeof(Program).Assembly.GetName().Version!.ToString(3);
@@ -272,17 +290,40 @@ internal static class AboutSettingsChecks
                     }
                 }
             }
-            catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
+            catch (Exception error)
+            {
+                exit = 1;
+                errors.Add(error);
+                TryLog("失败：" + error + "\n");
+            }
             finally
             {
-                try { await session.RestoreAsync(); File.AppendAllText(log, "恢复完成：隔离窗口、剪贴板与输入责任已恢复。\n"); }
-                catch (Exception error) { exit = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
-                app.Shutdown();
+                try
+                {
+                    try { await session.RestoreAsync(); }
+                    catch (Exception error) { exit = 1; errors.Add(error); }
+                    TryLog(errors.Count == 0 ? "恢复完成：隔离窗口、剪贴板与输入责任已恢复。\n"
+                        : "检查／恢复错误：" + new AggregateException(errors) + "\n");
+                    if (errors.Count != 0)
+                    {
+                        exit = 1;
+                        // 证据文件不可写时，仍保留原始、恢复与诊断错误，不依赖同一文件报告。
+                        try { Console.Error.WriteLine(new AggregateException("关于页检查或恢复失败。", errors)); }
+                        catch (Exception reporting)
+                        { Debug.WriteLine(new AggregateException("标准错误报告也失败。", errors.Append(reporting))); }
+                    }
+                }
+                finally { app.Shutdown(); }
             }
         };
         app.Run(); return exit;
         void Require(bool condition, string message)
         { if (!condition) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
+        void TryLog(string message)
+        {
+            try { File.AppendAllText(log, message); }
+            catch (Exception diagnostic) { exit = 1; errors.Add(diagnostic); }
+        }
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject element) where T : DependencyObject
@@ -300,6 +341,15 @@ internal static class AboutSettingsChecks
 
     private sealed class EarlyBrowserFailure : IOException
     { internal EarlyBrowserFailure() : base("指定首次地址栏读取前的检查故障") { } }
+
+    // 故障子进程只验证恢复与诊断；不发送真实输入或改变入口前景。
+    private sealed class NoInput : IDesktopInputAdapter
+    {
+        public bool IsDown(DesktopInputCode code) => false;
+        public void Move(Point point) { }
+        public void Send(DesktopInputCode code, bool down) => throw new InvalidOperationException("恢复探针禁止真实输入。");
+        public Task PauseAsync(int milliseconds) => Task.CompletedTask;
+    }
 
     private sealed class LinkBoundary : IAboutLinks
     {
