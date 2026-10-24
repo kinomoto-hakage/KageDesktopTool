@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--frosted-geometry-check")) return FrostedGeometryChecks.Run(args.Contains("--smoke"), args.Contains("--hotspots"));
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
         if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();

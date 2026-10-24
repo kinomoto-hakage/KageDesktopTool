@@ -2,6 +2,9 @@
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result"],
   "checks": [
+    { "name": "frosted-geometry", "arguments": ["--frosted-geometry-check"], "suites": ["frosted-geometry"], "interactive": true, "changesSystem": false },
+    { "name": "frosted-geometry-smoke", "arguments": ["--frosted-geometry-check", "--smoke"], "suites": ["frosted-geometry-smoke"], "interactive": true, "changesSystem": false },
+    { "name": "frosted-geometry-hotspots", "arguments": ["--frosted-geometry-check", "--hotspots"], "suites": ["frosted-geometry-hotspots"], "interactive": true, "changesSystem": false },
     { "name": "folder-surface", "arguments": ["--folder-surface-check"], "suites": ["release", "appearance"], "interactive": true, "changesSystem": false },
     { "name": "desktop-gestures-recovery", "arguments": ["--desktop-gestures-recovery-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
     { "name": "desktop-held-gestures-protocol", "arguments": ["--desktop-held-gestures-protocol-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },

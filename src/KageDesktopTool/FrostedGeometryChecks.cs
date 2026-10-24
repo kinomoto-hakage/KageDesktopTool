@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Kage.Workspace;
+using PixelFormat = System.Drawing.Imaging.PixelFormat;
+
+namespace Kage.Desktop;
+
+// 通过正式工作区、真实手势与连续物理屏幕采样检查几何变化。
+// 自动亮区标记只供定位；visual-review.json 未复核前不能宣称画面验收通过。
+internal static class FrostedGeometryChecks
+{
+    private static readonly Stopwatch clock = Stopwatch.StartNew();
+    private sealed record Scene(string Layer, bool Frosted, double Opacity, int Strength, HeaderPosition Direction,
+        string Operation, int Rounds)
+    {
+        internal string Name => FormattableString.Invariant($"{Layer}-{(Frosted ? "frosted" : "plain")}-t{(1 - Opacity) * 100:0}-s{Strength}-{Direction}-{Operation}");
+    }
+
+    internal static int Run(bool smoke, bool hotspots)
+    {
+        var scenes = Scenes(smoke, hotspots).ToArray();
+        using var session = new DesktopCheckSession("frosted-geometry");
+        var evidence = DesktopCheckSession.EvidenceFor("frosted-geometry");
+        var log = Path.Combine(evidence, "geometry.txt");
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Runtime? runtime = null; Window? background = null;
+        var handles = new List<IntPtr>(); var results = new List<object>(); var exit = 2;
+        session.Defer(() => background?.Close()); session.Defer(() => runtime?.Dispose());
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                var displays = WindowsDesktop.Displays();
+                File.WriteAllText(log, $"开始 UTC={DateTime.UtcNow:o}；OS={Environment.OSVersion}；PID={Environment.ProcessId}；夹具={session.DirectoryPath}\n"
+                    + string.Join("\n", displays.Select(d => d.ToString())) + "\n");
+                session.ShowDesktop();
+                var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
+                Require(Math.Abs(area.Scale - 1.5) < .001, "本机专项要求真实 150% 显示环境；其他 DPI 必须独立记录");
+                var envelopeWidth = (int)Math.Ceiling(560 * area.Scale);
+                var envelopeHeight = (int)Math.Ceiling(380 * area.Scale);
+                var envelope = new FolderRecord(Guid.NewGuid(), "背景采样预留区", HeaderWidth: envelopeWidth / area.Scale,
+                    HeaderHeight: 0, BodyHeight: envelopeHeight / area.Scale, Expanded: true);
+                var placed = DesktopCheckSession.PlaceRecords([envelope], area, Rect.Empty)[0];
+                var originX = placed.X; var originY = placed.Y;
+                var captureBounds = new System.Drawing.Rectangle(originX, originY, envelopeWidth, envelopeHeight);
+                background = new Window { WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false,
+                    Width = envelopeWidth / area.Scale, Height = envelopeHeight / area.Scale,
+                    Background = new SolidColorBrush(Color.FromRgb(17, 51, 85)) };
+                background.Show(); var bg = new WindowInteropHelper(background).Handle;
+                var bgHost = WindowsDesktop.Attach(bg);
+                Require(WindowsDesktop.Position(bg, bgHost, originX, originY, envelopeWidth, envelopeHeight), "真实后方画面定位");
+                handles.Add(bg);
+                var root = Path.Combine(session.DirectoryPath, "内容");
+                var disk = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
+                var source = new FolderRecord(Guid.NewGuid(), "背景连续画面夹具", HeaderWidth: 360, BodyHeight: 220,
+                    Expanded: true, Color: "#18334A");
+                var content = Path.Combine(root, source.Name); Directory.CreateDirectory(content);
+                File.WriteAllText(Path.Combine(content, ".kage-folder-id"), source.Id.ToString("N"));
+                File.WriteAllText(Path.Combine(evidence, "matrix.json"), JsonSerializer.Serialize(scenes, JsonOptions));
+                for (var sceneIndex = 0; sceneIndex < scenes.Length; sceneIndex++)
+                {
+                    var scene = scenes[sceneIndex];
+                    var record = source with { X = originX + 36 + (scene.Direction == HeaderPosition.Right ? (int)Math.Ceiling(source.HeaderWidth * area.Scale) : 0),
+                        Y = originY + 36 + (scene.Direction == HeaderPosition.Bottom ? (int)Math.Ceiling(source.BodyHeight * area.Scale) : 0),
+                        HeaderPosition = scene.Direction, Frosted = scene.Frosted, Opacity = scene.Opacity, FrostedStrength = scene.Strength };
+                    disk.Save(new WorkspaceState { Root = root, Folders = [record] });
+                    IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
+                    Require((await workspace.InitializeAsync(displays)).Succeeded, "隔离工作区初始化");
+                    runtime = new Runtime(workspace); var header = runtime.Headers[record.Id];
+                    await Task.Delay(450); header.UpdateLayout();
+                    if (record.Frosted) Require(header.FrostedVisible, "真实毛玻璃背景可用");
+                    handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
+                    File.AppendAllText(log, $"场景={scene.Name}；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
+                    using var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background);
+                    capture.Start(); await Task.Delay(100);
+                    for (var round = 0; round < scene.Rounds; round++)
+                    {
+                        capture.Mark($"round-{round}-start");
+                        if (scene.Operation == "toggle")
+                        {
+                            // 一轮包含折叠与展开，不能将单向点击数误记为轮数。
+                            for (var direction = 0; direction < 2; direction++)
+                            {
+                                var expanded = header.Record.Expanded;
+                                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                                await DesktopCheckSession.WaitAsync(() => header.Record.Expanded != expanded && !runtime.Interacting,
+                                    "真实展开／折叠未发生", 30, 20);
+                                await Task.Delay(45);
+                            }
+                        }
+                        else
+                        {
+                            var before = header.Record;
+                            var thumb = scene.Operation == "divider" ? header.HeaderDivider : header.ResizeGrip;
+                            var delta = scene.Operation == "divider"
+                                ? scene.Direction switch { HeaderPosition.Top => new Vector(0, 22), HeaderPosition.Bottom => new Vector(0, -22),
+                                    HeaderPosition.Left => new Vector(38, 0), _ => new Vector(-38, 0) }
+                                : new Vector(scene.Direction == HeaderPosition.Right ? -70 : 70, scene.Direction == HeaderPosition.Bottom ? -45 : 45);
+                            delta *= area.Scale;
+                            await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
+                            {
+                                await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实按下未启动尺寸交互", 20, 20);
+                                // 持有期间往返，覆盖扩大、缩小及反向；不以分别松手代替连续预览。
+                                for (var step = 1; step <= 10; step++) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
+                                Require(header.Record != before, "真实拖动未产生尺寸预览");
+                                capture.Mark($"round-{round}-reverse");
+                                for (var step = 9; step >= 0; step--) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
+                            });
+                            await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "尺寸交互未结束", 30, 20);
+                        }
+                        capture.Mark($"round-{round}-end"); await Task.Delay(70);
+                    }
+                    await Task.Delay(100); capture.Stop();
+                    var summary = capture.Summary(); results.Add(summary);
+                    File.WriteAllText(Path.Combine(evidence, "results.json"), JsonSerializer.Serialize(results, JsonOptions));
+                    File.AppendAllText(log, JsonSerializer.Serialize(summary) + "\n");
+                    runtime.Dispose(); runtime = null; await Task.Delay(80);
+                }
+                File.WriteAllText(Path.Combine(evidence, "visual-review.json"), JsonSerializer.Serialize(new
+                {
+                    status = "pending", scope = "连续物理帧、边缘窄条、标题、着色、错位、漏出和残影必须逐场景复核；自动计数为零不等于画面通过",
+                    scenes = scenes.Select(s => new { scenario = s.Name, status = "pending", suspectedFrames = Array.Empty<string>(), notes = "" })
+                }, JsonOptions));
+                exit = results.Any(r => JsonSerializer.Serialize(r).Contains("\"suspectedFrames\":0", StringComparison.Ordinal) == false) ? 1 : 0;
+                File.AppendAllText(log, $"采样结束 ExitCode={exit}；0 仅表示自动筛查未标记亮区，视觉复核仍待完成。\n");
+            }
+            catch (Exception error) { File.AppendAllText(log, "夹具失败：" + error + "\n"); exit = 2; }
+            finally
+            {
+                try
+                {
+                    await session.RestoreAsync();
+                    Require(handles.All(h => !WindowsDesktop.IsWindow(h)), "所有夹具窗口销毁");
+                    Require((WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0 && !session.Input.HasPendingInput, "左键与输入责任已释放");
+                    File.AppendAllText(log, "恢复完成：运行时、真实后方窗口、桌面显示及输入；隔离目录由会话清理。\n");
+                }
+                catch (Exception error) { exit = 2; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                app.Shutdown();
+            }
+        };
+        app.Run(); return exit;
+    }
+
+    private static IEnumerable<Scene> Scenes(bool smoke, bool hotspots)
+    {
+        string[] operations = ["toggle", "resize", "divider"];
+        if (smoke)
+        {
+            foreach (var operation in operations) yield return new("smoke", true, 0, 50, HeaderPosition.Bottom, operation, 4);
+            yield break;
+        }
+        if (hotspots)
+        {
+            foreach (var direction in new[] { HeaderPosition.Bottom, HeaderPosition.Left, HeaderPosition.Right })
+                yield return new("hotspot", true, 0, 50, direction, "toggle", 12);
+            yield return new("hotspot", true, .68, 50, HeaderPosition.Bottom, "toggle", 12);
+            yield return new("hotspot", true, 0, 50, HeaderPosition.Bottom, "resize", 12);
+            yield return new("hotspot", true, 0, 50, HeaderPosition.Bottom, "divider", 12);
+            yield break;
+        }
+        foreach (var frosted in new[] { false, true })
+        foreach (var opacity in new[] { 1d, .5, 0 })
+        foreach (var direction in Enum.GetValues<HeaderPosition>())
+        foreach (var operation in operations)
+            yield return new("core", frosted, opacity, 50, direction, operation, 4);
+        foreach (var strength in new[] { 0, 25, 75, 100 })
+        foreach (var direction in Enum.GetValues<HeaderPosition>())
+        foreach (var operation in operations)
+            yield return new("strength", true, 0, strength, direction, operation, 4);
+        foreach (var opacity in new[] { 1d, .5 })
+        foreach (var strength in new[] { 0, 25, 75, 100 })
+        foreach (var operation in operations)
+            yield return new("tint", true, opacity, strength, HeaderPosition.Bottom, operation, 4);
+    }
+
+    // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
+    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background) : IDisposable
+    {
+        private readonly string directory = Path.Combine(evidence, name);
+        private readonly List<string> rows = new(), marks = new();
+        private readonly List<double> intervals = new();
+        private Thread? worker; private volatile bool running; private Exception? error;
+        private int count, suspects; private double previous, peakScore = -1; private string? peakPath;
+        internal void Start()
+        {
+            Directory.CreateDirectory(directory); running = true;
+            worker = new Thread(Loop) { IsBackground = true }; worker.Start();
+        }
+        internal void Mark(string text) => marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text}"));
+        private void Loop()
+        {
+            try
+            {
+                while (running)
+                {
+                    var start = clock.Elapsed.TotalMilliseconds;
+                    WindowsDesktop.GetWindowRect(foreground, out var frontBefore); WindowsDesktop.GetWindowRect(background, out var backBefore);
+                    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+                    using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                    var captured = clock.Elapsed.TotalMilliseconds;
+                    WindowsDesktop.GetWindowRect(foreground, out var frontAfter); WindowsDesktop.GetWindowRect(background, out var backAfter);
+                    var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    var bytes = new byte[data.Stride * bounds.Height]; Marshal.Copy(data.Scan0, bytes, 0, bytes.Length); bitmap.UnlockBits(data);
+                    var light = 0; var total = 0; var maxRow = 0d;
+                    var left = Math.Clamp(frontBefore.Left - bounds.Left + (frontBefore.Right - frontBefore.Left) / 3, 0, bounds.Width);
+                    var right = Math.Clamp(frontBefore.Right - bounds.Left - (frontBefore.Right - frontBefore.Left) / 3, left, bounds.Width);
+                    for (var y = 0; y < bounds.Height; y++)
+                    {
+                        var row = 0; var rowTotal = 0;
+                        for (var x = left; x < right; x += 2)
+                        {
+                            var i = y * data.Stride + x * 4; total++; rowTotal++;
+                            if (bytes[i] > 120 && bytes[i + 1] > 110 && bytes[i + 2] > 100) { light++; row++; }
+                        }
+                        maxRow = Math.Max(maxRow, rowTotal == 0 ? 0 : row / (double)rowTotal);
+                    }
+                    var ratio = total == 0 ? 0 : light / (double)total;
+                    var suspect = ratio > .12;
+                    if (suspect) suspects++;
+                    var path = Path.Combine(directory, count.ToString("D6", CultureInfo.InvariantCulture) + ".png");
+                    bitmap.Save(path, ImageFormat.Png);
+                    if (ratio + maxRow > peakScore) { peakScore = ratio + maxRow; peakPath = path; }
+                    if (count > 0) intervals.Add(start - previous); previous = start;
+                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{clock.Elapsed.TotalMilliseconds:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{suspect}"));
+                    count++; Thread.Sleep(1);
+                }
+            }
+            catch (Exception caught) { error = caught; }
+        }
+        internal void Stop()
+        {
+            running = false; worker?.Join(); worker = null;
+            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,suspected" }.Concat(rows));
+            File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action" }.Concat(marks));
+            if (peakPath != null) File.Copy(peakPath, Path.Combine(directory, "peak.png"), true);
+            if (error != null) throw new IOException("连续物理屏幕采样失败", error);
+            Require(count > 1, "物理屏幕采样不足");
+        }
+        internal object Summary() => new { scenario = name, samples = count, suspectedFrames = suspects,
+            meanIntervalMs = intervals.Count == 0 ? 0 : intervals.Average(), maxIntervalMs = intervals.Count == 0 ? 0 : intervals.Max(),
+            peak = peakPath, visualReview = "pending" };
+        private static string Rect(WindowsDesktop.RECT rect) => $"{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top}";
+        public void Dispose() { if (worker != null) Stop(); }
+    }
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static void Require(bool condition, string detail) { if (!condition) throw new InvalidOperationException(detail); }
+    private sealed class NoStartup : IStartupRegistration
+    { public string LaunchCommand => "几何检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
+}

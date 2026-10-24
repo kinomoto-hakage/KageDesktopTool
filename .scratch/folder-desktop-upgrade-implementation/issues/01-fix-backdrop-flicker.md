@@ -1,9 +1,9 @@
 # 01: 修复背景闪烁并完成材质输入验收
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: implement_01
 Created: 2026-10-24
 
 **What to build:** 展开折叠、连续缩放和厚度调整在普通／毛玻璃及四向头部下画面正确，真实透明输入、OLE 与系统／Explorer 恢复保持可用。
@@ -47,5 +47,7 @@ Created: 2026-10-24
 - [Windows 验证与交接](../../../docs/retro/windows-verification.md)
 
 ## Comments
+
+2026-10-24 Codex 认领。工作树 `codex/folder-upgrade-01-backdrop` 基于集成分支 `codex/folder-desktop-upgrade-integration`（`28d2fac`）。沿规格已批准的 `IDesktopWorkspace` 业务边界与真实 Windows 验收推进；先冻结基线及真实画面红色证据，再协调 WPF／原生背景／裁剪更新。完整矩阵、恢复和阶段用户检查完成前不关闭本票。
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
