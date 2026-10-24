@@ -12,7 +12,10 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains("--transparent-input-check")) return TransparentInputChecks.Run();
+        if (args.Contains("--transparent-input-check")) return TransparentInputChecks.Run(args.Contains("--frosted"), args.Contains("--failures"), args.Contains("--external-background"));
+        if (args.Length == 2 && args[0] == "--backdrop-target-check") return DesktopBackdropCheckTarget.Run(args[1]);
+        if (args.Contains("--transparent-ole-check")) return FileMoveChecks.Run(transparent: true);
+        if (args.Contains("--transparent-content-check")) return ContentInputChecks.Run(transparent: true);
         if (args.Contains("--frosted-geometry-check")) return FrostedGeometryChecks.Run(args.Contains("--smoke"), args.Contains("--hotspots"));
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run();

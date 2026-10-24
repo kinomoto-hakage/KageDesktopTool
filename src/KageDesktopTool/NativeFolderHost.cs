@@ -31,7 +31,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
 
     internal bool ForegroundValid => WindowsDesktop.IsWindow(Foreground);
     private IntPtr ForegroundParent => backdrop != null && !backdrop.HasMaterial ? backdrop.DesktopHost : host;
-    internal bool Attached => !disposed && !retained && WindowsDesktop.Attached(Foreground, ForegroundParent)
+    internal bool Attached => !disposed && !retained && host != IntPtr.Zero && WindowsDesktop.Attached(Foreground, ForegroundParent)
         && (backdrop == null || WindowsDesktop.IsWindow(backdrop.DesktopHost));
     internal IntPtr Host => Attached ? host : IntPtr.Zero;
     private bool BackdropAttached => Attached && backdrop != null && host == backdrop.Handle;
@@ -66,7 +66,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
         bridge.SetVisible(true);
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
-            || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength)))
+            || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground)))
             FallBack(display);
         if (retained || disposed) return;
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, Foreground)
@@ -76,7 +76,13 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
             if (retained || disposed) return;
             if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, Foreground)
                 || !WindowsDesktop.Position(Foreground, ForegroundParent, display.X, display.Y, display.Width, display.Height))
-            { host = IntPtr.Zero; bridge.SetVisible(false); }
+            {
+                // 回退可能已经建立普通透明输入层。前景无法定位时也必须结束该层，
+                // 否则不可见的 Folder 仍会遮挡桌面输入；安全脱离失败仍由 retained 保护。
+                ReleaseBackdrop();
+                host = IntPtr.Zero;
+                bridge.SetVisible(false);
+            }
         }
     }
 
@@ -111,7 +117,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         WindowsDesktop.SetWindowLongPtr(foreground, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.AttachForeground, backdrop!.Handle)) return false;
         // 无重定向父窗口不能承载 WPF layered child 的可见画面。
-        // 普通前景沿用 Explorer 父关系，透明输入窗口独立位于其前方；材质仍用原父子合成。
+        // 普通前景沿用 Explorer 父关系，透明输入窗口为其下方的兄弟；材质仍用原父子合成。
         var parent = backdrop.HasMaterial ? backdrop.Handle : backdrop.DesktopHost;
         WindowsDesktop.SetParent(foreground, parent);
         if (!WindowsDesktop.Attached(foreground, parent)) return false;
@@ -129,7 +135,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (!ReleaseBackdrop() || disposed) return;
         host = AttachExplorer();
         if (display.TransparentInput && host != IntPtr.Zero && CreateBackdrop(false)
-            && !backdrop!.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength))
+            && !backdrop!.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground))
         {
             if (!ReleaseBackdrop() || disposed) return;
             host = AttachExplorer();

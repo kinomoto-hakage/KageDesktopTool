@@ -10,8 +10,8 @@ using WinRT;
 
 namespace Kage.Desktop;
 
-// 独立背景由桌面拥有，清晰的 WPF 前景仍作为子窗口。
-// 共享 Explorer 的实时 GPU 帧仅绘制背景，强度不改变着色或前景透明度。
+// 材质模式使用桌面拥有的背景和清晰的 WPF 子窗口；普通透明输入层与 WPF 同属 Explorer。
+// 只有材质模式获取实时 GPU 帧，普通输入层不绘制后方画面或改变着色 alpha。
 internal sealed class FrostedBackdrop : IDisposable
 {
     internal IntPtr Handle { get; private set; }
@@ -50,8 +50,10 @@ internal sealed class FrostedBackdrop : IDisposable
             if (owner == IntPtr.Zero) throw new InvalidOperationException("桌面宿主不可用。");
             // 普通透明宿主没有重定向画面：后方直接实时可见，User32 仍统一命中。
             // 不创建额外 layered alpha，不申请捕获权限或保存背景副本。
-            Handle = CreateWindowEx(0x08000080u | (material ? 0u : 0x00200000u), "STATIC", "", 0x80000000,
-                0, 0, 1, 1, owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            // 普通 child 采用透明绘制顺序，避免旧下层像素停留；命中仍须通过真实输入单独核对。
+            Handle = CreateWindowEx(0x08000080u | (material ? 0u : 0x00200020u), "STATIC", "",
+                material ? 0x80000000u : 0x40000000u,
+                0, 0, 1, 1, material ? owner : desktopHost, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new InvalidOperationException("无法建立背景窗口。");
             previousProcedure = WindowsDesktop.SetWindowLongPtr(Handle, -4, Marshal.GetFunctionPointerForDelegate(procedure));
             if (!material)
@@ -109,7 +111,7 @@ internal sealed class FrostedBackdrop : IDisposable
         }
     }
 
-    internal bool Position(int x, int y, int width, int height, double scale, int strength)
+    internal bool Position(int x, int y, int width, int height, double scale, int strength, IntPtr foreground)
     {
         if (!WindowsDesktop.IsWindow(Handle)) return false;
         if (HasMaterial)
@@ -140,7 +142,18 @@ internal sealed class FrostedBackdrop : IDisposable
         if (region == IntPtr.Zero) return false;
         // 在新的窗口矩形上应用裁剪；不请求旧位置的默认擦底或旧像素拷贝。
         // 成功时窗口取得 HRGN 所有权；失败时由本适配器释放。
-        if (!WindowsDesktop.SetWindowPos(Handle, new IntPtr(1), x, y, width, height, 0x10 | 0x40 | 0x100))
+        var location = new WindowsDesktop.POINT { X = x, Y = y };
+        var behind = new IntPtr(1);
+        if (!HasMaterial)
+        {
+            // 普通输入层与 WPF 是 Explorer 下的兄弟窗口：有色像素仍先命中 WPF，
+            // 只有其完全透明留白落到下方输入层；不能将整个前景盖在输入 popup 之下。
+            if (!WindowsDesktop.Attached(Handle, DesktopHost) || !WindowsDesktop.Attached(foreground, DesktopHost)
+                || !WindowsDesktop.ScreenToClient(DesktopHost, ref location))
+            { DeleteObject(region); return false; }
+            behind = foreground;
+        }
+        if (!WindowsDesktop.SetWindowPos(Handle, behind, location.X, location.Y, width, height, 0x10 | 0x40 | 0x100))
         { DeleteObject(region); return false; }
         if (SetWindowRgn(Handle, region, false) == 0) { DeleteObject(region); return false; }
         return true;

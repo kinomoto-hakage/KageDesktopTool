@@ -37,6 +37,7 @@ internal static class FrostedGeometryChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; Window? background = null;
         var handles = new List<IntPtr>(); var results = new List<object>(); var exit = 2;
+        var errors = new List<Exception>();
         session.Defer(() => background?.Close()); session.Defer(() => runtime?.Dispose());
         app.Startup += async (_, _) =>
         {
@@ -159,21 +160,35 @@ internal static class FrostedGeometryChecks
                 exit = results.Any(r => JsonSerializer.Serialize(r).Contains("\"suspectedFrames\":0", StringComparison.Ordinal) == false) ? 1 : 0;
                 File.AppendAllText(log, $"采样结束 ExitCode={exit}；0 仅表示自动筛查未标记亮区，视觉复核仍待完成。\n");
             }
-            catch (Exception error) { File.AppendAllText(log, "夹具失败：" + error + "\n"); exit = 2; }
+            catch (Exception error) { errors.Add(error); exit = 2; TryLog("夹具失败：" + error + "\n"); }
             finally
             {
                 try
                 {
-                    await session.RestoreAsync();
-                    Require(handles.All(h => !WindowsDesktop.IsWindow(h)), "所有夹具窗口销毁");
-                    Require((WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0 && !session.Input.HasPendingInput, "左键与输入责任已释放");
-                    File.AppendAllText(log, "恢复完成：运行时、真实后方窗口、桌面显示及输入；隔离目录由会话清理。\n");
+                    try { await session.RestoreAsync(); }
+                    catch (Exception error) { errors.Add(error); exit = 2; }
+                    try { Require(handles.All(h => !WindowsDesktop.IsWindow(h)), "所有夹具窗口销毁"); }
+                    catch (Exception error) { errors.Add(error); exit = 2; }
+                    try { Require((WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0 && !session.Input.HasPendingInput, "左键与输入责任已释放"); }
+                    catch (Exception error) { errors.Add(error); exit = 2; }
+                    TryLog(errors.Count == 0 ? "恢复完成：运行时、真实后方窗口、桌面显示及输入；隔离目录由会话清理。\n"
+                        : "检查／恢复错误：" + new AggregateException(errors) + "\n");
+                    if (errors.Count != 0)
+                    {
+                        exit = 2;
+                        try { Console.Error.WriteLine(new AggregateException("背景几何检查或恢复失败。", errors)); }
+                        catch (Exception reporting) { Debug.WriteLine(new AggregateException("标准错误报告也失败。", errors.Append(reporting))); }
+                    }
                 }
-                catch (Exception error) { exit = 2; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
-                app.Shutdown();
+                finally { app.Shutdown(); }
             }
         };
         app.Run(); return exit;
+        void TryLog(string message)
+        {
+            try { File.AppendAllText(log, message); }
+            catch (Exception diagnostic) { exit = 2; errors.Add(diagnostic); }
+        }
     }
 
     private static IEnumerable<Scene> Scenes(bool smoke, bool hotspots)

@@ -19,7 +19,7 @@ namespace Kage.Desktop;
 // 不注入 WPF 事件：经过系统鼠标输入、命中与 Preview 路由验收正式窗口。
 internal static partial class ContentInputChecks
 {
-    internal static int Run(bool identityOnly = false, bool refreshOnly = false, bool menuPlacementOnly = false, bool menuLatencyOnly = false, bool gridNamesOnly = false, bool selectionOnly = false, bool frosted = false, bool doubleClickOnly = false)
+    internal static int Run(bool identityOnly = false, bool refreshOnly = false, bool menuPlacementOnly = false, bool menuLatencyOnly = false, bool gridNamesOnly = false, bool selectionOnly = false, bool frosted = false, bool doubleClickOnly = false, bool transparent = false)
     {
         using var session = new DesktopCheckSession("content-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-input-" + Guid.NewGuid().ToString("N"));
@@ -71,7 +71,7 @@ internal static partial class ContentInputChecks
                 Require((await workspace.ToggleFolderAsync(folder.Folder.Id)).Succeeded, "输入夹具原地展开");
                 Require((await workspace.ToggleFolderAsync(workspace.Snapshot.Folders.Last().Folder.Id)).Succeeded, "移动目标原地展开");
                 await workspace.RefreshAsync(displays);
-                if (frosted)
+                if (frosted || transparent)
                 {
                     var placed = DesktopCheckSession.PlaceRecords(workspace.Snapshot.Folders.Select(f => f.Folder), displays[0],
                         new Rect(displays[0].X, displays[0].Y, 0, 0));
@@ -85,9 +85,9 @@ internal static partial class ContentInputChecks
                     foreach (var item in workspace.Snapshot.Folders.ToArray())
                     {
                         var style = workspace.BeginAppearance(item.Folder.Id)!;
-                        style.SetFrosted(true); style.SetOpacity(0);
+                        style.SetFrosted(frosted); style.SetOpacity(0);
                         style.SetFrostedStrength(100);
-                        Require((await workspace.ApplyAppearanceAsync(style)).Succeeded, "真实内容回归保存完全透明毛玻璃");
+                        Require((await workspace.ApplyAppearanceAsync(style)).Succeeded, "真实内容回归保存所请求材质和完全透明着色");
                     }
                 }
                 if (menuLatencyOnly) SetCursorPos(0, 0);
@@ -515,8 +515,11 @@ internal static partial class ContentInputChecks
                 var batchFeedbackBefore = runtime.Feedback.Entries.Count(entry => entry.Title.StartsWith("文件菜单", StringComparison.Ordinal));
                 await FolderRight(Item(batchPaths[0])); await Task.Delay(350);
                 await ClickMenu("删除");
-                await WaitUntil(() => batchPaths.All(path => !File.Exists(path)) && !contents.InputActive);
+                // 菜单关闭与文件消失早于异步刷新后的结果发布；等待正式反馈返回再核对汇总。
+                await WaitUntil(() => batchPaths.All(path => !File.Exists(path)) && !contents.InputActive
+                    && runtime.Feedback.Entries.Count(entry => entry.Title.StartsWith("文件菜单", StringComparison.Ordinal)) > batchFeedbackBefore);
                 var nativeBatch = runtime.Feedback.Entries.First(entry => entry.Title.StartsWith("文件菜单", StringComparison.Ordinal));
+                File.AppendAllText(log, $"原生批次结果：之前={batchFeedbackBefore}；当前={runtime.Feedback.Entries.Count(entry => entry.Title.StartsWith("文件菜单", StringComparison.Ordinal))}；摘要={nativeBatch.Summary}；详情={nativeBatch.Details}\n");
                 Require(runtime.Feedback.Entries.Count(entry => entry.Title.StartsWith("文件菜单", StringComparison.Ordinal)) == batchFeedbackBefore + 1
                     && nativeBatch.Summary.Contains("成功确认移除 2", StringComparison.Ordinal) && batchPaths.All(path => nativeBatch.Details.Contains(path, StringComparison.Ordinal)),
                     "真实多选原生删除仅汇总一次，保留两条实际路径及确认计数");

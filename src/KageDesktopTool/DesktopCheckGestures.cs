@@ -20,6 +20,7 @@ internal interface IDesktopCheckGestures
     bool HasPendingInput { get; }
     Task HoverAsync(DesktopInputTarget target);
     Task ClickAsync(DesktopInputTarget target);
+    Task RightClickAsync(DesktopInputTarget target);
     Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
     Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers);
     Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action);
@@ -30,6 +31,7 @@ internal interface IDesktopCheckGestures
 internal readonly record struct DesktopInputCode(int VirtualKey, bool Pointer = false)
 {
     internal static DesktopInputCode LeftButton => new(1, true);
+    internal static DesktopInputCode RightButton => new(2, true);
 }
 
 // Windows 输入是外部边界；定向失败 adapter 只用于检查协议。
@@ -144,6 +146,7 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
 
     public Task HoverAsync(DesktopInputTarget target) => RunAsync(target, [], _ => Task.CompletedTask);
     public Task ClickAsync(DesktopInputTarget target) => RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask);
+    public Task RightClickAsync(DesktopInputTarget target) => RunAsync(target, [DesktopInputCode.RightButton], _ => Task.CompletedTask);
     public Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action) => RunAsync(target, [DesktopInputCode.LeftButton], action);
     public Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers) =>
         HoldKeysAsync(target, modifiers.Append(key).ToArray(), () => Task.CompletedTask);
@@ -296,7 +299,8 @@ internal sealed class WindowsDesktopInputAdapter : IDesktopInputAdapter
     public void Send(DesktopInputCode code, bool down)
     {
         var input = new NativeInput { Type = code.Pointer ? 0u : 1u };
-        if (code.Pointer) input.Data.Mouse.Flags = down ? 2u : 4u;
+        if (code.Pointer) input.Data.Mouse.Flags = code.VirtualKey switch
+        { 1 => down ? 2u : 4u, 2 => down ? 8u : 16u, _ => throw new InvalidOperationException("不支持的鼠标按钮。") };
         else { input.Data.Keyboard.VirtualKey = (ushort)code.VirtualKey; input.Data.Keyboard.Flags = down ? 0u : 2u; }
         if (SendInput(1, [input], Marshal.SizeOf<NativeInput>()) != 1) throw new IOException($"Windows 未确认输入发送：{code}；按下={down}；错误={Marshal.GetLastWin32Error()}。");
     }

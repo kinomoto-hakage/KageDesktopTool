@@ -37,6 +37,12 @@ internal static class DesktopGestureProtocolChecks
         Require(!adapter.Down && !input.HasPendingInput, "完整点击配对释放本次输入");
         await input.RestoreAsync(); await input.RestoreAsync();
         Require(adapter.Releases == 1, "成功释放后重复恢复不重放输入");
+        var rightAdapter = new RecordingInput();
+        IDesktopCheckGestures rightInput = new DesktopCheckGestures(rightAdapter, _ => { });
+        await rightInput.RightClickAsync(target);
+        Require(rightAdapter.Pressed.Count == 1 && rightAdapter.Pressed[0] == DesktopInputCode.RightButton
+            && !rightAdapter.Down && !rightInput.HasPendingInput && rightAdapter.Releases == 1,
+            "右键点击沿共用责任协议配对释放正确按钮；仅协议");
         adapter = new RecordingInput { FailDownAfterSend = true };
         var identityDiagnostics = new List<string>();
         input = new DesktopCheckGestures(adapter, identityDiagnostics.Add);
@@ -164,6 +170,7 @@ internal static class DesktopGestureProtocolChecks
     private sealed class RecordingInput : IDesktopInputAdapter
     {
         internal bool Down; internal int Releases;
+        internal List<DesktopInputCode> Pressed { get; } = new();
         internal bool FailDownAfterSend;
         internal bool FailRelease;
         internal bool IgnoreRelease;
@@ -172,6 +179,7 @@ internal static class DesktopGestureProtocolChecks
         public void Move(Point point) { Moves++; if (Moves == FailMoveNumber) throw new IOException("移动故障"); }
         public void Send(DesktopInputCode code, bool down)
         {
+            if (down) Pressed.Add(code);
             if (!down && FailRelease) throw new IOException("释放故障");
             if (!down && IgnoreRelease) { Releases++; return; }
             Down = down; if (!down) Releases++; if (down && FailDownAfterSend) throw new IOException("按下后故障");
