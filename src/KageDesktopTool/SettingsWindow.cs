@@ -40,7 +40,7 @@ internal sealed class SettingsWindow : Window
     internal System.Threading.Tasks.Task<OperationResult?>? PendingRecovery { get; private set; }
     internal System.Threading.Tasks.Task<Kage.Workspace.OperationResult?>? PendingMigration { get; private set; }
 
-    internal SettingsWindow(Runtime runtime)
+    internal SettingsWindow(Runtime runtime, string? packageDirectory = null, IAboutLinks? aboutLinks = null)
     {
         this.runtime = runtime;
         Title = "Kage 桌面工具 · 设置";
@@ -69,9 +69,19 @@ internal sealed class SettingsWindow : Window
             controls.Children.Add(section);
             navigation.Items.Add(new ListBoxItem { Content = title, Padding = new Thickness(10, 12, 10, 12) });
         }
+        var readingPositions = new Dictionary<string, double>();
+        string? selectedSection = null;
         navigation.SelectionChanged += (_, _) =>
         {
-            foreach (var pair in sections) pair.Value.Visibility = ((ListBoxItem?)navigation.SelectedItem)?.Content as string == pair.Key ? Visibility.Visible : Visibility.Collapsed;
+            if (selectedSection != null) readingPositions[selectedSection] = scroll.VerticalOffset;
+            selectedSection = ((ListBoxItem?)navigation.SelectedItem)?.Content as string;
+            var selected = selectedSection;
+            foreach (var pair in sections) pair.Value.Visibility = selected == pair.Key ? Visibility.Visible : Visibility.Collapsed;
+            var position = selected != null && readingPositions.TryGetValue(selected, out var saved) ? saved : 0;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (selectedSection == selected) scroll.ScrollToVerticalOffset(position);
+            }));
         };
         var storage = sections["存储"];
         var general = sections["通用"];
@@ -150,9 +160,8 @@ internal sealed class SettingsWindow : Window
         notificationSection.Children.Add(new TextBlock { Text = "关闭提示后，操作详情与必要恢复状态仍会保留。Windows 通知设置决定系统是否显示提示。最近 100 条结果保存在本机。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 12) });
         notificationSection.Children.Add(notificationStatus);
         notificationSection.Children.Add(results);
-        sections["关于"].Children.Add(new TextBlock { Text = "Kage 桌面工具 " + typeof(Program).Assembly.GetName().Version?.ToString(3), FontSize = 18, FontWeight = FontWeights.SemiBold });
-        sections["关于"].Children.Add(new TextBlock { Text = "关闭设置后继续在后台运行。请从托盘“退出”结束程序，内容文件夹会保留。",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 20, 0, 0) });
+        sections["关于"].Children.Add(new AboutSection(ReleaseHistory.Load(packageDirectory ?? AppContext.BaseDirectory,
+            typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "未知"), aboutLinks));
         navigation.SelectedIndex = runtime.Workspace.Snapshot.RecoveryRequired ? 4 : 0;
         Refresh();
     }

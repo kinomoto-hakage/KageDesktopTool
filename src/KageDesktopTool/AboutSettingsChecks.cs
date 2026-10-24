@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using Kage.Workspace;
+
+namespace Kage.Desktop;
+
+internal static class AboutSettingsChecks
+{
+    internal static int Run()
+    {
+        using var session = new DesktopCheckSession("about-settings");
+        var evidence = DesktopCheckSession.EvidenceFor("about-settings");
+        var log = Path.Combine(evidence, "关于页.txt");
+        File.WriteAllText(log, "关于页确切包、隔离身份夹具与真实 Windows 输入检查\n");
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Runtime? runtime = null;
+        SettingsWindow? settings = null;
+        var exit = 1;
+        session.Defer(() => runtime?.Dispose());
+        session.Defer(() => settings?.Close());
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                var originalClipboard = Clipboard.GetDataObject();
+                session.Defer(() => { if (originalClipboard == null) Clipboard.Clear(); else Clipboard.SetDataObject(originalClipboard, true); });
+                var version = typeof(Program).Assembly.GetName().Version!.ToString(3);
+                var actual = ReleaseHistory.Load(AppContext.BaseDirectory, version);
+                Require(actual.ReadError == null && actual.BuildLabel != "构建信息不完整", "确切包的构建身份与离线历史均可读");
+                Require(actual.Releases.Select(item => item.Version).TakeLast(3).SequenceEqual(["1.1.3", "1.1.1", "1.1.0"]), "三项已核实历史按日期降序");
+                Require(actual.Releases.Single(item => item.Version == "1.1.3").KnownIssues.Any(line => line.Contains("未通过")), "1.1.3 保留历史交互失败");
+                File.AppendAllText(log, "环境：" + Environment.OSVersion + "；" + string.Join("；", WindowsDesktop.Displays()) + "\n");
+                IDesktopWorkspace workspace = new DesktopWorkspace(new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态")), new NoStartup());
+                Require((await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded, "隔离工作区初始化");
+                runtime = new Runtime(workspace, Path.Combine(session.DirectoryPath, "操作结果"));
+                var links = new LinkBoundary();
+                await Show(null);
+                Require(VisualTreeHelper.GetDpi(settings!).DpiScaleX == 1.5, "当前真实显示比例为 150%");
+                Require(Texts().Any(text => text.Contains(actual.BuildLabel)) && Rows().Single(row => Equals(row.Tag, actual.DefaultExpanded)).IsExpanded,
+                    "实际包的关于页身份和默认展开一致");
+                Require(Buttons().Any(button => Equals(button.Content, "GitHub 仓库")), "仓库入口位于同一关于页");
+
+                var first = Rows().First();
+                var firstHeader = (TextBlock)first.Header;
+                await session.Input.ClickAsync(Target(firstHeader));
+                var expanded = first.IsExpanded;
+                await session.Input.KeyAsync(Target(firstHeader), 0x20);
+                Require(first.IsExpanded != expanded, "真实空格键切换版本折叠");
+                foreach (var row in Rows()) row.IsExpanded = true;
+                settings!.UpdateLayout();
+                var body = Descendants<TextBox>(first).First(text => text.Text.Length > 25);
+                await session.Input.ClickAsync(Target(body));
+                await session.Input.KeyAsync(Target(body), 0x41, 0x11);
+                await session.Input.KeyAsync(Target(body), 0x43, 0x11);
+                Require(Clipboard.ContainsText() && Clipboard.GetText() == body.Text, "真实 Ctrl+A/C 将正文复制到系统剪贴板");
+
+                settings.Width = 620; settings.Height = 400;
+                await Task.Delay(200);
+                var scroll = ((Grid)settings.Content).Children.OfType<ScrollViewer>().Single();
+                scroll.ScrollToVerticalOffset(420);
+                await Task.Delay(200);
+                var offset = scroll.VerticalOffset;
+                Require(offset > 100 && scroll.ScrollableWidth == 0, "150% 小窗口整页纵向滚动且无横向溢出");
+                await Select("通用");
+                await Select("关于");
+                Require(Math.Abs(scroll.VerticalOffset - offset) < 1 && Rows().All(row => row.IsExpanded), "分类往返保留展开状态与阅读位置");
+                await Capture("开发关于页-150%-小窗口.png");
+                settings.Close();
+                await Show(null);
+                Require(Rows().Count(row => row.IsExpanded) == 1 && Rows().Single(row => row.IsExpanded).Tag as string == actual.DefaultExpanded,
+                    "关闭重开恢复默认展开，不持久化阅读状态");
+
+                var repoButton = Buttons().Single(button => Equals(button.Content, "GitHub 仓库"));
+                await session.Input.ClickAsync(Target(repoButton));
+                Require(links.Opened == ReleaseHistory.RepositoryUrl, "真实按钮将正确仓库 URL 交给浏览器边界");
+                links.OpenFails = true;
+                await session.Input.KeyAsync(Target(repoButton), 0x20);
+                Require(Texts().Contains("无法打开浏览器，请复制链接后手动访问"), "浏览器启动故障在链接原处显示");
+                var copy = ((WrapPanel)repoButton.Parent).Children.OfType<Button>().Single(button => Equals(button.Content, "复制链接"));
+                await session.Input.ClickAsync(Target(copy));
+                Require(Clipboard.GetText() == ReleaseHistory.RepositoryUrl, "仓库复制链接写入真实系统剪贴板");
+                links.CopyFails = true;
+                await session.Input.ClickAsync(Target(copy));
+                Require(Texts().Contains("无法复制链接，请稍后重试"), "复制失败在链接原处显示");
+                links.OpenFails = links.CopyFails = false;
+                var release = Rows().First(row => !Equals(row.Tag, "未发布"));
+                release.IsExpanded = true;
+                var releaseButton = Descendants<Button>(release).Single(button => Equals(button.Content, "查看该版本发布说明"));
+                await session.Input.ClickAsync(Target(releaseButton));
+                Require(links.Opened == ReleaseHistory.RepositoryUrl + "/releases/tag/v" + release.Tag, "正式版链接对应本版 Release");
+
+                var package = Path.Combine(session.DirectoryPath, "包夹具"); Directory.CreateDirectory(package);
+                File.Copy(Path.Combine(AppContext.BaseDirectory, "release-history.json"), Path.Combine(package, "release-history.json"));
+                WriteIdentity("Official", version);
+                await Show(package);
+                Require(Texts().Any(text => text.Contains("正式构建")) && Rows().Single(row => Equals(row.Tag, version)).Header is TextBlock current
+                    && current.Text.Contains("当前版本"), "正式身份且条目匹配时标当前版本");
+                Require(Rows().All(row => !Equals(row.Tag, "未发布")), "正式包仅展示已发布历史");
+                await Capture("正式身份夹具.png");
+                File.Delete(Path.Combine(package, "build-info.json"));
+                await Show(package);
+                Require(Texts().Any(text => text.Contains("构建信息不完整")) && Rows().Count() == 3, "身份缺失保留历史且不标当前");
+                WriteIdentity("Official", version);
+                var historyPath = Path.Combine(package, "release-history.json");
+                var history = File.ReadAllText(historyPath);
+                // 删除对应版本后仍有真实历史；不制造不存在的正式版本。
+                using (var document = System.Text.Json.JsonDocument.Parse(history))
+                {
+                    var historical = document.RootElement.GetProperty("releases").EnumerateArray()
+                        .Where(entry => entry.GetProperty("version").GetString() != version).Select(entry => entry.Clone()).ToArray();
+                    File.WriteAllText(historyPath, System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = 1, releases = historical }));
+                }
+                await Show(package);
+                Require(Texts().Contains("当前版本的升级日志尚未收录") && Rows().All(row => !((TextBlock)row.Header).Text.Contains("当前版本")), "正式未收录不会冒标别版");
+                foreach (var damaged in new[] { "{", "{\"schemaVersion\":1,\"releases\":[null]}" })
+                {
+                    File.WriteAllText(historyPath, damaged);
+                    await Show(package);
+                    Require(Texts().Contains("升级日志暂时无法读取") && Buttons().Any(button => Equals(button.Content, "GitHub 仓库")), "坏日志仅显示局部失败且保留仓库");
+                }
+                File.Delete(historyPath);
+                await Show(package);
+                Require(Texts().Contains("升级日志暂时无法读取"), "缺失日志仅显示局部失败");
+                await Select("通用");
+                Require(Descendants<CheckBox>(settings!).Any(box => Equals(box.Content, "登录 Windows 后自动运行") && box.IsVisible), "坏日志不阻止其他设置");
+                await Capture("坏日志后其他设置.png");
+                exit = 0;
+
+                void WriteIdentity(string channel, string identityVersion) => File.WriteAllText(Path.Combine(package, "build-info.json"),
+                    System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = 1, channel, version = identityVersion }));
+
+                async Task Show(string? directory)
+                {
+                    settings?.Close();
+                    settings = new SettingsWindow(runtime, directory, links) { Topmost = true };
+                    settings.Show(); settings.Activate();
+                    await Select("关于");
+                }
+                async Task Select(string title)
+                {
+                    var item = Descendants<ListBoxItem>(settings!).Single(item => Equals(item.Content, title));
+                    await session.Input.ClickAsync(Target(item));
+                    await Task.Delay(150);
+                }
+                DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(runtime, settings!, element);
+                IEnumerable<Expander> Rows() => Descendants<Expander>(settings!).Where(row => row.Tag is string);
+                IEnumerable<Button> Buttons() => Descendants<Button>(settings!).Where(button => button.IsVisible);
+                IEnumerable<string> Texts() => Descendants<TextBox>(settings!).Where(text => text.IsVisible).Select(text => text.Text)
+                    .Concat(Descendants<TextBlock>(settings!).Where(text => text.IsVisible).Select(text => text.Text));
+                async Task Capture(string name)
+                {
+                    var visible = Descendants<ListBoxItem>(settings!).Single(item => Equals(item.Content, "关于"));
+                    await DesktopCheckSession.InputPointAsync(runtime, settings!, visible, new Point(20, 20));
+                    DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name));
+                }
+            }
+            catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
+            finally
+            {
+                try { await session.RestoreAsync(); File.AppendAllText(log, "恢复完成：隔离窗口、剪贴板与输入责任已恢复。\n"); }
+                catch (Exception error) { exit = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                app.Shutdown();
+            }
+        };
+        app.Run(); return exit;
+        void Require(bool condition, string message)
+        { if (!condition) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject element) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            var child = VisualTreeHelper.GetChild(element, i);
+            if (child is T typed) yield return typed;
+            foreach (var descendant in Descendants<T>(child)) yield return descendant;
+        }
+    }
+
+    private sealed class NoStartup : IStartupRegistration
+    { public string LaunchCommand => "隔离关于页检查"; public string? ReadCommand() => null; public void WriteCommand(string? command) { } }
+
+    private sealed class LinkBoundary : IAboutLinks
+    {
+        internal bool OpenFails, CopyFails;
+        internal string? Opened;
+        public void Open(string url) { if (OpenFails) throw new IOException("指定浏览器启动故障"); Opened = url; }
+        public void Copy(string url) { if (CopyFails) throw new IOException("指定剪贴板故障"); Clipboard.SetText(url); }
+    }
+}

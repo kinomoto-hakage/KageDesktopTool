@@ -1,9 +1,9 @@
 # 15: 实现关于页发行身份与离线升级日志
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: /root/implement_15
 Created: 2026-10-24
 
 **What to build:** 关于页离线展示有来源历史与开发／正式身份，链接、缺失／损坏和浏览器失败都有明确反馈。
@@ -48,5 +48,7 @@ Created: 2026-10-24
 - [Windows 验证与交接](../../../docs/retro/windows-verification.md)
 
 ## Comments
+
+2026-10-24 Codex 认领：基于集成分支 `codex/folder-desktop-upgrade-integration` 的 `28d2fac`，在独立工作树实现。沿用规格已批准的随包读取、设置窗口与真实 Windows 输入边界；先验证构建身份和离线读取，再接入关于页与完整包。
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。

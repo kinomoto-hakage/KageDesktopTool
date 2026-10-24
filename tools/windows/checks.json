@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result"],
   "checks": [
+    { "name": "about-settings", "arguments": ["--about-settings-check"], "suites": ["release", "about"], "interactive": true, "changesSystem": false },
     { "name": "folder-surface", "arguments": ["--folder-surface-check"], "suites": ["release", "appearance"], "interactive": true, "changesSystem": false },
     { "name": "desktop-gestures-recovery", "arguments": ["--desktop-gestures-recovery-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },
     { "name": "desktop-held-gestures-protocol", "arguments": ["--desktop-held-gestures-protocol-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
