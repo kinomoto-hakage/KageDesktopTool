@@ -123,6 +123,7 @@ internal static class FrostedGeometryChecks
                         foregroundOwner = header.NativeHost.ActualOwner.ToInt64(),
                         foregroundStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64(),
                         foregroundExStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -20).ToInt64(),
+                        foregroundRenderMode = HwndSource.FromHwnd(header.Handle)?.CompositionTarget?.RenderMode.ToString(),
                         background = nativeBackground.ToInt64(), backgroundParent = WindowsDesktop.GetAncestor(nativeBackground, 1).ToInt64(),
                         backgroundOwner = WindowsDesktop.GetWindow(nativeBackground, 4).ToInt64(),
                         backgroundStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -16).ToInt64(),
