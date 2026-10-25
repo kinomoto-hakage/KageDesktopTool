@@ -15,8 +15,16 @@ internal sealed class FolderSurface : Border
     internal FolderSurface()
     {
         CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius);
-        SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize),
+    }
+
+    // 按同轮 Arrange 的 RenderSize 生成圆角裁剪，不再由 SizeChanged 写 Clip 另启布局。
+    // 基础布局提供的裁剪限制仍参与交集。
+    protected override Geometry GetLayoutClip(Size layoutSlotSize)
+    {
+        var rounded = new RectangleGeometry(new Rect(RenderSize),
             FolderVisualStyle.CornerRadius, FolderVisualStyle.CornerRadius);
+        var layoutClip = base.GetLayoutClip(layoutSlotSize);
+        return layoutClip == null ? rounded : new CombinedGeometry(GeometryCombineMode.Intersect, layoutClip, rounded);
     }
 
     internal void Apply(FolderRecord folder)

@@ -129,6 +129,7 @@ internal static class FrostedGeometryChecks
                         backgroundExStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -20).ToInt64(),
                         backgroundPredecessor = WindowsDesktop.GetWindow(nativeBackground, 3).ToInt64()
                     }, JsonOptions));
+                    var trace = new LayoutTrace(evidence, scene.Name, header);
                     var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
                     var sceneErrors = new List<Exception>();
                     try
@@ -177,6 +178,8 @@ internal static class FrostedGeometryChecks
                     finally
                     {
                         try { await capture.DisposeAsync(); }
+                        catch (Exception error) { sceneErrors.Add(error); }
+                        try { trace.Dispose(); }
                         catch (Exception error) { sceneErrors.Add(error); }
                     }
                     if (sceneErrors.Count != 0) throw new AggregateException("场景操作或连续物理采样失败。", sceneErrors);
@@ -255,6 +258,87 @@ internal static class FrostedGeometryChecks
         foreach (var strength in new[] { 0, 25, 75, 100 })
         foreach (var operation in operations)
             yield return new("tint", true, opacity, strength, HeaderPosition.Bottom, operation, 4);
+    }
+
+    // 只观察真实消息和布局状态；Rendering 是提交前时线，不是呈现完成屏障。
+    // 内存记录在场景结束后写入，避免诊断文件 I/O 占用真实拖动的 UI 线程。
+    private sealed class LayoutTrace : IDisposable
+    {
+        private readonly FolderHeader header;
+        private readonly HwndSource source;
+        private readonly string path;
+        private readonly List<object> samples = new(1024);
+        private readonly List<Exception> errors = new();
+        private bool disposed;
+
+        internal LayoutTrace(string evidence, string name, FolderHeader header)
+        {
+            this.header = header;
+            path = Path.Combine(evidence, name + "-layout-trace.json");
+            source = HwndSource.FromHwnd(header.Handle) ?? throw new InvalidOperationException("布局诊断没有真实前景源。");
+            source.AddHook(Message);
+            header.Surface.LayoutUpdated += LayoutUpdated;
+            CompositionTarget.Rendering += Rendering;
+            Sample("attached");
+        }
+
+        private IntPtr Message(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
+        {
+            if (message is 0x3 or 0x5 or 0x46 or 0x47) Sample($"native-hook-{message:X}", lp.ToInt64());
+            return IntPtr.Zero;
+        }
+        private void LayoutUpdated(object? sender, EventArgs args) => Sample("LayoutUpdated");
+        private void Rendering(object? sender, EventArgs args) => Sample("Rendering-before-present");
+        private void Sample(string stage, long messageData = 0)
+        {
+            try
+            {
+                var surface = header.Surface;
+                var frontValid = WindowsDesktop.GetWindowRect(header.Handle, out var front);
+                var background = header.NativeHost.Background;
+                var backValid = WindowsDesktop.GetWindowRect(background, out var back);
+                samples.Add(new
+                {
+                    stage, messageData, timeMs = clock.Elapsed.TotalMilliseconds, qpc = Stopwatch.GetTimestamp(),
+                    expanded = header.Record.Expanded, direction = header.Record.HeaderPosition.ToString(),
+                    surfaceSize = surface.RenderSize, surfaceMeasureValid = surface.IsMeasureValid,
+                    surfaceArrangeValid = surface.IsArrangeValid, clipProperty = Bounds(surface.Clip?.Bounds),
+                    actualVisualClip = Bounds(VisualTreeHelper.GetClip(surface)?.Bounds),
+                    childSize = (surface.Child as FrameworkElement)?.RenderSize,
+                    contentsSize = header.Contents.RenderSize, contentsVisible = header.Contents.IsVisible,
+                    dpiScale = VisualTreeHelper.GetDpi(header).DpiScaleX,
+                    layoutScaleX = surface.LayoutTransform.Value.M11, layoutScaleY = surface.LayoutTransform.Value.M22,
+                    foregroundValid = frontValid, foreground = NativeBounds(front),
+                    backgroundValid = backValid, background = NativeBounds(back)
+                });
+            }
+            catch (Exception error) { errors.Add(error); }
+        }
+
+        private static object? Bounds(Rect? bounds) => bounds == null || bounds.Value.IsEmpty ? null
+            : new { x = bounds.Value.X, y = bounds.Value.Y, width = bounds.Value.Width, height = bounds.Value.Height };
+        private static object NativeBounds(WindowsDesktop.RECT bounds) => new
+        { x = bounds.Left, y = bounds.Top, width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top };
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            header.Surface.LayoutUpdated -= LayoutUpdated;
+            CompositionTarget.Rendering -= Rendering;
+            Attempt(() => source.RemoveHook(Message));
+            Attempt(() => File.WriteAllText(path, JsonSerializer.Serialize(new
+            {
+                scope = "真实前景消息、布局与渲染前观察；不能据此声明 compositor 已呈现",
+                qpcFrequency = Stopwatch.Frequency, samples, errors = errors.Select(e => e.ToString()).ToArray()
+            }, JsonOptions)));
+            if (errors.Count != 0) throw new AggregateException("布局时线诊断失败。", errors);
+            void Attempt(Action action)
+            {
+                try { action(); }
+                catch (Exception error) { errors.Add(error); }
+            }
+        }
     }
 
     // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
