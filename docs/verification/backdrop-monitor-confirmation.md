@@ -1,0 +1,61 @@
+# 背景几何暂态：独立显示器捕获确认
+
+2026-10-25，实施票 01。**采样管线已改善；产品画面仍有确认异常，不放行完整矩阵或阶段验收。**
+
+## 同次候选与恢复
+
+- 源码 `b258693bb1a55bf1547ef6c4d73879ca7cd3ef51`，工作树干净；正常 Windows 权限下完整 CI 通过。受限环境的临时目录访问失败单独保留，不当作产品红色。
+- 完整包在主工作区 `.scratch/manual-review/folder-upgrade-01-b258693/`；EXE SHA256 `9F4F1036E10DC73BA71237F22E9E2A29806922697207B0AF76ABB2CE8A47A965`，完整包摘要 `98A6C2A54A12924309611C92548B082876A7B7B44C3327B0965DA742AC5C051B`。
+- 正式检查运行 `20261025T152639-4e0601e1`，PID 3988，自动筛查退出 0；原日志记录运行时、夹具窗口、桌面显示及输入恢复完成，隔离目录已不存在。原生进程身份核对为 `Exited`。
+- 同次 monitor WGC 诊断 PID 42204，正常协作停止、退出 0，原生核对 `Exited`；停止请求进程 PID 21108 亦正常退出。调度期间持有检查会话 mutex，未启动正式应用实例。
+
+## 采样管线的有限结果
+
+| 场景 | 取得／保存 PNG | 平均／最大采样间隔 ms | 队列峰值／容量 |
+| --- | --- | --- | --- |
+| 下方展开折叠，4 轮 | 390／390 | 15.554／17.248 | 2／64 |
+| 下方整体往返缩放，4 轮 | 279／279 | 15.590／30.167 | 33／64 |
+| 下方分隔线往返缩放，4 轮 | 286／286 | 15.548／22.463 | 1／64 |
+
+全部 955 个帧号连续，覆盖检查无失败，未报告本地 overflow 或采样错误。resize 的实际文件写入仍曾耗时约 531.075 ms，队列等待约 520.132 ms；独立采样线程继续取得帧，没有再同步等待该次写入。该结果证明本轮管线行为，未强制实测 overflow 或持续磁盘故障。
+
+独立 WGC 保存 1,269 个 compositor 帧，取得数、入队数、保存数一致，本地 dropped 为 0；平均帧时差约 18.973 ms，最大 53.339 ms。WGC 没有提供绝无漏帧保证，本地 dropped=0 不能扩张成所有物理刷新均已捕获。
+
+## 确认异常
+
+主代理查看两套采样的场景代表帧及下列原始图。派生代表图只用于定位，不声称逐像素审阅每一原帧。
+
+| monitor 原帧 | 观察结果 | SystemRelativeTime，100ns ticks | SHA256 |
+| --- | --- | --- | --- |
+| `000417.png` | 折叠后的头部位置显示旧“内容／网格”工具栏，头部标题未呈现 | 6051481374843 | `1211DC3C71713167FAC58A6CF2C5D0F3E052E94EC117E649707B84411A1DE470` |
+| `000745.png` | 缩小时右侧、下侧边框未完整呈现 | 6051538276070 | `C654DB6B7DECC1A8EF12892DF261DF3451E4EB0ABEE767D9CA40C40592143FC3` |
+| `000747.png` | 后续缩小帧仍缺右侧、下侧边框 | 6051538609414 | `54B92B971E4FC35ACA91F639F07D23DDD21FA42C5384E9C5EC3083E22014D6D4` |
+
+![独立显示器合成帧中的折叠工具栏错位](../../.scratch/check-runs/folder-upgrade-start/monitor-b258-raw/000417.png)
+
+这些异常出现在独立 `CreateForMonitor` 的 compositor 帧中，不能再仅按 GDI CopyFromScreen 跨 native 更新解释为取证伪影。精确的 WPF／原生窗口／Composition 提交原因仍待验证；父背景先改变矩形并裁剪旧 child 是源码支持的候选机制，尚不把它当作唯一根因。
+
+本机 QPC frequency 为 10,000,000；monitor 417 的时刻落在 GDI toggle 帧 124 的采样起止之间，该 GDI 帧前后查询的前景、背景矩形均为 `(160,500,540,72)`，图中已显示正常标题。两种采集可取得不同呈现版本，进一步说明 native 矩形稳定及单套零计数不能代替独立画面复核。
+
+## 原始证据与后续动作
+
+- GDI 原始证据：实施树 `.scratch/check-runs/20261025T152639-4e0601e1/frosted-geometry-smoke/1/`；逐场景 `frames.csv`、`gestures.csv`、全部 PNG 与 `capture-summary.json` 未覆盖。
+- monitor 原始运行、CSV、全部 PNG 已复制至主工作区 `.scratch/check-runs/folder-upgrade-start/monitor-b258-raw/`，逐项回读核对 1,272 个文件，见 `archive-index.json`；`prototype-source/` 保存诊断源码和构建身份。该程序为仓库外诊断工具，不属于候选产品包。
+- 调度记录：`.scratch/check-runs/folder-upgrade-start/monitor-smoke-20261025T152635-3b5b960b.json`。场景对齐的副本及逐帧来源 CSV 位于 `monitor-b258-scene-review/input/`，派生图位于同目录的 `sheets/`。
+- 下一步仅验证一次 WPF 布局准备的最小改动，以同样 monitor／GDI 捕获证伪；若失败保留该候选的独立红色，不叠加隐藏、冻结、额外 alpha、固定等待或阻断输入。后续机制方案按实际失败继续定位。
+
+完整 144 组合、热点三次独立复核、最终同包系统与输入恢复及用户阶段验收均未完成，票 01 保持 `claimed`，不启动依赖它的票 02。
+
+## 最小布局候选的独立否证
+
+候选 `de42d1607bf6a4cd49631f9641e2e4e44dca0f53` 仅在目标 WPF 属性完成后、NativeHost.Display 前增加一次 `if (IsVisible) UpdateLayout()`。完整 CI 通过，独立完整包位于主工作区 `.scratch/manual-review/folder-upgrade-01-de42d16/`；EXE SHA256 为 `4C69E23F09FBE1378360C85FC8858FE0BE510F5412FDD0B15E1A8804F2872206`，完整包摘要 `0F1ACF2E6F42F03D448B0FDB6177A03681F8EE15CC7B290DB4493A60CB8A2703`。
+
+同样四轮 smoke 运行 `20261025T153408-6de898b6`，GDI 保存 951 帧，逐场景取得数、保存数和连续帧号一致；独立 monitor 捕获保存 1,126 帧，本地 dropped=0、队列排空、没有记录错误。检查 PID 37900、monitor PID 29772 均正常退出，原生核对 `Exited`，输入、桌面显示、夹具窗口及隔离目录恢复完成。
+
+主代理直接复核原始 monitor `000203.png`，仍在折叠位置显示旧“内容／网格”；SHA256 与上一候选的 monitor `000417.png` 完全相同。原始 monitor `000638.png` 还出现右边框缺口及标题／计数重影，SHA256 `F9247E8F116DEC8E23A16AC89CC450FDEA7B7236DA7177329545F5E3AA64058F`。代表图中的 `000577.png` 经原图复核边框完整，不列为失败。
+
+![布局候选仍出现旧工具栏](../../.scratch/check-runs/folder-upgrade-start/monitor-de42-raw/000203.png)
+
+原始证据保存在 `.scratch/check-runs/folder-upgrade-start/monitor-de42-raw/`，1,129 个文件逐项回读核对；同目录 `archive-index.json` 保留来源及 SHA256。调度记录为 `monitor-smoke-20261025T153405-9436084c.json`，场景对齐副本和派生图在 `monitor-de42-scene-review/`。
+
+该候选已否定“只处理 dirty layout 就足够”的假设，应独立撤回该改动并保留提交、包和失败画面。下一步按实际 owner／parent 分界验证材质模式的窗口关系及同批定位，不把调用返回、CI 通过或自动零计数作呈现同步证明。
