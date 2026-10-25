@@ -463,6 +463,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         { HeaderPosition.Top => Record.Expanded ? "▴" : "▾", HeaderPosition.Bottom => Record.Expanded ? "▾" : "▴",
             HeaderPosition.Left => Record.Expanded ? "◂" : "▸", _ => Record.Expanded ? "▸" : "◂" };
         if (Handle == IntPtr.Zero) return;
+        // 先处理本轮目标属性产生的布局；这不表示新像素已经提交到屏幕。
+        if (IsVisible) UpdateLayout();
         positioning = true;
         try
         {
