@@ -75,3 +75,21 @@
 `001135` 的合成时刻为 6233778867836（100ns ticks），邻近 GDI 111 查询到原生矩形从 `(160,129,603,443)` 变为 `(160,136,592,436)`；`001362` 时刻 6233817602034，邻近 GDI 45 前后均为 `(160,140,540,432)`。仍需区分 WPF 布局裁剪与旧像素提交，不能仅凭查询时尺寸稳定判定像素正确。原始 `001281.png` 经解码统计为全蓝且不含其他像素，不列为缺边证据；代表图仅用于定位，定性以原图及明确时线为准。
 
 monitor 全部 1,610 个原始文件逐项回读核对后保存主工作区 `.scratch/check-runs/folder-upgrade-start/monitor-531-raw/`，调度记录为 `monitor-smoke-20261025T203007-b76724d6.json`。场景对齐副本及来源 CSV 在 `monitor-531-scene-review/input/`。下一单变量验证将圆角 clip 从 SizeChanged 回调移至布局裁剪阶段；普通应用激活后的层级、完整矩阵及最终同包恢复仍待实测。
+
+## 布局裁剪候选与像素提交时线
+
+候选 `581a5fb`（产品单变量 `79b18d2`）完整 CI 通过，独立包位于 `.scratch/manual-review/folder-upgrade-01-581a5fb/`。完整包摘要 `D902910E9C19A48B1CC3BF185B6F698C39FFFA68462428C7F70AB4E0E735E769`，EXE `771C067B69ADFE126C868A9460CD6D5CFA54DED0DECB675FCB7BC5559E2CF3F3`；806 项回读一致。
+
+运行 `20261025T204231-e76b1b94` 保存 GDI 1,983 帧、monitor 1,196 帧，取得数与保存数一致，无 coverage、overflow 或记录错误。检查 PID 2512、monitor PID 44120 均原生确认 `Exited`，原日志记录窗口、桌面与输入恢复完成。仍确认以下异常：
+
+| monitor 原帧 | 现象 | SHA256 |
+| --- | --- | --- |
+| `000208.png` | 折叠位置再次显示旧内容工具栏 | `86439CADCFE73752ED9D80B11235A4CDC94A3BB92FC55AD78497E79FA39A99B0` |
+| `000659.png` | 右侧与下侧缺边 | `F92E53A446B4B23767A254AA3CB8878F4C3763FE1FDC2E3D4772B2F0079E6D14` |
+| `001068.png` | 底边缺失 | `12234080FF8B429E15BB13219D20E393269F83E83F35FFF9ABA82BA6633E96D2` |
+
+相应时线在原证据各场景的 `*-layout-trace.json`。例如 `000208` 的 monitor 时刻 6240964228631 之前，LayoutUpdated 在 6240964160034 已记录 Surface、实际 Visual clip 和子控件为 360×48 DIP，Contents 不可见、原生矩形 540×72；`000659` 前的 LayoutUpdated 已记录 360×268 DIP、原生 540×402；`001068` 前亦已为 360×281.333 DIP、原生 540×422。这些记录排除相应时刻托管布局／clip 尺寸简单滞后的解释，不能证明对应像素已经提交。更早“C 本轮未见旧工具栏”仅为上一有限采样事实，不扩张成已修复该现象。
+
+本轮新增的 `CompositionTarget.Rendering` 订阅会改变调度。WPF 的 [MediaContext 源码](https://github.com/dotnet/wpf/blob/main/src/Microsoft.DotNet.Wpf/src/PresentationCore/System/Windows/Media/MediaContext.cs) 在 `ScheduleNextRenderOp` 将非空 Rendering 事件视为活动动画；事件本身发生于渲染之前，不是呈现完成屏障。GDI 平均间隔从约 15.6 ms 变为约 7.6–8.4 ms，不能归作产品性能改善。本轮仍有确证失败，无需以该诊断配置追求绿色；后续默认移除 Rendering 订阅，保留不驱动持续渲染的消息／布局记录。
+
+monitor 原始 1,199 个文件已逐项回读核对并保存 `.scratch/check-runs/folder-upgrade-start/monitor-581-raw/`；调度记录为 `monitor-smoke-20261025T204228-dadd654e.json`。布局裁剪单变量应独立回撤，保留本包、提交及失败。下一实验仅以公开的每窗口 HwndTarget.RenderMode 区分 WPF 提交路径，真实画面、性能、输入及激活层级仍需各自验证，不预先承诺软件渲染即可修复。
