@@ -49,13 +49,21 @@ internal static class FrostedGeometryChecks
                 session.ShowDesktop();
                 var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
                 Require(Math.Abs(area.Scale - 1.5) < .001, "本机专项要求真实 150% 显示环境；其他 DPI 必须独立记录");
-                var envelopeWidth = (int)Math.Ceiling(560 * area.Scale);
-                var envelopeHeight = (int)Math.Ceiling(380 * area.Scale);
+                var envelopeWidth = (int)Math.Ceiling(640 * area.Scale);
+                var envelopeHeight = (int)Math.Ceiling(420 * area.Scale);
+                var insetX = (int)Math.Ceiling(80 * area.Scale);
+                var insetY = (int)Math.Ceiling(60 * area.Scale);
                 var envelope = new FolderRecord(Guid.NewGuid(), "背景采样预留区", HeaderWidth: envelopeWidth / area.Scale,
                     HeaderHeight: 0, BodyHeight: envelopeHeight / area.Scale, Expanded: true);
                 var placed = DesktopCheckSession.PlaceRecords([envelope], area, Rect.Empty)[0];
                 var originX = placed.X; var originY = placed.Y;
                 var captureBounds = new System.Drawing.Rectangle(originX, originY, envelopeWidth, envelopeHeight);
+                File.WriteAllText(Path.Combine(evidence, "capture-bounds.json"), JsonSerializer.Serialize(new
+                {
+                    bounds = captureBounds, insetX, insetY, scale = area.Scale,
+                    qpcFrequency = Stopwatch.Frequency,
+                    scope = "固定包络覆盖四向变化；实际每帧边界另核对，原生child越出parent的部分不当可见范围"
+                }, JsonOptions));
                 background = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
                     Width = envelopeWidth / area.Scale, Height = envelopeHeight / area.Scale,
                     Background = new SolidColorBrush(Color.FromRgb(17, 51, 85)) };
@@ -94,8 +102,8 @@ internal static class FrostedGeometryChecks
                         File.WriteAllBytes(file, [0, 42, 255]);
                         new WindowsFolderShell().CreateShortcut(shortcut, shortcutTarget);
                     }
-                    var record = source with { X = originX + 36 + (scene.Direction == HeaderPosition.Right ? (int)Math.Ceiling(source.HeaderWidth * area.Scale) : 0),
-                        Y = originY + 36 + (scene.Direction == HeaderPosition.Bottom ? (int)Math.Ceiling(source.BodyHeight * area.Scale) : 0),
+                    var record = source with { X = originX + insetX + (scene.Direction == HeaderPosition.Right ? (int)Math.Ceiling(source.HeaderWidth * area.Scale) : 0),
+                        Y = originY + insetY + (scene.Direction == HeaderPosition.Bottom ? (int)Math.Ceiling(source.BodyHeight * area.Scale) : 0),
                         HeaderPosition = scene.Direction, Frosted = scene.Frosted, Opacity = scene.Opacity, FrostedStrength = scene.Strength };
                     disk.Save(new WorkspaceState { Root = root, Folders = fixtureKind == 2 ? [record, neighbor] : [record] });
                     IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
@@ -106,7 +114,7 @@ internal static class FrostedGeometryChecks
                     handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
                     if (fixtureKind == 2) handles.Add(runtime.Headers[neighbor.Id].Handle);
                     File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
-                    using var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background);
+                    using var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
                     capture.Start(); await Task.Delay(100);
                     for (var round = 0; round < scene.Rounds; round++)
                     {
@@ -224,19 +232,19 @@ internal static class FrostedGeometryChecks
     }
 
     // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
-    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background) : IDisposable
+    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background, bool material) : IDisposable
     {
         private readonly string directory = Path.Combine(evidence, name);
         private readonly List<string> rows = new(), marks = new();
         private readonly List<double> intervals = new();
         private Thread? worker; private volatile bool running; private Exception? error;
-        private int count, suspects; private double previous, peakScore = -1; private string? peakPath;
+        private int count, suspects, coverageFailures; private double previous, peakScore = -1; private string? peakPath;
         internal void Start()
         {
             Directory.CreateDirectory(directory); running = true;
             worker = new Thread(Loop) { IsBackground = true }; worker.Start();
         }
-        internal void Mark(string text) => marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text}"));
+        internal void Mark(string text) => marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text},{Stopwatch.GetTimestamp()}"));
         private void Loop()
         {
             try
@@ -253,11 +261,23 @@ internal static class FrostedGeometryChecks
                 while (running)
                 {
                     var start = clock.Elapsed.TotalMilliseconds;
-                    WindowsDesktop.GetWindowRect(foreground, out var frontBefore); WindowsDesktop.GetWindowRect(background, out var backBefore);
+                    var qpcStart = Stopwatch.GetTimestamp();
+                    var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
+                    var gen0Before = GC.CollectionCount(0); var gen1Before = GC.CollectionCount(1); var gen2Before = GC.CollectionCount(2);
+                    var frontValidBefore = WindowsDesktop.GetWindowRect(foreground, out var frontBefore);
+                    var backValidBefore = WindowsDesktop.GetWindowRect(background, out var backBefore) || background == IntPtr.Zero;
                     graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
                     graphics.Flush();
                     var captured = clock.Elapsed.TotalMilliseconds;
-                    WindowsDesktop.GetWindowRect(foreground, out var frontAfter); WindowsDesktop.GetWindowRect(background, out var backAfter);
+                    var qpcCaptured = Stopwatch.GetTimestamp();
+                    var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
+                    var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
+                    // 材质前景受 parent 裁切，实际可见外框由背景 HWND 限制；普通前景与输入层均在包络内。
+                    var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
+                        && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
+                            : Inside(frontBefore) && Inside(frontAfter)
+                                && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
+                    if (!complete) coverageFailures++;
                     var data = bitmap.LockBits(sampleRectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                     try { Marshal.Copy(data.Scan0, bytes, 0, bytes.Length); }
                     finally { bitmap.UnlockBits(data); }
@@ -299,11 +319,15 @@ internal static class FrostedGeometryChecks
                     var suspect = ratio > .12 || localRatio > .15 || localRowPeak > .7 || columnPeak > .7;
                     if (suspect) suspects++;
                     var path = Path.Combine(directory, count.ToString("D6", CultureInfo.InvariantCulture) + ".png");
+                    var analyzed = clock.Elapsed.TotalMilliseconds;
                     bitmap.Save(path, ImageFormat.Png);
+                    var saved = clock.Elapsed.TotalMilliseconds;
+                    var qpcSaved = Stopwatch.GetTimestamp();
+                    var gcPause = GC.GetTotalPauseDuration().TotalMilliseconds - pauseBefore;
                     var score = ratio + localRatio + localRowPeak + columnPeak;
                     if (score > peakScore) { peakScore = score; peakPath = path; }
                     if (count > 0) intervals.Add(start - previous); previous = start;
-                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{clock.Elapsed.TotalMilliseconds:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect}"));
+                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{saved:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect},{complete},{analyzed:F3},{gcPause:F3},{GC.CollectionCount(0)-gen0Before},{GC.CollectionCount(1)-gen1Before},{GC.CollectionCount(2)-gen2Before},{qpcStart},{qpcCaptured},{qpcSaved}"));
                     count++; Thread.Sleep(1);
                 }
             }
@@ -312,16 +336,19 @@ internal static class FrostedGeometryChecks
         internal void Stop()
         {
             running = false; worker?.Join(); worker = null;
-            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected" }.Concat(rows));
-            File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action" }.Concat(marks));
+            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected,coverageComplete,analyzedMs,gcPauseMs,gen0Collections,gen1Collections,gen2Collections,qpcStart,qpcCaptured,qpcSaved" }.Concat(rows));
+            File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action,qpc" }.Concat(marks));
             if (peakPath != null) File.Copy(peakPath, Path.Combine(directory, "peak.png"), true);
             if (error != null) throw new IOException("连续物理屏幕采样失败", error);
             Require(count > 1, "物理屏幕采样不足");
+            Require(coverageFailures == 0, "原生窗口或固定包络覆盖不完整，保留全部帧并停止验收");
         }
-        internal object Summary() => new { scenario = name, samples = count, suspectedFrames = suspects,
+        internal object Summary() => new { scenario = name, samples = count, suspectedFrames = suspects, coverageFailures,
             meanIntervalMs = intervals.Count == 0 ? 0 : intervals.Average(), maxIntervalMs = intervals.Count == 0 ? 0 : intervals.Max(),
             peak = peakPath, visualReview = "pending" };
         private static string Rect(WindowsDesktop.RECT rect) => $"{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top}";
+        private bool Inside(WindowsDesktop.RECT rect) => rect.Right > rect.Left && rect.Bottom > rect.Top
+            && rect.Left >= bounds.Left && rect.Top >= bounds.Top && rect.Right <= bounds.Right && rect.Bottom <= bounds.Bottom;
         public void Dispose() { if (worker != null) Stop(); }
     }
 
