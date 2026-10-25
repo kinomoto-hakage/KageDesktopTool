@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -16,6 +17,7 @@ namespace Kage.Desktop;
 internal sealed class DesktopCheckSession : IDisposable
 {
     private readonly Stack<Func<Task>> restore = new();
+    private readonly List<(Func<bool> Active, string Reason)> directoryRetainers = new();
     private bool desktopShown;
     internal string DirectoryPath { get; }
     internal IDesktopCheckGestures Input { get; }
@@ -50,6 +52,13 @@ internal sealed class DesktopCheckSession : IDisposable
 
     internal void Defer(Action action) => restore.Push(() => { action(); return Task.CompletedTask; });
     internal void Defer(Func<Task> action) => restore.Push(action);
+
+    internal void KeepDirectoryWhile(Func<bool> resourceActive, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(resourceActive);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        directoryRetainers.Add((resourceActive, reason));
+    }
 
     internal void ShowDesktop()
     {
@@ -216,8 +225,26 @@ internal sealed class DesktopCheckSession : IDisposable
             var temporary = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!full.StartsWith(temporary, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("Kage-", StringComparison.Ordinal))
                 throw new IOException("拒绝清理隔离范围之外的目录。");
-            Directory.Delete(full, true);
+            if (!DirectoryNeeded()) Directory.Delete(full, true);
         }
+    }
+
+    private bool DirectoryNeeded()
+    {
+        foreach (var (active, reason) in directoryRetainers)
+        {
+            Exception? queryFailure = null;
+            bool needed;
+            try { needed = active(); }
+            catch (Exception error) { needed = true; queryFailure = error; }
+            if (!needed) continue;
+            var detail = $"检查资源尚未确认释放，保留隔离现场：{DirectoryPath}；{reason}"
+                + (queryFailure == null ? "" : $"；状态查询失败，按未知处理：{queryFailure}");
+            try { Console.Error.WriteLine(detail); }
+            catch (Exception diagnostic) { Debug.WriteLine(new AggregateException(detail, diagnostic)); }
+            return true;
+        }
+        return false;
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);

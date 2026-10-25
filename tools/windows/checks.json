@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
-  "helpers": ["selection-target", "open-target", "instance", "instance-result", "backdrop-target"],
+  "helpers": ["selection-target", "open-target", "instance", "instance-result", "backdrop-target", "directory-retention-target"],
   "checks": [
+    { "name": "desktop-directory-retention", "arguments": ["--desktop-directory-retention-check"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
+    { "name": "desktop-directory-retention-unknown", "arguments": ["--desktop-directory-retention-check", "--unknown"], "suites": ["gestures"], "interactive": false, "changesSystem": false },
     { "name": "transparent-input", "arguments": ["--transparent-input-check"], "suites": ["transparent-input", "native-host"], "interactive": true, "changesSystem": false },
     { "name": "transparent-input-frosted", "arguments": ["--transparent-input-check", "--frosted"], "suites": ["transparent-input"], "interactive": true, "changesSystem": false },
     { "name": "transparent-input-external", "arguments": ["--transparent-input-check", "--external-background"], "suites": ["transparent-input"], "interactive": true, "changesSystem": false },

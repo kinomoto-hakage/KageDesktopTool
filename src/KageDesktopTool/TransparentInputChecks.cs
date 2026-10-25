@@ -27,6 +27,8 @@ internal static class TransparentInputChecks
         Window? background = null;
         Process? backdropProcess = null;
         var backdropStarted = false;
+        var backdropStartRequested = false;
+        var backdropExitConfirmed = false;
         DesktopBackdropCheckTarget.Command? backdropCommand = null;
         var backdropCommandPath = Path.Combine(session.DirectoryPath, "backdrop-command.json");
         var backdropStatusPath = Path.Combine(session.DirectoryPath, "backdrop-status.json");
@@ -64,7 +66,15 @@ internal static class TransparentInputChecks
                         { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--backdrop-target-check", backdropCommandPath } } };
                     // 先登记，启动或等待失败也走同一有身份的关闭／退出核验。
                     session.Defer(RestoreBackdropAsync);
-                    if (!backdropProcess.Start()) throw new IOException("独立后方窗口进程没有启动。");
+                    session.KeepDirectoryWhile(() => backdropStartRequested && !backdropExitConfirmed,
+                        "独立后方窗口未确认退出，关闭命令仍可能被使用");
+                    SaveBackdropState("Starting");
+                    backdropStartRequested = true;
+                    if (!backdropProcess.Start())
+                    {
+                        backdropExitConfirmed = true;
+                        throw new IOException("独立后方窗口进程没有启动。");
+                    }
                     backdropStarted = true;
                     SaveBackdropState("Started");
                     await DesktopCheckSession.WaitAsync(() => File.Exists(backdropStatusPath) || backdropProcess.HasExited,
@@ -222,19 +232,31 @@ internal static class TransparentInputChecks
         {
             var path = Path.Combine(evidence, "独立背景恢复.json");
             File.WriteAllText(path + ".tmp", System.Text.Json.JsonSerializer.Serialize(new { phase, token = backdropCommand!.Token,
-                processId = backdropProcess!.Id, processStarted = backdropProcess.StartTime.ToUniversalTime().ToString("o"),
-                executable = Environment.ProcessPath, commandPath = backdropCommandPath }));
+                processId = backdropStarted ? backdropProcess!.Id : (int?)null,
+                processStarted = backdropStarted ? backdropProcess!.StartTime.ToUniversalTime().ToString("o") : null,
+                executable = Environment.ProcessPath, commandPath = backdropCommandPath,
+                startRequested = backdropStartRequested, exitConfirmed = backdropExitConfirmed }));
             File.Move(path + ".tmp", path, true);
         }
         async Task RestoreBackdropAsync()
         {
             if (backdropProcess == null) return;
-            if (!backdropStarted) { backdropProcess.Dispose(); return; }
+            if (!backdropStarted)
+            {
+                if (backdropStartRequested && !backdropExitConfirmed)
+                {
+                    try { SaveBackdropState("NeedsAttention"); }
+                    catch (Exception diagnostic) { errors.Add(diagnostic); }
+                    throw new InvalidOperationException("独立背景进程的启动结果未知，保留命令和隔离目录。");
+                }
+                backdropProcess.Dispose(); return;
+            }
             try
             {
                 if (!backdropProcess.HasExited) WriteBackdrop("close");
                 if (!await Task.Run(() => backdropProcess.WaitForExit(5000)))
                     throw new InvalidOperationException("独立背景进程未退出；保留身份和现场，禁止继续检查。");
+                backdropExitConfirmed = true;
                 var childExit = backdropProcess.ExitCode;
                 var failurePath = Path.Combine(session.DirectoryPath, "backdrop-error.txt");
                 if (File.Exists(failurePath)) File.Copy(failurePath, Path.Combine(evidence, "独立背景错误.txt"), true);
@@ -247,7 +269,7 @@ internal static class TransparentInputChecks
                 catch (Exception diagnostic) { errors.Add(diagnostic); }
                 throw;
             }
-            finally { if (backdropProcess.HasExited) backdropProcess.Dispose(); }
+            finally { if (backdropExitConfirmed) backdropProcess.Dispose(); }
         }
     }
 

@@ -241,23 +241,33 @@ internal static class FrostedGeometryChecks
         {
             try
             {
+                // 固定范围的采样资源在整个场景内复用，避免每帧约 2 MB 的 LOH 分配。
+                // 仍记录实际采样间隔与保存耗时；资源复用不等于已保证连续无漏帧。
+                using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+                using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+                var sampleRectangle = new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height);
+                var initial = bitmap.LockBits(sampleRectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                var bytes = new byte[initial.Stride * bounds.Height];
+                bitmap.UnlockBits(initial);
+                var columnLight = new int[bounds.Width];
                 while (running)
                 {
                     var start = clock.Elapsed.TotalMilliseconds;
                     WindowsDesktop.GetWindowRect(foreground, out var frontBefore); WindowsDesktop.GetWindowRect(background, out var backBefore);
-                    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-                    using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                    graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                    graphics.Flush();
                     var captured = clock.Elapsed.TotalMilliseconds;
                     WindowsDesktop.GetWindowRect(foreground, out var frontAfter); WindowsDesktop.GetWindowRect(background, out var backAfter);
-                    var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                    var bytes = new byte[data.Stride * bounds.Height]; Marshal.Copy(data.Scan0, bytes, 0, bytes.Length); bitmap.UnlockBits(data);
+                    var data = bitmap.LockBits(sampleRectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    try { Marshal.Copy(data.Scan0, bytes, 0, bytes.Length); }
+                    finally { bitmap.UnlockBits(data); }
                     var light = 0; var total = 0; var maxRow = 0d;
                     var localLight = 0; var localTotal = 0; var localRowPeak = 0d;
                     var innerLeft = Math.Clamp(frontBefore.Left - bounds.Left + 4, 0, bounds.Width);
                     var innerRight = Math.Clamp(frontBefore.Right - bounds.Left - 4, innerLeft, bounds.Width);
                     var innerTop = Math.Clamp(frontBefore.Top - bounds.Top + 4, 0, bounds.Height);
                     var innerBottom = Math.Clamp(frontBefore.Bottom - bounds.Top - 4, innerTop, bounds.Height);
-                    var columnLight = new int[bounds.Width];
+                    Array.Clear(columnLight);
                     var left = Math.Clamp(frontBefore.Left - bounds.Left + (frontBefore.Right - frontBefore.Left) / 3, 0, bounds.Width);
                     var right = Math.Clamp(frontBefore.Right - bounds.Left - (frontBefore.Right - frontBefore.Left) / 3, left, bounds.Width);
                     for (var y = 0; y < bounds.Height; y++)

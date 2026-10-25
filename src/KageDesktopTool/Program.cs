@@ -12,6 +12,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--desktop-directory-retention-check")) return DesktopCheckDirectoryChecks.Run(args.Contains("--unknown"));
+        if (args.Length == 2 && args[0] == "--directory-retention-target-check") return DesktopCheckDirectoryChecks.Target(args[1]);
         if (args.Contains("--transparent-input-check")) return TransparentInputChecks.Run(args.Contains("--frosted"), args.Contains("--failures"), args.Contains("--external-background"));
         if (args.Length == 2 && args[0] == "--backdrop-target-check") return DesktopBackdropCheckTarget.Run(args[1]);
         if (args.Contains("--transparent-ole-check")) return FileMoveChecks.Run(transparent: true);
