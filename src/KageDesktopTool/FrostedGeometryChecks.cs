@@ -260,7 +260,7 @@ internal static class FrostedGeometryChecks
             yield return new("tint", true, opacity, strength, HeaderPosition.Bottom, operation, 4);
     }
 
-    // 只观察真实消息和布局状态；Rendering 是提交前时线，不是呈现完成屏障。
+    // 只观察真实消息和布局状态；不订阅会持续调度渲染的 CompositionTarget.Rendering。
     // 内存记录在场景结束后写入，避免诊断文件 I/O 占用真实拖动的 UI 线程。
     private sealed class LayoutTrace : IDisposable
     {
@@ -278,18 +278,39 @@ internal static class FrostedGeometryChecks
             source = HwndSource.FromHwnd(header.Handle) ?? throw new InvalidOperationException("布局诊断没有真实前景源。");
             source.AddHook(Message);
             header.Surface.LayoutUpdated += LayoutUpdated;
-            CompositionTarget.Rendering += Rendering;
             Sample("attached");
         }
 
         private IntPtr Message(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
         {
-            if (message is 0x3 or 0x5 or 0x46 or 0x47) Sample($"native-hook-{message:X}", lp.ToInt64());
+            try
+            {
+                if (message is 0x46 or 0x47)
+                {
+                    var position = Marshal.PtrToStructure<WindowPosition>(lp);
+                    Sample($"native-hook-{message:X}", new
+                    {
+                        window = position.Window.ToInt64(), insertAfter = position.InsertAfter.ToInt64(),
+                        x = position.X, y = position.Y, width = position.Width, height = position.Height, flags = position.Flags
+                    });
+                }
+                else if (message == 0x5)
+                    Sample("native-hook-5", new { sizeCode = wp.ToInt64(), width = (int)(lp.ToInt64() & 0xffff), height = (int)((lp.ToInt64() >> 16) & 0xffff) });
+                else if (message == 0x3)
+                    Sample("native-hook-3", new { x = (short)(lp.ToInt64() & 0xffff), y = (short)((lp.ToInt64() >> 16) & 0xffff) });
+            }
+            catch (Exception error) { errors.Add(error); }
             return IntPtr.Zero;
         }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPosition
+        {
+            internal IntPtr Window, InsertAfter;
+            internal int X, Y, Width, Height;
+            internal uint Flags;
+        }
         private void LayoutUpdated(object? sender, EventArgs args) => Sample("LayoutUpdated");
-        private void Rendering(object? sender, EventArgs args) => Sample("Rendering-before-present");
-        private void Sample(string stage, long messageData = 0)
+        private void Sample(string stage, object? messageData = null)
         {
             try
             {
@@ -306,6 +327,8 @@ internal static class FrostedGeometryChecks
                     actualVisualClip = Bounds(VisualTreeHelper.GetClip(surface)?.Bounds),
                     childSize = (surface.Child as FrameworkElement)?.RenderSize,
                     contentsSize = header.Contents.RenderSize, contentsVisible = header.Contents.IsVisible,
+                    windowSize = new { width = header.Width, height = header.Height, actualWidth = header.ActualWidth, actualHeight = header.ActualHeight },
+                    foregroundRenderMode = source.CompositionTarget?.RenderMode.ToString(),
                     dpiScale = VisualTreeHelper.GetDpi(header).DpiScaleX,
                     layoutScaleX = surface.LayoutTransform.Value.M11, layoutScaleY = surface.LayoutTransform.Value.M22,
                     foregroundValid = frontValid, foreground = NativeBounds(front),
@@ -325,11 +348,10 @@ internal static class FrostedGeometryChecks
             if (disposed) return;
             disposed = true;
             header.Surface.LayoutUpdated -= LayoutUpdated;
-            CompositionTarget.Rendering -= Rendering;
             Attempt(() => source.RemoveHook(Message));
             Attempt(() => File.WriteAllText(path, JsonSerializer.Serialize(new
             {
-                scope = "真实前景消息、布局与渲染前观察；不能据此声明 compositor 已呈现",
+                scope = "真实前景消息与布局观察；不订阅Rendering，不能据此声明 compositor 已呈现",
                 qpcFrequency = Stopwatch.Frequency, samples, errors = errors.Select(e => e.ToString()).ToArray()
             }, JsonOptions)));
             if (errors.Count != 0) throw new AggregateException("布局时线诊断失败。", errors);
