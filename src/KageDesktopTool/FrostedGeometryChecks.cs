@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -114,46 +115,57 @@ internal static class FrostedGeometryChecks
                     handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
                     if (fixtureKind == 2) handles.Add(runtime.Headers[neighbor.Id].Handle);
                     File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
-                    using var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
-                    capture.Start(); await Task.Delay(100);
-                    for (var round = 0; round < scene.Rounds; round++)
+                    var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
+                    var sceneErrors = new List<Exception>();
+                    try
                     {
-                        capture.Mark($"round-{round}-start");
-                        if (scene.Operation == "toggle")
+                        capture.Start(); await capture.Ready; await Task.Delay(100);
+                        for (var round = 0; round < scene.Rounds; round++)
                         {
-                            // 一轮包含折叠与展开，不能将单向点击数误记为轮数。
-                            for (var direction = 0; direction < 2; direction++)
+                            capture.Mark($"round-{round}-start");
+                            if (scene.Operation == "toggle")
                             {
-                                var expanded = header.Record.Expanded;
-                                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
-                                await DesktopCheckSession.WaitAsync(() => header.Record.Expanded != expanded && !runtime.Interacting,
-                                    "真实展开／折叠未发生", 30, 20);
-                                await Task.Delay(45);
+                                // 一轮包含折叠与展开，不能将单向点击数误记为轮数。
+                                for (var direction = 0; direction < 2; direction++)
+                                {
+                                    var expanded = header.Record.Expanded;
+                                    await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
+                                    await DesktopCheckSession.WaitAsync(() => header.Record.Expanded != expanded && !runtime.Interacting,
+                                        "真实展开／折叠未发生", 30, 20);
+                                    await Task.Delay(45);
+                                }
                             }
-                        }
-                        else
-                        {
-                            var before = header.Record;
-                            var thumb = scene.Operation == "divider" ? header.HeaderDivider : header.ResizeGrip;
-                            var delta = scene.Operation == "divider"
-                                ? scene.Direction switch { HeaderPosition.Top => new Vector(0, 22), HeaderPosition.Bottom => new Vector(0, -22),
-                                    HeaderPosition.Left => new Vector(38, 0), _ => new Vector(-38, 0) }
-                                : new Vector(scene.Direction == HeaderPosition.Right ? -70 : 70, scene.Direction == HeaderPosition.Bottom ? -45 : 45);
-                            delta *= area.Scale;
-                            await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
+                            else
                             {
-                                await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实按下未启动尺寸交互", 20, 20);
-                                // 持有期间往返，覆盖扩大、缩小及反向；不以分别松手代替连续预览。
-                                for (var step = 1; step <= 10; step++) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
-                                Require(header.Record != before, "真实拖动未产生尺寸预览");
-                                capture.Mark($"round-{round}-reverse");
-                                for (var step = 9; step >= 0; step--) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
-                            });
-                            await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "尺寸交互未结束", 30, 20);
+                                var before = header.Record;
+                                var thumb = scene.Operation == "divider" ? header.HeaderDivider : header.ResizeGrip;
+                                var delta = scene.Operation == "divider"
+                                    ? scene.Direction switch { HeaderPosition.Top => new Vector(0, 22), HeaderPosition.Bottom => new Vector(0, -22),
+                                        HeaderPosition.Left => new Vector(38, 0), _ => new Vector(-38, 0) }
+                                    : new Vector(scene.Direction == HeaderPosition.Right ? -70 : 70, scene.Direction == HeaderPosition.Bottom ? -45 : 45);
+                                delta *= area.Scale;
+                                await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
+                                {
+                                    await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实按下未启动尺寸交互", 20, 20);
+                                    // 持有期间往返，覆盖扩大、缩小及反向；不以分别松手代替连续预览。
+                                    for (var step = 1; step <= 10; step++) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
+                                    Require(header.Record != before, "真实拖动未产生尺寸预览");
+                                    capture.Mark($"round-{round}-reverse");
+                                    for (var step = 9; step >= 0; step--) await hold.MoveAsync(hold.Start + delta * (step / 10d), 12);
+                                });
+                                await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "尺寸交互未结束", 30, 20);
+                            }
+                            capture.Mark($"round-{round}-end"); await Task.Delay(70);
                         }
-                        capture.Mark($"round-{round}-end"); await Task.Delay(70);
+                        await Task.Delay(100);
                     }
-                    await Task.Delay(100); capture.Stop();
+                    catch (Exception error) { sceneErrors.Add(error); }
+                    finally
+                    {
+                        try { await capture.DisposeAsync(); }
+                        catch (Exception error) { sceneErrors.Add(error); }
+                    }
+                    if (sceneErrors.Count != 0) throw new AggregateException("场景操作或连续物理采样失败。", sceneErrors);
                     if (fixtureKind != 0) Require(File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }) && File.Exists(shortcut), "内容与快捷方式保持完整");
                     if (fixtureKind == 2)
                     {
@@ -232,126 +244,294 @@ internal static class FrostedGeometryChecks
     }
 
     // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
-    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background, bool material) : IDisposable
+    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background, bool material) : IAsyncDisposable
     {
+        internal const int BufferCapacity = 64;
+        private sealed record CapturedFrame
+        {
+            internal required byte[] Pixels { get; init; }
+            internal int Number { get; init; }
+            internal double Start { get; init; }
+            internal double Captured { get; init; }
+            internal double CaptureGcPause { get; init; }
+            internal long QpcStart { get; init; }
+            internal long QpcCaptured { get; init; }
+            internal WindowsDesktop.RECT FrontBefore { get; init; }
+            internal WindowsDesktop.RECT BackBefore { get; init; }
+            internal WindowsDesktop.RECT FrontAfter { get; init; }
+            internal WindowsDesktop.RECT BackAfter { get; init; }
+            internal bool Complete { get; init; }
+        }
+
         private readonly string directory = Path.Combine(evidence, name);
-        private readonly List<string> rows = new(), marks = new();
+        private readonly List<string> marks = new();
         private readonly List<double> intervals = new();
-        private Thread? worker; private volatile bool running; private Exception? error;
-        private int count, suspects, coverageFailures; private double previous, peakScore = -1; private string? peakPath;
+        private readonly List<Exception> captureErrors = new();
+        private readonly object errorGate = new();
+        private readonly TaskCompletionSource<bool> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> writerReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Thread? worker, writer;
+        private BlockingCollection<byte[]>? buffers;
+        private BlockingCollection<CapturedFrame>? pending;
+        private Task? stopping;
+        private volatile bool running;
+        private int count, savedCount, suspects, coverageFailures, reusedImages, queued, queuePeak, buffersPeak;
+        private bool overflow;
+        private double previous, peakScore = -1;
+        private string? peakPath;
+        internal Task Ready => ready.Task;
+
         internal void Start()
         {
             Directory.CreateDirectory(directory); running = true;
-            worker = new Thread(Loop) { IsBackground = true }; worker.Start();
+            worker = new Thread(Produce) { IsBackground = true }; worker.Start();
         }
-        internal void Mark(string text) => marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text},{Stopwatch.GetTimestamp()}"));
-        private void Loop()
+        internal void Mark(string text)
+        {
+            lock (errorGate)
+                if (captureErrors.Count != 0) throw new AggregateException("连续物理采样已失败，停止后续场景操作。", captureErrors);
+            marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text},{Stopwatch.GetTimestamp()}"));
+        }
+
+        private void Produce()
         {
             try
             {
-                // 固定范围的采样资源在整个场景内复用，避免每帧约 2 MB 的 LOH 分配。
-                // 仍记录实际采样间隔与保存耗时；资源复用不等于已保证连续无漏帧。
                 using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
                 using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-                var sampleRectangle = new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height);
-                var initial = bitmap.LockBits(sampleRectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                var bytes = new byte[initial.Stride * bounds.Height];
+                var rectangle = new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height);
+                var initial = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                var stride = initial.Stride;
                 bitmap.UnlockBits(initial);
-                var columnLight = new int[bounds.Width];
+                Require(stride > 0, "物理采样像素步长无效");
+                var free = buffers = new BlockingCollection<byte[]>(BufferCapacity);
+                var queue = pending = new BlockingCollection<CapturedFrame>(BufferCapacity);
+                for (var index = 0; index < BufferCapacity; index++) free.Add(new byte[checked(stride * bounds.Height)]);
+                writer = new Thread(() => Consume(queue, free, stride)) { IsBackground = true }; writer.Start();
+                writerReady.Task.GetAwaiter().GetResult();
                 while (running)
                 {
-                    var start = clock.Elapsed.TotalMilliseconds;
-                    var qpcStart = Stopwatch.GetTimestamp();
-                    var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
-                    var gen0Before = GC.CollectionCount(0); var gen1Before = GC.CollectionCount(1); var gen2Before = GC.CollectionCount(2);
-                    var frontValidBefore = WindowsDesktop.GetWindowRect(foreground, out var frontBefore);
-                    var backValidBefore = WindowsDesktop.GetWindowRect(background, out var backBefore) || background == IntPtr.Zero;
-                    graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
-                    graphics.Flush();
-                    var captured = clock.Elapsed.TotalMilliseconds;
-                    var qpcCaptured = Stopwatch.GetTimestamp();
-                    var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
-                    var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
-                    // 材质前景受 parent 裁切，实际可见外框由背景 HWND 限制；普通前景与输入层均在包络内。
-                    var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
-                        && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
-                            : Inside(frontBefore) && Inside(frontAfter)
-                                && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
-                    if (!complete) coverageFailures++;
-                    var data = bitmap.LockBits(sampleRectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                    try { Marshal.Copy(data.Scan0, bytes, 0, bytes.Length); }
-                    finally { bitmap.UnlockBits(data); }
-                    var light = 0; var total = 0; var maxRow = 0d;
-                    var localLight = 0; var localTotal = 0; var localRowPeak = 0d;
-                    var innerLeft = Math.Clamp(frontBefore.Left - bounds.Left + 4, 0, bounds.Width);
-                    var innerRight = Math.Clamp(frontBefore.Right - bounds.Left - 4, innerLeft, bounds.Width);
-                    var innerTop = Math.Clamp(frontBefore.Top - bounds.Top + 4, 0, bounds.Height);
-                    var innerBottom = Math.Clamp(frontBefore.Bottom - bounds.Top - 4, innerTop, bounds.Height);
-                    Array.Clear(columnLight);
-                    var left = Math.Clamp(frontBefore.Left - bounds.Left + (frontBefore.Right - frontBefore.Left) / 3, 0, bounds.Width);
-                    var right = Math.Clamp(frontBefore.Right - bounds.Left - (frontBefore.Right - frontBefore.Left) / 3, left, bounds.Width);
-                    for (var y = 0; y < bounds.Height; y++)
+                    if (!free.TryTake(out var pixels))
                     {
-                        var row = 0; var rowTotal = 0;
-                        for (var x = left; x < right; x += 2)
-                        {
-                            var i = y * data.Stride + x * 4; total++; rowTotal++;
-                            if (bytes[i] > 120 && bytes[i + 1] > 110 && bytes[i + 2] > 100) { light++; row++; }
-                        }
-                        maxRow = Math.Max(maxRow, rowTotal == 0 ? 0 : row / (double)rowTotal);
-                        if (y >= innerTop && y < innerBottom)
-                        {
-                            var rowLight = 0; var rowCount = 0;
-                            for (var x = innerLeft; x < innerRight; x += 2)
-                            {
-                                var i = y * data.Stride + x * 4; localTotal++; rowCount++;
-                                if (bytes[i] > 150 && bytes[i + 1] > 140 && bytes[i + 2] > 130)
-                                { localLight++; rowLight++; columnLight[x]++; }
-                            }
-                            localRowPeak = Math.Max(localRowPeak, rowCount == 0 ? 0 : rowLight / (double)rowCount);
-                        }
+                        overflow = true;
+                        throw new IOException("物理采样的有界缓冲已用尽，保留现有图像并停止验收。");
                     }
-                    var ratio = total == 0 ? 0 : light / (double)total;
-                    // 全宽局部面积补充中央采样，覆盖名称／按钮两侧白块；逐行峰值覆盖窄横条。
-                    // 不改变旧面积阈值，不以任何一项为零替代实际图像复核。
-                    var localRatio = localTotal == 0 ? 0 : localLight / (double)localTotal;
-                    var columnPeak = innerBottom == innerTop ? 0 : columnLight.Max() / (double)(innerBottom - innerTop);
-                    var suspect = ratio > .12 || localRatio > .15 || localRowPeak > .7 || columnPeak > .7;
-                    if (suspect) suspects++;
-                    var path = Path.Combine(directory, count.ToString("D6", CultureInfo.InvariantCulture) + ".png");
-                    var analyzed = clock.Elapsed.TotalMilliseconds;
-                    bitmap.Save(path, ImageFormat.Png);
-                    var saved = clock.Elapsed.TotalMilliseconds;
-                    var qpcSaved = Stopwatch.GetTimestamp();
-                    var gcPause = GC.GetTotalPauseDuration().TotalMilliseconds - pauseBefore;
-                    var score = ratio + localRatio + localRowPeak + columnPeak;
-                    if (score > peakScore) { peakScore = score; peakPath = path; }
-                    if (count > 0) intervals.Add(start - previous); previous = start;
-                    rows.Add(FormattableString.Invariant($"{count},{start:F3},{captured:F3},{saved:F3},{Rect(frontBefore)},{Rect(backBefore)},{Rect(frontAfter)},{Rect(backAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect},{complete},{analyzed:F3},{gcPause:F3},{GC.CollectionCount(0)-gen0Before},{GC.CollectionCount(1)-gen1Before},{GC.CollectionCount(2)-gen2Before},{qpcStart},{qpcCaptured},{qpcSaved}"));
-                    count++; Thread.Sleep(1);
+                    buffersPeak = Math.Max(buffersPeak, BufferCapacity - free.Count);
+                    var enqueued = false;
+                    try
+                    {
+                        var start = clock.Elapsed.TotalMilliseconds;
+                        var qpcStart = Stopwatch.GetTimestamp();
+                        var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
+                        var frontValidBefore = WindowsDesktop.GetWindowRect(foreground, out var frontBefore);
+                        var backValidBefore = WindowsDesktop.GetWindowRect(background, out var backBefore) || background == IntPtr.Zero;
+                        graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                        graphics.Flush();
+                        var captured = clock.Elapsed.TotalMilliseconds;
+                        var qpcCaptured = Stopwatch.GetTimestamp();
+                        var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
+                        var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
+                        var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
+                            && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
+                                : Inside(frontBefore) && Inside(frontAfter)
+                                    && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
+                        if (!complete) coverageFailures++;
+                        var data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                        try
+                        {
+                            Require(data.Stride == stride, "采样像素步长改变");
+                            Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+                        }
+                        finally { bitmap.UnlockBits(data); }
+                        var sample = new CapturedFrame { Pixels = pixels, Number = count,
+                            Start = start, Captured = captured, QpcStart = qpcStart, QpcCaptured = qpcCaptured,
+                            CaptureGcPause = GC.GetTotalPauseDuration().TotalMilliseconds - pauseBefore,
+                            FrontBefore = frontBefore, BackBefore = backBefore, FrontAfter = frontAfter, BackAfter = backAfter,
+                            Complete = complete };
+                        var depth = Interlocked.Increment(ref queued);
+                        if (!queue.TryAdd(sample))
+                        {
+                            Interlocked.Decrement(ref queued);
+                            throw new IOException("采样图像队列未接收完整帧。");
+                        }
+                        queuePeak = Math.Max(queuePeak, depth);
+                        enqueued = true;
+                        if (count > 0) intervals.Add(start - previous);
+                        previous = start; count++;
+                        // 第一帧已取得并交给保存线程后，场景才开始发送真实手势。
+                        ready.TrySetResult(true);
+                    }
+                    finally { if (!enqueued) ReturnBuffer(free, pixels); }
+                    Thread.Sleep(1);
                 }
             }
-            catch (Exception caught) { error = caught; }
+            catch (Exception error) { Fail(error); }
+            finally
+            {
+                try { pending?.CompleteAdding(); }
+                catch (Exception error) { Fail(error); }
+                try { writer?.Join(); }
+                catch (Exception error) { Fail(error); }
+            }
         }
-        internal void Stop()
+
+        private void Consume(BlockingCollection<CapturedFrame> queue, BlockingCollection<byte[]> free, int stride)
         {
-            running = false; worker?.Join(); worker = null;
-            File.WriteAllLines(Path.Combine(directory, "frames.csv"), new[] { "frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected,coverageComplete,analyzedMs,gcPauseMs,gen0Collections,gen1Collections,gen2Collections,qpcStart,qpcCaptured,qpcSaved" }.Concat(rows));
-            File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action,qpc" }.Concat(marks));
-            if (peakPath != null) File.Copy(peakPath, Path.Combine(directory, "peak.png"), true);
-            if (error != null) throw new IOException("连续物理屏幕采样失败", error);
-            Require(count > 1, "物理屏幕采样不足");
-            Require(coverageFailures == 0, "原生窗口或固定包络覆盖不完整，保留全部帧并停止验收");
+            try
+            {
+                using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+                using var encoded = new MemoryStream(checked(stride * bounds.Height + 65536));
+                var lastPixels = new byte[checked(stride * bounds.Height)];
+                var columnLight = new int[bounds.Width];
+                var rectangle = new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height);
+                using var csv = new StreamWriter(Path.Combine(directory, "frames.csv"), false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+                csv.WriteLine("frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected,coverageComplete,analyzedMs,gcPauseMs,gen0Collections,gen1Collections,gen2Collections,qpcStart,qpcCaptured,qpcSaved,consumeStartMs,encodedMs,captureGcPauseMs,imageReusedFromFrame");
+                string? lastPath = null;
+                var lastImageFrame = -1;
+                writerReady.TrySetResult(true);
+                foreach (var frame in queue.GetConsumingEnumerable())
+                {
+                    Interlocked.Decrement(ref queued);
+                    try
+                    {
+                        var consumeStart = clock.Elapsed.TotalMilliseconds;
+                        var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
+                        var gen0Before = GC.CollectionCount(0); var gen1Before = GC.CollectionCount(1); var gen2Before = GC.CollectionCount(2);
+                        var bytes = frame.Pixels;
+                        var frontBefore = frame.FrontBefore;
+                        var light = 0; var total = 0; var maxRow = 0d;
+                        var localLight = 0; var localTotal = 0; var localRowPeak = 0d;
+                        var innerLeft = Math.Clamp(frontBefore.Left - bounds.Left + 4, 0, bounds.Width);
+                        var innerRight = Math.Clamp(frontBefore.Right - bounds.Left - 4, innerLeft, bounds.Width);
+                        var innerTop = Math.Clamp(frontBefore.Top - bounds.Top + 4, 0, bounds.Height);
+                        var innerBottom = Math.Clamp(frontBefore.Bottom - bounds.Top - 4, innerTop, bounds.Height);
+                        Array.Clear(columnLight);
+                        var left = Math.Clamp(frontBefore.Left - bounds.Left + (frontBefore.Right - frontBefore.Left) / 3, 0, bounds.Width);
+                        var right = Math.Clamp(frontBefore.Right - bounds.Left - (frontBefore.Right - frontBefore.Left) / 3, left, bounds.Width);
+                        for (var y = 0; y < bounds.Height; y++)
+                        {
+                            var row = 0; var rowTotal = 0;
+                            for (var x = left; x < right; x += 2)
+                            {
+                                var i = y * stride + x * 4; total++; rowTotal++;
+                                if (bytes[i] > 120 && bytes[i + 1] > 110 && bytes[i + 2] > 100) { light++; row++; }
+                            }
+                            maxRow = Math.Max(maxRow, rowTotal == 0 ? 0 : row / (double)rowTotal);
+                            if (y >= innerTop && y < innerBottom)
+                            {
+                                var rowLight = 0; var rowCount = 0;
+                                for (var x = innerLeft; x < innerRight; x += 2)
+                                {
+                                    var i = y * stride + x * 4; localTotal++; rowCount++;
+                                    if (bytes[i] > 150 && bytes[i + 1] > 140 && bytes[i + 2] > 130)
+                                    { localLight++; rowLight++; columnLight[x]++; }
+                                }
+                                localRowPeak = Math.Max(localRowPeak, rowCount == 0 ? 0 : rowLight / (double)rowCount);
+                            }
+                        }
+                        var ratio = total == 0 ? 0 : light / (double)total;
+                        var localRatio = localTotal == 0 ? 0 : localLight / (double)localTotal;
+                        var columnPeak = innerBottom == innerTop ? 0 : columnLight.Max() / (double)(innerBottom - innerTop);
+                        var suspect = ratio > .12 || localRatio > .15 || localRowPeak > .7 || columnPeak > .7;
+                        if (suspect) suspects++;
+                        var path = Path.Combine(directory, frame.Number.ToString("D6", CultureInfo.InvariantCulture) + ".png");
+                        var analyzed = clock.Elapsed.TotalMilliseconds;
+                        var reusedFrom = -1;
+                        double encodedAt;
+                        if (lastPath != null && bytes.AsSpan().SequenceEqual(lastPixels))
+                        {
+                            encodedAt = clock.Elapsed.TotalMilliseconds;
+                            File.Copy(lastPath, path);
+                            reusedFrom = lastImageFrame; reusedImages++;
+                        }
+                        else
+                        {
+                            var data = bitmap.LockBits(rectangle, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                            try
+                            {
+                                Require(data.Stride == stride, "保存像素步长改变");
+                                Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+                            }
+                            finally { bitmap.UnlockBits(data); }
+                            encoded.SetLength(0); encoded.Position = 0;
+                            bitmap.Save(encoded, ImageFormat.Png);
+                            encodedAt = clock.Elapsed.TotalMilliseconds;
+                            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                                stream.Write(encoded.GetBuffer(), 0, checked((int)encoded.Length));
+                            Buffer.BlockCopy(bytes, 0, lastPixels, 0, bytes.Length);
+                            lastPath = path; lastImageFrame = frame.Number;
+                        }
+                        var saved = clock.Elapsed.TotalMilliseconds;
+                        var qpcSaved = Stopwatch.GetTimestamp();
+                        var gcPause = GC.GetTotalPauseDuration().TotalMilliseconds - pauseBefore;
+                        var score = ratio + localRatio + localRowPeak + columnPeak;
+                        if (score > peakScore) { peakScore = score; peakPath = path; }
+                        savedCount++;
+                        csv.WriteLine(FormattableString.Invariant($"{frame.Number},{frame.Start:F3},{frame.Captured:F3},{saved:F3},{Rect(frame.FrontBefore)},{Rect(frame.BackBefore)},{Rect(frame.FrontAfter)},{Rect(frame.BackAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect},{frame.Complete},{analyzed:F3},{gcPause:F3},{GC.CollectionCount(0)-gen0Before},{GC.CollectionCount(1)-gen1Before},{GC.CollectionCount(2)-gen2Before},{frame.QpcStart},{frame.QpcCaptured},{qpcSaved},{consumeStart:F3},{encodedAt:F3},{frame.CaptureGcPause:F3},{reusedFrom}"));
+                    }
+                    catch (Exception error)
+                    {
+                        Fail(new IOException($"物理帧 {frame.Number} 分析或保存失败。", error));
+                        try
+                        {
+                            // PNG 或统计写入失败时仍尝试保留本帧原始像素，不能归还缓冲后静默丢弃。
+                            File.WriteAllBytes(Path.Combine(directory, frame.Number.ToString("D6", CultureInfo.InvariantCulture) + ".bgra"), frame.Pixels);
+                            File.AppendAllText(Path.Combine(directory, "failed-frames.csv"),
+                                FormattableString.Invariant($"{frame.Number},{frame.Start:F3},{frame.Captured:F3},{frame.QpcStart},{frame.QpcCaptured},{frame.Complete},{Rect(frame.FrontBefore)},{Rect(frame.BackBefore)},{Rect(frame.FrontAfter)},{Rect(frame.BackAfter)}\n"));
+                        }
+                        catch (Exception diagnostic) { Fail(diagnostic); }
+                    }
+                    finally { ReturnBuffer(free, frame.Pixels); }
+                }
+            }
+            catch (Exception error) { Fail(error); }
         }
-        internal object Summary() => new { scenario = name, samples = count, suspectedFrames = suspects, coverageFailures,
+
+        private void Fail(Exception error)
+        {
+            lock (errorGate) captureErrors.Add(error);
+            running = false;
+            ready.TrySetException(error); writerReady.TrySetException(error);
+        }
+
+        private void ReturnBuffer(BlockingCollection<byte[]> free, byte[] pixels)
+        {
+            if (!free.TryAdd(pixels)) Fail(new InvalidOperationException("采样缓冲归还失败，缓冲所有权不一致。"));
+        }
+
+        internal Task StopAsync() => stopping ??= StopCoreAsync();
+        private async Task StopCoreAsync()
+        {
+            running = false;
+            if (worker != null) await Task.Run(worker.Join);
+            worker = null; writer = null;
+            Attempt(() => { buffers?.Dispose(); pending?.Dispose(); }); buffers = null; pending = null;
+            Attempt(() => File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action,qpc" }.Concat(marks)));
+            if (peakPath != null) Attempt(() => File.Copy(peakPath, Path.Combine(directory, "peak.png"), true));
+            Attempt(() => File.WriteAllText(Path.Combine(directory, "capture-summary.json"), JsonSerializer.Serialize(Summary(), JsonOptions)));
+            if (captureErrors.Count != 0)
+                Attempt(() => File.WriteAllText(Path.Combine(directory, "capture-errors.txt"), new AggregateException(captureErrors).ToString()));
+            if (captureErrors.Count != 0) throw new AggregateException("连续物理屏幕采样或持久化失败。", captureErrors);
+            Require(count > 1 && savedCount == count, "物理采样不足或有未保存图像");
+            Require(coverageFailures == 0, "原生窗口或固定包络覆盖不完整，保留全部帧并停止验收");
+
+            void Attempt(Action action)
+            {
+                try { action(); }
+                catch (Exception error) { captureErrors.Add(error); }
+            }
+        }
+        internal object Summary() => new { scenario = name, samples = count, savedFrames = savedCount,
+            suspectedFrames = suspects, coverageFailures, bufferCapacity = BufferCapacity, queuePeak, buffersPeak,
+            queueOverflow = overflow, reusedImages, errors = captureErrors.Count, width = bounds.Width, height = bounds.Height,
+            status = captureErrors.Count != 0 || overflow || count <= 1 || savedCount != count || coverageFailures != 0 ? "Failed" : "Captured",
             meanIntervalMs = intervals.Count == 0 ? 0 : intervals.Average(), maxIntervalMs = intervals.Count == 0 ? 0 : intervals.Max(),
             peak = peakPath, visualReview = "pending" };
         private static string Rect(WindowsDesktop.RECT rect) => $"{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top}";
         private bool Inside(WindowsDesktop.RECT rect) => rect.Right > rect.Left && rect.Bottom > rect.Top
             && rect.Left >= bounds.Left && rect.Top >= bounds.Top && rect.Right <= bounds.Right && rect.Bottom <= bounds.Bottom;
-        public void Dispose() { if (worker != null) Stop(); }
+        public ValueTask DisposeAsync() => new(StopAsync());
     }
-
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static void Require(bool condition, string detail) { if (!condition) throw new InvalidOperationException(detail); }
     private sealed class NoStartup : IStartupRegistration
