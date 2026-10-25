@@ -98,7 +98,7 @@ internal static class FrostedCombinedChecks
                 detachFailure = NativeFolderFailures.Inject(retainedNative, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                 key.SetValue("EnableTransparency", 0, RegistryValueKind.DWord); await Task.Run(Broadcast);
                 await Wait(() => !ui.AdvancedEffectsEnabled && runtime.Headers.Values.All(h => !h.FrostedVisible), "真实关闭透明效果后四向全部暂停");
-                Require(retainedNative.Retained && WindowsDesktop.Attached(retainedForeground, retainedBackground)
+                Require(retainedNative.Retained && WindowsDesktop.OwnedPopup(retainedForeground, retainedBackground)
                     && !WindowsDesktop.IsWindowVisible(retainedForeground) && !WindowsDesktop.IsWindowVisible(retainedBackground)
                     && oldBackdrops.Where(h => h != retainedBackground).All(h => !WindowsDesktop.IsWindow(h))
                     && runtime.Headers.Values.Where(h => h.FolderId != previewId).All(h => WindowsDesktop.IsWindowVisible(h.Handle))
@@ -170,7 +170,7 @@ internal static class FrostedCombinedChecks
                 key.SetValue("EnableTransparency", 1, RegistryValueKind.DWord); await Task.Run(Broadcast);
                 await Wait(() => ui.AdvancedEffectsEnabled && runtime.FrostedEnvironment.HighContrast, "真实透明限制解除，高对比仍存在");
                 Require(runtime.Headers.Values.All(h => !h.FrostedVisible), "同时存在的真实限制只解除透明一项时仍暂停");
-                Require(contrastNative.Retained && contrastNative.ActualParent == contrastBackground,
+                Require(contrastNative.Retained && WindowsDesktop.OwnedPopup(runtime.Headers[records[0].Id].Handle, contrastBackground),
                     "真实透明与高对比限制交叠期间，脱离失败仍只保留原背景");
                 await Task.Delay(4000); await Screenshot("02-03-四向高对比稳定暂停.png");
                 detachFailure.Dispose(); detachFailure = null;

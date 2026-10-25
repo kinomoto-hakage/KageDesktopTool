@@ -63,7 +63,7 @@ internal static class FrostedGeometryChecks
                 {
                     bounds = captureBounds, insetX, insetY, scale = area.Scale,
                     qpcFrequency = Stopwatch.Frequency,
-                    scope = "固定包络覆盖四向变化；实际每帧边界另核对，原生child越出parent的部分不当可见范围"
+                    scope = "固定包络覆盖四向变化；材质前后景为独立popup，每帧同时核对两者完整范围"
                 }, JsonOptions));
                 background = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
                     Width = envelopeWidth / area.Scale, Height = envelopeHeight / area.Scale,
@@ -114,7 +114,21 @@ internal static class FrostedGeometryChecks
                     if (record.Frosted) Require(header.FrostedVisible, "真实毛玻璃背景可用");
                     handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
                     if (fixtureKind == 2) handles.Add(runtime.Headers[neighbor.Id].Handle);
-                    File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
+                    File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}；owner={header.NativeHost.ActualOwner}；foregroundStyle={WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64():X}；desktop={WindowsDesktop.GetDesktopWindow()}\n");
+                    var nativeBackground = header.NativeHost.Background;
+                    File.WriteAllText(Path.Combine(evidence, scene.Name + "-hierarchy.json"), JsonSerializer.Serialize(new
+                    {
+                        qpc = Stopwatch.GetTimestamp(), desktop = WindowsDesktop.GetDesktopWindow().ToInt64(),
+                        foreground = header.Handle.ToInt64(), foregroundParent = header.NativeHost.ActualParent.ToInt64(),
+                        foregroundOwner = header.NativeHost.ActualOwner.ToInt64(),
+                        foregroundStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64(),
+                        foregroundExStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -20).ToInt64(),
+                        background = nativeBackground.ToInt64(), backgroundParent = WindowsDesktop.GetAncestor(nativeBackground, 1).ToInt64(),
+                        backgroundOwner = WindowsDesktop.GetWindow(nativeBackground, 4).ToInt64(),
+                        backgroundStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -16).ToInt64(),
+                        backgroundExStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -20).ToInt64(),
+                        backgroundPredecessor = WindowsDesktop.GetWindow(nativeBackground, 3).ToInt64()
+                    }, JsonOptions));
                     var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
                     var sceneErrors = new List<Exception>();
                     try
@@ -332,9 +346,8 @@ internal static class FrostedGeometryChecks
                         var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
                         var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
                         var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
-                            && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
-                                : Inside(frontBefore) && Inside(frontAfter)
-                                    && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
+                            && Inside(frontBefore) && Inside(frontAfter) && (!material || background != IntPtr.Zero)
+                            && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter));
                         if (!complete) coverageFailures++;
                         var data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                         try
