@@ -43,4 +43,6 @@
 
 ## 稳定归档
 
-2026-10-25 按仓库工具完成 `Verified`：主工作区 `.scratch/check-runs/folder-upgrade-15-archive/` 共 7,287 个文件、7 份原运行、4 个独立完整包，逐文件 SHA256、运行对应包及原生进程退出均已核验。日志故障的三次子进程也重新核对为 `Exited`，审计在主工作区 `.scratch/check-runs/folder-upgrade-start/about-probe-exit-audit.json`。人工交付包仍在主工作区，未改动；临时工作树清理安排在不占用后续真实检查的时段，归档阶段以 `archive-index.json` 为准。
+2026-10-25 按仓库工具完成 `Verified`：主工作区 `.scratch/check-runs/folder-upgrade-15-archive/` 共 7,287 个文件、7 份原运行、4 个独立完整包，逐文件 SHA256、运行对应包及原生进程退出均已核验。日志故障的三次子进程也重新核对为 `Exited`，审计在主工作区 `.scratch/check-runs/folder-upgrade-start/about-probe-exit-audit.json`。
+
+随后按工具 `-Resume -Cleanup` 再次核验归档、保存删除前快照，阶段推进至 `Complete`；临时工作树 `.scratch/worktrees/folder-upgrade-15/` 与已完整合入的 `codex/folder-upgrade-15-about` 分支均已移除。主工作区人工包保留，EXE 摘要回读仍为本文记录的 `0CD72E0F…DED4D4`。最终审计在 `.scratch/check-runs/folder-upgrade-start/about-final-cleanup-audit.json`，原始失败状态保持不变。

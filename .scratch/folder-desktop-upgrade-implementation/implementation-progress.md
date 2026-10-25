@@ -68,3 +68,14 @@
 - 同次独立 monitor WGC 原始帧 `000417.png` 确认折叠位置显示旧内容工具栏，`000745.png`／`000747.png` 确认缩放边框缺失。画面合同仍红色，原始 1,272 个证据文件已逐项核对并保存主工作区，详见[独立捕获确认](../../docs/verification/backdrop-monitor-confirmation.md)。
 - 接下来仅尝试一次 WPF 布局准备的最小单变量候选，再冻结新包用相同真实操作及双路捕获验证，不叠加隐藏、冻结、额外 alpha 或输入阻断。尚不进入 144 组或启动票 02。
 - 最小布局候选 `de42d16` 的独立新运行 `20261025T153408-6de898b6` 仍失败于 monitor `000203.png` 的旧工具栏和 `000638.png` 的缺边／文字重影；检查及捕获进程均已退出并恢复。该单变量已独立回撤为 `ea4a72e`，原始完整包、提交及两套采样均保留；下一步验证材质前景的 owner／parent 关系与同批原生定位。
+
+## 15 临时实施工作树清理完成
+
+- 正式检查空档按仓库工具继续 `-Resume -Cleanup`，7,287 个归档文件、7 份运行、4 个包重新核验后推进至 `Complete`，保存删除前快照并安全移除原临时工作树及已合入分支。
+- 主工作区人工包 `.scratch/manual-review/about-15-candidate04-e4e726b/` 保留，EXE SHA256 与原验收一致；最终回读审计为 `.scratch/check-runs/folder-upgrade-start/about-final-cleanup-audit.json`。未清理无关研究工作树，01 实施树继续使用。
+
+## 01 Owned popup 候选的继续检查点
+
+- 稳定候选 `531f4f4`（产品 `cbf6b02`）完整 CI 通过，独立增量审查规范 0／规格 0；完整包保存在主工作区 `.scratch/manual-review/folder-upgrade-01-531f4f4/`。
+- `20261025T203024-fa14b6ff` 的同次 GDI 925 帧和 monitor 1,607 帧均保存并正常退出恢复。本轮 toggle 代表帧未再见旧工具栏，但原始 monitor `001135.png`／`001362.png` 仍有缩放缺边；详见[原始证据与范围](../../docs/verification/backdrop-monitor-confirmation.md)。
+- 当前保留候选，实施下一项圆角布局裁剪的单变量验证；尚未实测 popup 激活后的普通应用遮挡与键盘聚焦，不以初始相邻 Z 序代替。仍不运行最终 144 组，不启动票 02，不关闭票 01。
