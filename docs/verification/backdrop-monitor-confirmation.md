@@ -59,3 +59,19 @@
 原始证据保存在 `.scratch/check-runs/folder-upgrade-start/monitor-de42-raw/`，1,129 个文件逐项回读核对；同目录 `archive-index.json` 保留来源及 SHA256。调度记录为 `monitor-smoke-20261025T153405-9436084c.json`，场景对齐副本和派生图在 `monitor-de42-scene-review/`。
 
 该候选已否定“只处理 dirty layout 就足够”的假设，应独立撤回该改动并保留提交、包和失败画面。下一步按实际 owner／parent 分界验证材质模式的窗口关系及同批定位，不把调用返回、CI 通过或自动零计数作呈现同步证明。
+
+## Owned popup 候选的有限结果
+
+稳定源码 `531f4f4a470edfea38575789267a1dfd1069eea3`（产品改动 `cbf6b02`）将材质前景改为背景拥有的 top-level popup，两者以 HDWP 同批定位；普通透明输入的 Explorer sibling child 路径保留。完整 CI 通过，增量独立审查规范 0／规格 0。
+
+主工作区完整包 `.scratch/manual-review/folder-upgrade-01-531f4f4/` 的 EXE SHA256 `168B2E706D7A39B8E45D356875F8A555449B77A0024261C6249C5CF2997F83AB`，完整包摘要 `5DC3A9FCB85A7DEA81BC356B11B5CF76EC7D02BD963A792C5E9F7FA853149594`，806 项摘要已回读一致。
+
+同次 smoke `20261025T203024-fa14b6ff` 保存 GDI 925 帧（toggle 381／resize 270／divider 274），三个场景平均间隔约 15.6 ms，最大分别为 29.097／31.985／25.297 ms；覆盖失败、overflow 与记录错误均为零。独立 monitor 保存 1,607 帧，取得／保存一致、队列排空、没有本地 dropped 或错误。检查 PID 12624、monitor PID 49860 均正常退出并原生确认 `Exited`，原日志记录窗口、桌面与输入恢复完成。
+
+主代理复核 monitor toggle 的 8 张量化代表帧，本轮未再观察到旧工具栏；这不是全部热点通过。直接打开原始 resize `001135.png`，右侧及下侧边框仍缺失（SHA256 `14ECDC7FF1B6E5DD00A022E71D06B2516A7EC88B1B284B33A89C91F220D71FF7`）；divider `001362.png` 底边仍缺失（SHA256 `68922B7E3256E382FC21CF0466A07DDA94BC5D5E210D12FF91DA378A2EB19FDC`）。因此本候选仍未达到画面合同。
+
+![Owned popup 候选缩小时仍缺边](../../.scratch/check-runs/folder-upgrade-start/monitor-531-raw/001135.png)
+
+`001135` 的合成时刻为 6233778867836（100ns ticks），邻近 GDI 111 查询到原生矩形从 `(160,129,603,443)` 变为 `(160,136,592,436)`；`001362` 时刻 6233817602034，邻近 GDI 45 前后均为 `(160,140,540,432)`。仍需区分 WPF 布局裁剪与旧像素提交，不能仅凭查询时尺寸稳定判定像素正确。原始 `001281.png` 经解码统计为全蓝且不含其他像素，不列为缺边证据；代表图仅用于定位，定性以原图及明确时线为准。
+
+monitor 全部 1,610 个原始文件逐项回读核对后保存主工作区 `.scratch/check-runs/folder-upgrade-start/monitor-531-raw/`，调度记录为 `monitor-smoke-20261025T203007-b76724d6.json`。场景对齐副本及来源 CSV 在 `monitor-531-scene-review/input/`。下一单变量验证将圆角 clip 从 SizeChanged 回调移至布局裁剪阶段；普通应用激活后的层级、完整矩阵及最终同包恢复仍待实测。
