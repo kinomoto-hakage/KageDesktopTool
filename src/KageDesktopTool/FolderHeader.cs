@@ -70,13 +70,6 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
-        // 仅选择本 Folder 前景的 WPF 渲染路径，实时材质背景仍沿原 GPU 管线更新。
-        SourceInitialized += (_, _) =>
-        {
-            var target = HwndSource.FromHwnd(Handle)?.CompositionTarget
-                ?? throw new InvalidOperationException("无法取得 Folder 前景渲染目标。");
-            target.RenderMode = RenderMode.SoftwareOnly;
-        };
         Icon = Runtime.ApplicationIcon;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
