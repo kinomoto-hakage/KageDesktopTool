@@ -97,3 +97,9 @@
 - 仅新增真实层级检查的 `feecb2e` 完整 CI 通过；独立 `native-host-zorder` 运行 `20261026T181028-ce615059` 确认点击 Folder 后覆盖普通窗口。真实选择／文字输入／取消和文件字节检查通过，不能抵销层级失败；PID 30348 已退出并恢复。主代理独立复核原始截图，证据已保存主工作区，见[检查记录](../../docs/verification/backdrop-activation-zorder.md)。
 - 暂不把此失败直接归因于 C 改动：同一工作树将用显式提交、独立包恢复 C 前父子材质路径作相同检查，再恢复候选。中断恢复入口为实施树 `.scratch/check-runs/zorder-baseline-state.json`；必须先查阶段和进程，不把临时基线误认为候选。
 - 并行仓库外 WPF 最小平台程序仅编译准备，尚未运行；它用于区分 native／像素机制，不替代本票真实输入或矩阵验收。
+
+## 激活层级闭环与平台最小对照
+
+- 同一可移植层级检查已完成红→绿→红：C 候选 `181028-ce615059` 失败，C 前父子 `182000-c56ef4f7` 通过，逐字节恢复 C 的 `182539-9dcc89b6` 再失败。当前源码 `c8573b6` 干净，状态 `CandidateRestored`；[完整对照](../../docs/verification/backdrop-activation-zorder.md)确认 C 组合引入回归，但尚未拆各因素。
+- 平台 native-direct／native-batch／prepared-content 三条路径各 6 轮、120 次真实 native 几何变更，均在未经裁剪的 monitor 原图中确认白描边缺失；程序和捕获均退出并关闭自身窗口。1,252 个原始证据、完整程序及源码已逐项核验保存主工作区，见[平台结果与限制](../../docs/verification/backdrop-platform-boundary.md)。
+- 当前按 diagnosing-bugs 收紧秒级原图反馈环，先验证明确缺边与完整边框参照的不同退出信号，再试新假设；没有重置历史、发布产品或降低视觉门槛。01 仍未完成，02–14／16 继续遵守前置约束。

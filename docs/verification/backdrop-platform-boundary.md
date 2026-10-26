@@ -1,0 +1,39 @@
+# WPF 平台呈现对照
+
+2026-10-26。**三条最小平台路径均在原始 monitor 帧中复现白色外框缺边；没有产品通过结论。** 此程序只改变自身真实窗口的几何，没有 Folder 业务、Explorer 挂接、文件列表、Win2D 材质、真实用户输入或离屏截图。
+
+## 条件与身份
+
+WPF AllowsTransparency 前景保持左上物理坐标 `(160,170)`，尺寸 540×402 至 645×470，普通蓝色背景窗口位于其后。每条路径 6 轮、每轮 20 次往返尺寸请求，共 120 次；实际 native 时线均覆盖 11 个宽度，结束回到 540×402。三条路径保持相同绘图和 alpha 设置，不订阅 Rendering；步间 12 ms 仅为请求节奏，不等待像素呈现。
+
+程序 EXE SHA256 `196A58029CF73CBE90FE9E5BC076E13227D6AABEC027582213517D77F37F9398`，DLL `1585571C311C8AC48242B8AE7249464078FF8B189D5DB3A7991F598F6DA2D7F3`，完整 5 项构建输出回读一致。其编译身份及源码、实际 WPF 组件版本／摘要分别保存在 build identity 和各原运行；编译说明中的“未启动”属于编译准备时点，实际运行以本节为准。
+
+## 三条真实路径
+
+| 路径 | 操作 | monitor 取得／保存 | 原图确认缺边 |
+| --- | --- | --- | --- |
+| native-direct | 背景、前景分别 SetWindowPos | 583／583 | `000372.png` |
+| native-batch | 两个同父 HWND 的 HDWP | 358／358 | `000143.png` |
+| prepared-content | Root 显式尺寸＋SizeToContent，由 WPF resize | 279／279 | `000146.png` |
+
+主代理直接打开上表三个原始、未经裁剪的 monitor PNG，确认右侧及下侧白色描边缺失。对应 SHA256：
+
+- direct：`02E0D9C09267096BB79801D4B48C9E68851F0AADA42F5D0AEDF7DF923D14CCBC`。
+- batch：`7FB61E03DF87BF3EE24E0DA4274ACB0221B25E945619FD9749C19FB70934F63B`。
+- prepared：`C5D90D376B5BA009E21A917798CF359A4595C17850BBC46E91C4C484710B67A6`。
+
+direct 的 `000377.png` 原图描边完整，不列为异常。按邻近 native 矩形裁剪的派生图可能把完整旧帧切掉右边，不能用派生边界作最终定性。所有原始图保持不变。
+
+每条程序均退出 0、阶段 `WindowsClosed`，仅说明自身窗口关闭；monitor 均 `CaptureStopped`、本地 dropped=0、队列排空且无错误，不解释为视觉通过。原生核对平台／monitor PID：direct 22912／19920，batch 5280／37152，prepared 14092／50436，全部为 `Exited`；没有遗留产品、平台或 monitor 进程。
+
+## 原始证据
+
+主工作区 `.scratch/check-runs/folder-upgrade-start/platform-presentation-archive/` 保存 1,252 个逐项 SHA256 回读一致的文件：三套完整 monitor 原图／CSV／运行、平台 timeline／运行、完整程序和源码。入口为 `archive-index.json`；每条位于 `<mode>/monitor/` 与 `<mode>/platform/`。
+
+配对调度记录分别为同级 `platform-native-direct-20261026T182734-6eb10f23.json`、`platform-native-batch-20261026T182936-fab63cb3.json`、`platform-prepared-content-20261026T183004-5ddb3593.json`。程序自行取得同一个检查会话 mutex，三条串行运行；外部 monitor 不发送输入。
+
+## 解释范围与下一步
+
+这些结果说明当前所见缺边不要求产品的业务更新、Explorer 层次或文件列表参与；不证明所有 WPF 路线不可行，也没有追踪到本机 native presenter 的具体失败分支。第一方研究源码表明 layered presenter、WPF scene 与外部 HWND 几何各有发布步骤，SizeToContent 最后仍 resize；公开 API 未找到可覆盖全部通道的共同事务。
+
+下一步先把已确认的白外框缺边收成秒级、可自动报红的受限反馈循环，再根据预测逐项验证。检测将直接读取原始图并校验摘要，保留不确定状态；任何局部零计数都不替代产品的完整画面、144 组合、输入／OLE、系统恢复或用户阶段验收。
