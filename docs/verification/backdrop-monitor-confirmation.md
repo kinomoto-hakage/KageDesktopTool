@@ -93,3 +93,17 @@ monitor 全部 1,610 个原始文件逐项回读核对后保存主工作区 `.sc
 本轮新增的 `CompositionTarget.Rendering` 订阅会改变调度。WPF 的 [MediaContext 源码](https://github.com/dotnet/wpf/blob/main/src/Microsoft.DotNet.Wpf/src/PresentationCore/System/Windows/Media/MediaContext.cs) 在 `ScheduleNextRenderOp` 将非空 Rendering 事件视为活动动画；事件本身发生于渲染之前，不是呈现完成屏障。GDI 平均间隔从约 15.6 ms 变为约 7.6–8.4 ms，不能归作产品性能改善。本轮仍有确证失败，无需以该诊断配置追求绿色；后续默认移除 Rendering 订阅，保留不驱动持续渲染的消息／布局记录。
 
 monitor 原始 1,199 个文件已逐项回读核对并保存 `.scratch/check-runs/folder-upgrade-start/monitor-581-raw/`；调度记录为 `monitor-smoke-20261025T204228-dadd654e.json`。布局裁剪单变量应独立回撤，保留本包、提交及失败。下一实验仅以公开的每窗口 HwndTarget.RenderMode 区分 WPF 提交路径，真实画面、性能、输入及激活层级仍需各自验证，不预先承诺软件渲染即可修复。
+
+## 每窗口软件渲染候选仍失败
+
+候选 `8235201`（产品单变量 `c6a261d`）只在 Folder 前景的 HwndTarget 请求 `SoftwareOnly`，材质来源及 GPU 背景保持原路径；无效布局裁剪与 Rendering 订阅此前已回撤。完整 CI 通过，主工作区独立包 `.scratch/manual-review/folder-upgrade-01-8235201/` 的 806 项摘要回读一致；完整包 `2C9BC9696EEA3CEC563EE5D2A023A2CA827479011F013701B930C2378FF9103B`，EXE `06052DD0AB53E2D04BF830247B5F72D3D682A63DD82870168C4B8B68F7D77141`。
+
+运行 `20261025T205556-b1b70a07` 保存 GDI 923 帧、独立 monitor 1,095 帧，取得／保存一致、无本地 overflow、coverage 失败或记录错误。各场景 hierarchy 的前景属性读回为 `SoftwareOnly`；这不证明此前的 `Default` 实际总在硬件渲染，也不能据模式切换归因 GPU。
+
+主代理直接打开 monitor `000572.png`，右侧及下侧边框仍缺失，SHA256 `081141AACD15913CF99425BB5281A73E9C53F2AFA41A5CD5A6DF25E122163B7A`，合成时刻 6249075476386（100ns ticks）。`000966.png` 经原图复核边框完整，不列为失败；本轮 toggle 的 6 张代表帧未见旧工具栏，仅是该有限采样事实。本候选不能通过画面合同。
+
+![软件渲染候选仍缺边](../../.scratch/check-runs/folder-upgrade-start/monitor-823-raw/000572.png)
+
+检查 PID 2984、monitor PID 49420 均正常退出并原生核对 `Exited`，原日志记录窗口、桌面及输入恢复。2026-10-26 继续工作前再次确认主 PID 2984 为 `Exited`，正常权限枚举没有活跃的产品检查或 monitor 捕获进程。monitor 全部 1,098 个原始文件已逐项回读核对归档至 `.scratch/check-runs/folder-upgrade-start/monitor-823-raw/`；调度记录为 `monitor-smoke-20261025T205553-27a1f6d9.json`。
+
+SoftwareOnly 已独立回撤为 `7664a6d`，保留候选提交、完整包与原始失败。接下来先补 popup 激活／内容聚焦后的真实普通应用遮挡回归，同时查明 WPF layered 像素与外部 native 几何发布的边界，不继续叠加未经证实的布局或绘制旗标。当前仍没有最终 144 组合、热点或阶段用户验收通过结论。
