@@ -72,7 +72,7 @@ internal static class FrostedLifecycleChecks
                     using (NativeFolderFailures.Inject(h.NativeHost, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground))
                     {
                         h.NativeHost.Display(display);
-                        Check(h.NativeHost.Retained && WindowsDesktop.OwnedPopup(h.Handle, oldBackground)
+                        Check(h.NativeHost.Retained && WindowsDesktop.Attached(h.Handle, oldBackground)
                             && !WindowsDesktop.IsWindowVisible(oldBackground) && !WindowsDesktop.IsWindowVisible(h.Handle),
                             h.Record.HeaderPosition + "：四向强度独立实例实际隐藏并安全保留");
                     }

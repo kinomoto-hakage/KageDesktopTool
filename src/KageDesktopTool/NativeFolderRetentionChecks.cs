@@ -5,7 +5,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Interop;
 using Kage.Workspace;
 
 namespace Kage.Desktop;
@@ -52,17 +51,17 @@ internal static class NativeFolderRetentionChecks
                 failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                 native.Display(intent with { EffectsAllowed = false });
                 Require(failure.Hits >= 2 && WindowsDesktop.IsWindow(old) && WindowsDesktop.IsWindow(foreground)
-                    && WindowsDesktop.OwnedPopup(foreground, old),
+                    && WindowsDesktop.GetParent(foreground) == old,
                     "两个脱离步骤均拒绝后，真实有效前景仍由唯一旧背景承载，背景没有被销毁");
                 Require(!WindowsDesktop.IsWindowVisible(old) && !WindowsDesktop.IsWindowVisible(foreground)
                     && !native.Attached && native.Host == IntPtr.Zero && !native.OwnsInputWindow(old) && !native.OwnsInputWindow(foreground),
                     "保留状态区分实际父关系与可用挂接，两窗隐藏且不接收输入");
                 for (var i = 0; i < 20; i++) native.Display(intent, i % 2 == 0 ? NativeFolderRefresh.Geometry : NativeFolderRefresh.Retry);
-                Require(WindowsDesktop.OwnedPopup(foreground, old) && WindowsDesktop.IsWindow(old)
+                Require(WindowsDesktop.GetParent(foreground) == old && WindowsDesktop.IsWindow(old)
                     && other.Host == otherHost && other.FrostedVisible, "重复几何和环境机会不替换保留背景，也不影响其他 Folder");
                 failure.Dispose(); failure = null;
                 native.Display(intent, NativeFolderRefresh.Retry);
-                Require(!WindowsDesktop.IsWindow(old) && native.FrostedAttached && WindowsDesktop.OwnedPopup(foreground, native.Host),
+                Require(!WindowsDesktop.IsWindow(old) && native.FrostedAttached && WindowsDesktop.GetParent(foreground) == native.Host,
                     "故障解除后经既有重试释放旧背景并恢复真实挂接");
                 foreach (var point in new[] { NativeFolderFailure.OleInitialize, NativeFolderFailure.RegisterDrop })
                 {
@@ -70,7 +69,7 @@ internal static class NativeFolderRetentionChecks
                     failure = NativeFolderFailures.Inject(native, point, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                     native.Display(intent);
                     var candidate = native.Background;
-                    Require(candidate != IntPtr.Zero && native.Retained && native.ForegroundValid && WindowsDesktop.OwnedPopup(foreground, candidate)
+                    Require(candidate != IntPtr.Zero && native.Retained && native.ForegroundValid && native.ActualParent == candidate
                         && !WindowsDesktop.IsWindowVisible(candidate), point + "：已承载前景的失败候选遵守唯一安全保留");
                     failure.Dispose(); failure = null; native.Display(intent, NativeFolderRefresh.Retry);
                     Require(!WindowsDesktop.IsWindow(candidate) && native.FrostedAttached && other.Host == otherHost,
@@ -149,7 +148,7 @@ internal static class NativeFolderRetentionChecks
                     failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                     native.Display(intent with { EffectsAllowed = false }); var retained = native.Background;
                     for (var retry = 0; retry < 5; retry++) native.Display(intent, NativeFolderRefresh.Retry);
-                    Require(native.Retained && native.Background == retained && WindowsDesktop.OwnedPopup(foreground, retained),
+                    Require(native.Retained && native.Background == retained && native.ActualParent == retained,
                         $"第{cycle + 1}轮：重复失败只保留同一个真实背景");
                     failure.Dispose(); failure = null; native.Display(intent, NativeFolderRefresh.Retry);
                     Require(!WindowsDesktop.IsWindow(retained) && native.FrostedAttached && other.Host == otherHost,
@@ -164,8 +163,8 @@ internal static class NativeFolderRetentionChecks
                 native.Display(intent with { EffectsAllowed = false }); old = native.Background;
                 header.Closed += (_, _) =>
                 {
-                    var stillAttached = WindowsDesktop.DestroyedWith(foreground, old);
-                    File.AppendAllText(log, $"Closed现场：WPF句柄={header.Handle}，原前景={foreground}，IsWindow={WindowsDesktop.IsWindow(foreground)}，父={WindowsDesktop.GetAncestor(foreground, 1)}，owner={WindowsDesktop.GetWindow(foreground, 4)}，背景有效={WindowsDesktop.IsWindow(old)}\n");
+                    var stillAttached = WindowsDesktop.Attached(foreground, old);
+                    File.AppendAllText(log, $"Closed现场：WPF句柄={header.Handle}，原前景={foreground}，IsWindow={WindowsDesktop.IsWindow(foreground)}，父={WindowsDesktop.GetParent(foreground)}，背景有效={WindowsDesktop.IsWindow(old)}\n");
                     Require(!stillAttached || WindowsDesktop.IsWindow(old) && !native.Finalized,
                         "Closed内以原借用HWND实查；若仍附着则继续保留");
                 };
@@ -229,10 +228,8 @@ internal static class NativeFolderRetentionChecks
                     }
                     runtime.Render();
                     Require(!runtime.Headers.ContainsKey(deleting.Folder.Id) && deletingNative.Retained
-                        && WindowsDesktop.OwnedPopup(deletingForeground, deletingBackground), choice + "：Close被取消且已移出Headers，资源仍保活");
-                    new WindowInteropHelper(deletingHeader).Owner = IntPtr.Zero;
-                    Require(WindowsDesktop.Attach(deletingForeground) == WindowsDesktop.Host()
-                        && !WindowsDesktop.DestroyedWith(deletingForeground, deletingBackground), "外部真实解除owner并挂回Explorer child");
+                        && WindowsDesktop.Attached(deletingForeground, deletingBackground), choice + "：Close被取消且已移出Headers，资源仍保活");
+                    WindowsDesktop.SetParent(deletingForeground, WindowsDesktop.Host());
                     runtime.RefreshFrostedEnvironment();
                     Require(deletingNative.Finalized && !WindowsDesktop.IsWindow(deletingBackground)
                         && WindowsDesktop.IsWindow(deletingForeground) && other.Host == otherHost,

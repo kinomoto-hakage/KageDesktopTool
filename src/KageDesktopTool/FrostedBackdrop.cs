@@ -10,7 +10,7 @@ using WinRT;
 
 namespace Kage.Desktop;
 
-// 材质模式使用桌面拥有的背景和其拥有的清晰 WPF popup；普通透明输入层与 WPF 同属 Explorer。
+// 材质模式使用桌面拥有的背景和清晰的 WPF 子窗口；普通透明输入层与 WPF 同属 Explorer。
 // 只有材质模式获取实时 GPU 帧，普通输入层不绘制后方画面或改变着色 alpha。
 internal sealed class FrostedBackdrop : IDisposable
 {
@@ -153,10 +153,7 @@ internal sealed class FrostedBackdrop : IDisposable
             { DeleteObject(region); return false; }
             behind = foreground;
         }
-        var positioned = HasMaterial
-            ? WindowsDesktop.PositionOwnedPair(Handle, foreground, x, y, width, height)
-            : WindowsDesktop.SetWindowPos(Handle, behind, location.X, location.Y, width, height, 0x10 | 0x40 | 0x100);
-        if (!positioned)
+        if (!WindowsDesktop.SetWindowPos(Handle, behind, location.X, location.Y, width, height, 0x10 | 0x40 | 0x100))
         { DeleteObject(region); return false; }
         if (SetWindowRgn(Handle, region, false) == 0) { DeleteObject(region); return false; }
         return true;
