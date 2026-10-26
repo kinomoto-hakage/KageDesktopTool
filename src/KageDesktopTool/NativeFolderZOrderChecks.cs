@@ -45,7 +45,8 @@ internal static class NativeFolderZOrderChecks
                 var content = Path.Combine(root, record.Name); Directory.CreateDirectory(content);
                 File.WriteAllText(Path.Combine(content, ".kage-folder-id"), record.Id.ToString("N"));
                 var paths = new[] { "01.txt", "02.txt", "03.txt" }.Select(name => Path.Combine(content, name)).ToArray();
-                foreach (var path in paths) File.WriteAllText(path, "保留真实内容");
+                var bytes = System.Text.Encoding.UTF8.GetBytes("保留真实内容");
+                foreach (var path in paths) File.WriteAllBytes(path, bytes);
                 var disk = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
                 disk.Save(new WorkspaceState { Root = root, Folders = [record] });
                 IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
@@ -118,7 +119,7 @@ internal static class NativeFolderZOrderChecks
                 await session.Input.KeyAsync(textTarget, 0x1B);
                 await DesktopCheckSession.WaitAsync(() => !dialog.IsVisible, "真实 Esc 未取消改名窗口");
                 Require(header.Record.Name == record.Name && Directory.Exists(content)
-                    && paths.All(path => File.ReadAllText(path) == "保留真实内容"), "取消文字操作保留正式名称、目录及全部文件字节");
+                    && paths.All(path => File.ReadAllBytes(path).SequenceEqual(bytes)), "取消文字操作保留正式名称、目录及全部文件字节");
                 Observe("04-取消文字输入后");
                 Check(IsCovering(), "关闭正常文字窗口后，Folder 仍保持桌面层级");
 
@@ -146,24 +147,36 @@ internal static class NativeFolderZOrderChecks
             catch (Exception error) { errors.Add(error); }
             finally
             {
-                try { await session.RestoreAsync(); }
-                catch (Exception error) { errors.Add(error); }
                 try
                 {
-                    Require(ownedWindows.All(h => !WindowsDesktop.IsWindow(h)), "全部隔离窗口已销毁");
-                    Require(!session.Input.HasPendingInput && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0,
-                        "真实输入责任和左键已释放");
+                    try { await session.RestoreAsync(); }
+                    catch (Exception error) { errors.Add(error); }
+                    try
+                    {
+                        Require(ownedWindows.All(h => !WindowsDesktop.IsWindow(h)), "全部隔离窗口已销毁");
+                        Require(!session.Input.HasPendingInput && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0,
+                            "真实输入责任和左键已释放");
+                    }
+                    catch (Exception error) { errors.Add(error); }
+                    try
+                    {
+                        File.WriteAllText(Path.Combine(evidence, "observations.json"), JsonSerializer.Serialize(observations, new JsonSerializerOptions { WriteIndented = true }));
+                        File.AppendAllText(log, errors.Count == 0 ? "检查及恢复完成。\n" : "检查／恢复错误：" + new AggregateException(errors) + "\n");
+                    }
+                    catch (Exception error) { errors.Add(error); }
+                    exit = errors.Count == 0 ? 0 : 1;
+                    if (errors.Count != 0)
+                    {
+                        try { Console.Error.WriteLine(new AggregateException("Folder 层级检查失败。", errors)); }
+                        catch (Exception reporting)
+                        {
+                            errors.Add(reporting);
+                            try { File.AppendAllText(log, "标准错误报告也失败：" + new AggregateException(errors) + "\n"); }
+                            catch (Exception diagnostic) { errors.Add(diagnostic); }
+                        }
+                    }
                 }
-                catch (Exception error) { errors.Add(error); }
-                try
-                {
-                    File.WriteAllText(Path.Combine(evidence, "observations.json"), JsonSerializer.Serialize(observations, new JsonSerializerOptions { WriteIndented = true }));
-                    File.AppendAllText(log, errors.Count == 0 ? "检查及恢复完成。\n" : "检查／恢复错误：" + new AggregateException(errors) + "\n");
-                }
-                catch (Exception error) { errors.Add(error); }
-                exit = errors.Count == 0 ? 0 : 1;
-                if (errors.Count != 0) Console.Error.WriteLine(new AggregateException("Folder 层级检查失败。", errors));
-                app.Shutdown();
+                finally { app.Shutdown(); }
             }
         };
         app.Run(); return exit;
