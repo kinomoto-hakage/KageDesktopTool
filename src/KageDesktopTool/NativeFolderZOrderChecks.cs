@@ -36,6 +36,7 @@ internal static class NativeFolderZOrderChecks
             try
             {
                 File.WriteAllText(log, "普通应用遮挡与 Folder 激活后的真实层级检查\n");
+                File.AppendAllText(log, $"PID={Environment.ProcessId}；隔离目录={session.DirectoryPath}\n");
                 var displays = WindowsDesktop.Displays();
                 var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
                 var root = Path.Combine(session.DirectoryPath, "内容");
@@ -96,7 +97,7 @@ internal static class NativeFolderZOrderChecks
                 {
                     if (!menu.IsOpen || !rename.IsVisible) throw new InvalidOperationException("真实改名菜单目标已失效");
                     rename.UpdateLayout(); var point = rename.PointToScreen(new Point(rename.ActualWidth / 2, rename.ActualHeight / 2));
-                    if (WindowsDesktop.GetAncestor(WindowsDesktop.WindowFromPoint(Pixel(point)), 2) != menuSource.Handle)
+                    if (GetAncestor(WindowsDesktop.WindowFromPoint(Pixel(point)), 2) != menuSource.Handle)
                         throw new InvalidOperationException("改名菜单实际落点被遮挡");
                     return point;
                 }
@@ -136,7 +137,7 @@ internal static class NativeFolderZOrderChecks
                         hit = WindowsDesktop.WindowFromPoint(Pixel(overlap)).ToInt64(), cover = coverHandle.ToInt64(),
                         foreground = GetForegroundWindow().ToInt64(), folder = header.Handle.ToInt64(),
                         pixel = new { pixel.R, pixel.G, pixel.B }, folderFocus = header.IsKeyboardFocusWithin,
-                        popupOwner = header.NativeHost.ActualOwner.ToInt64() });
+                        popupOwner = GetWindow(header.Handle, 4).ToInt64() });
                     var bounds = FolderGeometry.For(record, area.Scale);
                     using var bitmap = new System.Drawing.Bitmap(bounds.Width + (int)Math.Ceiling(80 * area.Scale), bounds.Height);
                     using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
@@ -149,7 +150,7 @@ internal static class NativeFolderZOrderChecks
             {
                 try
                 {
-                    try { await session.RestoreAsync(); }
+                    try { await session.RestoreAsync(); File.AppendAllText(log, "会话恢复步骤完成。\n"); }
                     catch (Exception error) { errors.Add(error); }
                     try
                     {
@@ -194,6 +195,8 @@ internal static class NativeFolderZOrderChecks
         return bitmap.GetPixel(0, 0);
     }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "层级检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
 }
