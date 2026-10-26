@@ -63,7 +63,7 @@ internal static class FrostedGeometryChecks
                 {
                     bounds = captureBounds, insetX, insetY, scale = area.Scale,
                     qpcFrequency = Stopwatch.Frequency,
-                    scope = "固定包络覆盖四向变化；实际每帧边界另核对，原生child越出parent的部分不当可见范围"
+                    scope = "固定包络覆盖四向变化；材质前后景为独立popup，每帧同时核对两者完整范围"
                 }, JsonOptions));
                 background = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
                     Width = envelopeWidth / area.Scale, Height = envelopeHeight / area.Scale,
@@ -114,7 +114,22 @@ internal static class FrostedGeometryChecks
                     if (record.Frosted) Require(header.FrostedVisible, "真实毛玻璃背景可用");
                     handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
                     if (fixtureKind == 2) handles.Add(runtime.Headers[neighbor.Id].Handle);
-                    File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
+                    File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}；owner={header.NativeHost.ActualOwner}；foregroundStyle={WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64():X}；desktop={WindowsDesktop.GetDesktopWindow()}\n");
+                    var nativeBackground = header.NativeHost.Background;
+                    File.WriteAllText(Path.Combine(evidence, scene.Name + "-hierarchy.json"), JsonSerializer.Serialize(new
+                    {
+                        qpc = Stopwatch.GetTimestamp(), desktop = WindowsDesktop.GetDesktopWindow().ToInt64(),
+                        foreground = header.Handle.ToInt64(), foregroundParent = header.NativeHost.ActualParent.ToInt64(),
+                        foregroundOwner = header.NativeHost.ActualOwner.ToInt64(),
+                        foregroundStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64(),
+                        foregroundExStyle = WindowsDesktop.GetWindowLongPtr(header.Handle, -20).ToInt64(),
+                        background = nativeBackground.ToInt64(), backgroundParent = WindowsDesktop.GetAncestor(nativeBackground, 1).ToInt64(),
+                        backgroundOwner = WindowsDesktop.GetWindow(nativeBackground, 4).ToInt64(),
+                        backgroundStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -16).ToInt64(),
+                        backgroundExStyle = WindowsDesktop.GetWindowLongPtr(nativeBackground, -20).ToInt64(),
+                        backgroundPredecessor = WindowsDesktop.GetWindow(nativeBackground, 3).ToInt64()
+                    }, JsonOptions));
+                    var trace = new LayoutTrace(evidence, scene.Name, header);
                     var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
                     var sceneErrors = new List<Exception>();
                     try
@@ -163,6 +178,8 @@ internal static class FrostedGeometryChecks
                     finally
                     {
                         try { await capture.DisposeAsync(); }
+                        catch (Exception error) { sceneErrors.Add(error); }
+                        try { trace.Dispose(); }
                         catch (Exception error) { sceneErrors.Add(error); }
                     }
                     if (sceneErrors.Count != 0) throw new AggregateException("场景操作或连续物理采样失败。", sceneErrors);
@@ -241,6 +258,109 @@ internal static class FrostedGeometryChecks
         foreach (var strength in new[] { 0, 25, 75, 100 })
         foreach (var operation in operations)
             yield return new("tint", true, opacity, strength, HeaderPosition.Bottom, operation, 4);
+    }
+
+    // 只观察真实消息和布局状态；不订阅会持续调度渲染的 CompositionTarget.Rendering。
+    // 内存记录在场景结束后写入，避免诊断文件 I/O 占用真实拖动的 UI 线程。
+    private sealed class LayoutTrace : IDisposable
+    {
+        private readonly FolderHeader header;
+        private readonly HwndSource source;
+        private readonly string path;
+        private readonly List<object> samples = new(1024);
+        private readonly List<Exception> errors = new();
+        private bool disposed;
+
+        internal LayoutTrace(string evidence, string name, FolderHeader header)
+        {
+            this.header = header;
+            path = Path.Combine(evidence, name + "-layout-trace.json");
+            source = HwndSource.FromHwnd(header.Handle) ?? throw new InvalidOperationException("布局诊断没有真实前景源。");
+            source.AddHook(Message);
+            header.Surface.LayoutUpdated += LayoutUpdated;
+            Sample("attached");
+        }
+
+        private IntPtr Message(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
+        {
+            try
+            {
+                if (message is 0x46 or 0x47)
+                {
+                    var position = Marshal.PtrToStructure<WindowPosition>(lp);
+                    Sample($"native-hook-{message:X}", new
+                    {
+                        window = position.Window.ToInt64(), insertAfter = position.InsertAfter.ToInt64(),
+                        x = position.X, y = position.Y, width = position.Width, height = position.Height, flags = position.Flags
+                    });
+                }
+                else if (message == 0x5)
+                    Sample("native-hook-5", new { sizeCode = wp.ToInt64(), width = (int)(lp.ToInt64() & 0xffff), height = (int)((lp.ToInt64() >> 16) & 0xffff) });
+                else if (message == 0x3)
+                    Sample("native-hook-3", new { x = (short)(lp.ToInt64() & 0xffff), y = (short)((lp.ToInt64() >> 16) & 0xffff) });
+            }
+            catch (Exception error) { errors.Add(error); }
+            return IntPtr.Zero;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPosition
+        {
+            internal IntPtr Window, InsertAfter;
+            internal int X, Y, Width, Height;
+            internal uint Flags;
+        }
+        private void LayoutUpdated(object? sender, EventArgs args) => Sample("LayoutUpdated");
+        private void Sample(string stage, object? messageData = null)
+        {
+            try
+            {
+                var surface = header.Surface;
+                var frontValid = WindowsDesktop.GetWindowRect(header.Handle, out var front);
+                var background = header.NativeHost.Background;
+                var backValid = WindowsDesktop.GetWindowRect(background, out var back);
+                samples.Add(new
+                {
+                    stage, messageData, timeMs = clock.Elapsed.TotalMilliseconds, qpc = Stopwatch.GetTimestamp(),
+                    expanded = header.Record.Expanded, direction = header.Record.HeaderPosition.ToString(),
+                    surfaceSize = surface.RenderSize, surfaceMeasureValid = surface.IsMeasureValid,
+                    surfaceArrangeValid = surface.IsArrangeValid, clipProperty = Bounds(surface.Clip?.Bounds),
+                    actualVisualClip = Bounds(VisualTreeHelper.GetClip(surface)?.Bounds),
+                    childSize = (surface.Child as FrameworkElement)?.RenderSize,
+                    contentsSize = header.Contents.RenderSize, contentsVisible = header.Contents.IsVisible,
+                    windowSize = new { width = header.Width, height = header.Height, actualWidth = header.ActualWidth, actualHeight = header.ActualHeight },
+                    foregroundRenderMode = source.CompositionTarget?.RenderMode.ToString(),
+                    dpiScale = VisualTreeHelper.GetDpi(header).DpiScaleX,
+                    layoutScaleX = surface.LayoutTransform.Value.M11, layoutScaleY = surface.LayoutTransform.Value.M22,
+                    foregroundValid = frontValid, foreground = NativeBounds(front),
+                    backgroundValid = backValid, background = NativeBounds(back)
+                });
+            }
+            catch (Exception error) { errors.Add(error); }
+        }
+
+        private static object? Bounds(Rect? bounds) => bounds == null || bounds.Value.IsEmpty ? null
+            : new { x = bounds.Value.X, y = bounds.Value.Y, width = bounds.Value.Width, height = bounds.Value.Height };
+        private static object NativeBounds(WindowsDesktop.RECT bounds) => new
+        { x = bounds.Left, y = bounds.Top, width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top };
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            header.Surface.LayoutUpdated -= LayoutUpdated;
+            Attempt(() => source.RemoveHook(Message));
+            Attempt(() => File.WriteAllText(path, JsonSerializer.Serialize(new
+            {
+                scope = "真实前景消息与布局观察；不订阅Rendering，不能据此声明 compositor 已呈现",
+                qpcFrequency = Stopwatch.Frequency, samples, errors = errors.Select(e => e.ToString()).ToArray()
+            }, JsonOptions)));
+            if (errors.Count != 0) throw new AggregateException("布局时线诊断失败。", errors);
+            void Attempt(Action action)
+            {
+                try { action(); }
+                catch (Exception error) { errors.Add(error); }
+            }
+        }
     }
 
     // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
@@ -332,9 +452,8 @@ internal static class FrostedGeometryChecks
                         var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
                         var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
                         var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
-                            && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
-                                : Inside(frontBefore) && Inside(frontAfter)
-                                    && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
+                            && Inside(frontBefore) && Inside(frontAfter) && (!material || background != IntPtr.Zero)
+                            && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter));
                         if (!complete) coverageFailures++;
                         var data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                         try

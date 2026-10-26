@@ -130,7 +130,7 @@ internal static class FileMoveChecks
                                 retained && points.Length > 2 ? NativeFolderRefresh.Geometry : NativeFolderRefresh.Recreate);
                             Check(failure.Hits >= points.Length && first.NativeHost.ForegroundValid && !first.FrostedVisible,
                                 name + "：真实 OLE 输入前先触发指定失败与安全降级");
-                            if (retained) Check(first.NativeHost.Retained && WindowsDesktop.Attached(first.Handle, first.NativeHost.Background),
+                            if (retained) Check(first.NativeHost.Retained && WindowsDesktop.OwnedPopup(first.Handle, first.NativeHost.Background),
                                 name + "：前景真实仍挂接在安全保留背景上");
                         }
                         runtime.RefreshFrostedEnvironment();

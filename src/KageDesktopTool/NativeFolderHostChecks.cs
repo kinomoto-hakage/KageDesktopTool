@@ -37,7 +37,7 @@ internal static class NativeFolderHostChecks
                 var intent = new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, folder.DisplayScale, true, false, 50, true);
                 native.Display(intent);
                 Require(native.ForegroundValid && native.Attached && !native.FrostedAttached
-                    && native.Host == WindowsDesktop.GetParent(header.Handle), "普通显示意图挂接真实 Explorer");
+                    && WindowsDesktop.Attached(header.Handle, native.Host), "普通显示意图挂接真实 Explorer child");
                 Require(native.OwnsInputWindow(header.Handle) && !native.OwnsInputWindow(IntPtr.Zero), "输入归属识别真实前景并拒绝空句柄");
                 native.Display(intent with { Frosted = true });
                 for (var attempt = 0; attempt < 30 && !native.FrostedAttached; attempt++)
@@ -47,13 +47,15 @@ internal static class NativeFolderHostChecks
                 }
                 var background = native.Host;
                 Require(native.FrostedAttached && native.OwnsInputWindow(background)
-                    && WindowsDesktop.GetParent(header.Handle) == background, "毛玻璃显示意图建立真实背景并统一输入归属");
+                    && WindowsDesktop.OwnedPopup(header.Handle, background)
+                    && WindowsDesktop.GetAncestor(background, 1) == native.ActualParent
+                    && !WindowsDesktop.Attached(header.Handle, background), "毛玻璃显示意图建立真实owned popup并统一输入归属");
                 native.Display(intent with { Frosted = true, Visible = false });
                 Require(native.Attached && !WindowsDesktop.IsWindowVisible(header.Handle)
                     && !WindowsDesktop.IsWindowVisible(background), "请求隐藏与实际挂接分别表达");
                 native.Display(intent with { Frosted = true });
                 Require(native.Host == background && WindowsDesktop.IsWindowVisible(header.Handle), "普通更新保留背景并恢复前景显示");
-                WindowsDesktop.SetParent(header.Handle, new WindowInteropHelper(runtime.Controller).Handle);
+                new WindowInteropHelper(header).Owner = new WindowInteropHelper(runtime.Controller).Handle;
                 Require(native.ForegroundValid && !native.Attached && !native.FrostedAttached
                     && native.Host == IntPtr.Zero && !native.OwnsInputWindow(background), "显示更新之间发生的真实脱离立即反映在查询中");
                 native.Display(intent);

@@ -27,7 +27,61 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
-    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host) && GetParent(window) == host;
+    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
+        && (GetWindowLongPtr(window, -16).ToInt64() & 0xC0000000L) == 0x40000000L && GetAncestor(window, 1) == host;
+
+    internal static bool OwnedPopup(IntPtr window, IntPtr owner) => IsWindow(window) && IsWindow(owner)
+        && (GetWindowLongPtr(window, -16).ToInt64() & 0xC0000000L) == 0x80000000L
+        && GetAncestor(window, 1) == GetDesktopWindow() && GetWindow(window, 4) == owner;
+
+    // owner 销毁会连带销毁 owned 窗口；WPF 清空 Owner 后可能转到隐藏 owner，须查整条链。
+    internal static bool DestroyedWith(IntPtr window, IntPtr owner)
+    {
+        if (!IsWindow(window) || !IsWindow(owner)) return false;
+        var seen = new HashSet<IntPtr>();
+        var current = window;
+        while (current != IntPtr.Zero)
+        {
+            if (current == owner || !seen.Add(current) || seen.Count > 64 || !IsWindow(current)) return true;
+            var style = GetWindowLongPtr(current, -16).ToInt64() & 0xC0000000L;
+            if (style == 0xC0000000L) return true;
+            if (style == 0x40000000L)
+            {
+                current = GetAncestor(current, 1);
+                if (current == IntPtr.Zero) return true;
+            }
+            else current = GetWindow(current, 4);
+        }
+        return false;
+    }
+
+    internal static bool PositionOwnedPair(IntPtr background, IntPtr foreground, int x, int y, int width, int height)
+    {
+        if (!OwnedPopup(foreground, background) || GetAncestor(background, 1) != GetDesktopWindow()
+            || (GetWindowLongPtr(background, -16).ToInt64() & 0xC0000000L) != 0x80000000L) return false;
+        var batch = BeginDeferWindowPos(2);
+        if (batch == IntPtr.Zero) return false;
+        // 正常几何保持已建立的桌面 Z 顺序；不将 popup 抬到普通应用之上。
+        batch = DeferWindowPos(batch, background, IntPtr.Zero, x, y, width, height, 0x10 | 0x40 | 0x100 | 0x4 | 0x200);
+        if (batch == IntPtr.Zero) return false;
+        batch = DeferWindowPos(batch, foreground, IntPtr.Zero, x, y, width, height, 0x10 | 0x40 | 0x100 | 0x4 | 0x200);
+        if (batch == IntPtr.Zero) return false;
+        return EndDeferWindowPos(batch);
+    }
+
+    internal static bool PlaceOwnedGroup(IntPtr background, IntPtr foreground)
+    {
+        if (!OwnedPopup(foreground, background)
+            || (GetWindowLongPtr(background, -20).ToInt64() & 0x8) != 0
+            || (GetWindowLongPtr(foreground, -20).ToInt64() & 0x8) != 0
+            || !SetWindowPos(background, new IntPtr(1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200)) return false;
+        var previous = GetWindow(background, 3);
+        if (previous == foreground) return true;
+        // insertAfter=background 会把前景放到背景后面；使用背景的实际前驱。
+        return previous != IntPtr.Zero && IsWindow(previous)
+            && SetWindowPos(foreground, previous, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200)
+            && GetWindow(background, 3) == foreground;
+    }
 
     internal static IntPtr Attach(IntPtr window)
     {
@@ -150,6 +204,12 @@ internal static class WindowsDesktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
     [DllImport("user32.dll")] internal static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] internal static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] internal static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr BeginDeferWindowPos(int windows);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr DeferWindowPos(IntPtr batch, IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EndDeferWindowPos(IntPtr batch);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rectangle);

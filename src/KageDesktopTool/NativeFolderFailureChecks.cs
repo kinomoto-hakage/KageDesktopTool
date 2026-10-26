@@ -64,14 +64,14 @@ internal static class NativeFolderFailureChecks
                 {
                     native.Display(intent, NativeFolderRefresh.Recreate);
                     Require(failure.Hits == 1 && native.ForegroundValid && native.Attached && !native.FrostedAttached
-                        && WindowsDesktop.GetParent(header.Handle) == WindowsDesktop.Host(), "创建前失败降级到真实 Explorer 并保留有效前景");
+                        && WindowsDesktop.Attached(header.Handle, WindowsDesktop.Host()), "创建前失败降级到真实 Explorer 并保留有效前景");
                     native.Display(intent);
                     Require(failure.Hits == 1, "普通几何更新不清除背景失败抑制");
                 }
                 for (var i = 0; i < 30 && !native.FrostedAttached; i++)
                 { native.Display(intent, NativeFolderRefresh.Retry); await Task.Delay(100); }
-                Require(native.FrostedAttached && WindowsDesktop.GetParent(header.Handle) == native.Host,
-                    "解除失败后允许重试恢复真实背景父子关系");
+                Require(native.FrostedAttached && WindowsDesktop.OwnedPopup(header.Handle, native.Host),
+                    "解除失败后允许重试恢复真实背景owner关系");
                 await Healthy("BeforeCreate");
                 foreach (var point in new[] { NativeFolderFailure.AfterWindow, NativeFolderFailure.AfterSource })
                 {
@@ -93,7 +93,7 @@ internal static class NativeFolderFailureChecks
                         native.Display(intent, NativeFolderRefresh.Recreate);
                         Require(failure.Hits == 1 && failure.Windows.Count == 1 && failure.Windows.All(w => !WindowsDesktop.IsWindow(w))
                             && native.ForegroundValid && native.Attached && !native.FrostedAttached
-                            && WindowsDesktop.GetParent(header.Handle) == WindowsDesktop.Host(),
+                            && WindowsDesktop.Attached(header.Handle, WindowsDesktop.Host()),
                             point + "：部分挂接或 OLE 失败候选安全释放，前景重新挂回 Explorer");
                     }
                     native.Display(intent, NativeFolderRefresh.Retry);
@@ -110,7 +110,7 @@ internal static class NativeFolderFailureChecks
                         var hidden = points.Length == 2;
                         Require(failure.Hits == points.Length && native.ForegroundValid && !native.FrostedAttached && !WindowsDesktop.IsWindow(old)
                             && (hidden ? !native.Attached && !WindowsDesktop.IsWindowVisible(header.Handle)
-                                : native.Attached && WindowsDesktop.GetParent(header.Handle) == WindowsDesktop.Host()),
+                                : native.Attached && WindowsDesktop.Attached(header.Handle, WindowsDesktop.Host())),
                             string.Join("/", points) + "：定位失败安全降级，普通回退仍失败则隐藏");
                     }
                     native.Display(intent, NativeFolderRefresh.Retry);
