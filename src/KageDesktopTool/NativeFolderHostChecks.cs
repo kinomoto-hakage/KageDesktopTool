@@ -39,6 +39,18 @@ internal static class NativeFolderHostChecks
                 Require(native.ForegroundValid && native.Attached && !native.FrostedAttached
                     && native.Host == WindowsDesktop.GetParent(header.Handle), "普通显示意图挂接真实 Explorer");
                 Require(native.OwnsInputWindow(header.Handle) && !native.OwnsInputWindow(IntPtr.Zero), "输入归属识别真实前景并拒绝空句柄");
+                var area = WindowsDesktop.Displays().Single(d => bounds.X >= d.X && bounds.Y >= d.Y
+                    && bounds.X + bounds.Width <= d.X + d.Width && bounds.Y + bounds.Height <= d.Y + d.Height);
+                Require(WindowsDesktop.GetWindowRect(header.Handle, out var viewport)
+                    && viewport.Left == area.X && viewport.Top == area.Y
+                    && viewport.Right == area.X + area.Width && viewport.Bottom == area.Y + area.Height,
+                    "普通前景使用稳定工作区包络，业务面板不再等于原生窗口尺寸");
+                header.UpdateLayout();
+                var panelStart = header.Surface.PointToScreen(new Point());
+                var panelEnd = header.Surface.PointToScreen(new Point(header.Surface.ActualWidth, header.Surface.ActualHeight));
+                Require(Math.Abs(panelStart.X - bounds.X) < 1 && Math.Abs(panelStart.Y - bounds.Y) < 1
+                    && Math.Abs(panelEnd.X - bounds.X - bounds.Width) < 1 && Math.Abs(panelEnd.Y - bounds.Y - bounds.Height) < 1,
+                    "实际可见面板仍匹配业务物理位置和尺寸");
                 native.Display(intent with { Frosted = true });
                 for (var attempt = 0; attempt < 30 && !native.FrostedAttached; attempt++)
                 {
