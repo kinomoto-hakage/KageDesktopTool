@@ -55,3 +55,5 @@ Created: 2026-10-24
 2026-10-24 Codex 认领。工作树 `codex/folder-upgrade-01-backdrop` 基于集成分支 `codex/folder-desktop-upgrade-integration`（`28d2fac`）。沿规格已批准的 `IDesktopWorkspace` 业务边界与真实 Windows 验收推进；先冻结基线及真实画面红色证据，再协调 WPF／原生背景／裁剪更新。完整矩阵、恢复和阶段用户检查完成前不关闭本票。
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
+
+2026-10-27 回撤已确认的 owned-popup 层级回归：11 个文件恢复已对照的 bafc213 父子路径，保留普通透明输入、采样与辅助进程保护，以及 portable 层级检查。该回撤的新包 CI／真实检查尚待运行，不借历史绿灯关闭票据；见[层级回归与回撤记录](../../../docs/verification/backdrop-activation-zorder.md)。
