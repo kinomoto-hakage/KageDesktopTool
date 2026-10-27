@@ -18,7 +18,7 @@ public static class Program
         if (args.Length == 2 && args[0] == "--backdrop-target-check") return DesktopBackdropCheckTarget.Run(args[1]);
         if (args.Contains("--transparent-ole-check")) return FileMoveChecks.Run(transparent: true);
         if (args.Contains("--transparent-content-check")) return ContentInputChecks.Run(transparent: true);
-        if (args.Contains("--frosted-geometry-check")) return FrostedGeometryChecks.Run(args.Contains("--smoke"), args.Contains("--hotspots"));
+        if (args.Contains("--frosted-geometry-check")) return FrostedGeometryChecks.Run(args.Contains("--smoke"), args.Contains("--hotspots"), args.Contains("--plain"));
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
@@ -29,7 +29,7 @@ public static class Program
         if (args.Contains("--desktop-keyboard-check")) return DesktopKeyboardWindowsChecks.Run();
         if (args.Contains("--effective-display-transition-check")) return EffectiveDisplayTransitionChecks.Run();
         if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
-        if (args.Contains("--native-host-zorder-check")) return NativeFolderZOrderChecks.Run();
+        if (args.Contains("--native-host-zorder-check")) return NativeFolderZOrderChecks.Run(args.Contains("--plain"));
         if (args.Contains("--native-host-retention-check")) return NativeFolderRetentionChecks.Run();
         if (args.Contains("--native-host-failure-check")) return NativeFolderFailureChecks.Run();
         if (args.Contains("--native-host-failure-ole-check")) return FileMoveChecks.Run(true, nativeFailures: true);

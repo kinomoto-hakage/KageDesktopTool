@@ -16,7 +16,7 @@ namespace Kage.Desktop;
 // 用真实普通窗口遮挡、物理输入和屏幕像素检查 Folder 激活后是否仍处于桌面层。
 internal static class NativeFolderZOrderChecks
 {
-    internal static int Run()
+    internal static int Run(bool plain = false)
     {
         using var session = new DesktopCheckSession("native-host-zorder");
         var evidence = DesktopCheckSession.EvidenceFor("native-host-zorder");
@@ -41,7 +41,7 @@ internal static class NativeFolderZOrderChecks
                 var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
                 var root = Path.Combine(session.DirectoryPath, "内容");
                 var source = new FolderRecord(Guid.NewGuid(), "层级与输入夹具", HeaderWidth: 480, BodyHeight: 240,
-                    Expanded: true, Frosted: true, Opacity: 0, Color: "#18334A");
+                    Expanded: true, Frosted: !plain, Opacity: 0, Color: "#18334A");
                 var record = DesktopCheckSession.PlaceRecords([source], area, Rect.Empty)[0];
                 var content = Path.Combine(root, record.Name); Directory.CreateDirectory(content);
                 File.WriteAllText(Path.Combine(content, ".kage-folder-id"), record.Id.ToString("N"));
@@ -53,7 +53,8 @@ internal static class NativeFolderZOrderChecks
                 IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "正式工作区加载隔离记录与三个真实文件");
                 session.ShowDesktop(); runtime = new Runtime(workspace); header = runtime.Headers[record.Id];
-                await DesktopCheckSession.WaitAsync(() => header.FrostedVisible, "材质夹具尚未真实挂接");
+                await DesktopCheckSession.WaitAsync(() => plain ? header.NativeHost.Attached && !header.FrostedVisible : header.FrostedVisible,
+                    plain ? "普通夹具尚未真实挂接" : "材质夹具尚未真实挂接");
                 await header.Contents.IconsLoaded; header.UpdateLayout();
                 Require(header.Contents.Items.Items.Count == 3, "真实展示包含全部夹具文件");
                 ownedWindows.Add(header.Handle); ownedWindows.Add(header.NativeHost.Background);

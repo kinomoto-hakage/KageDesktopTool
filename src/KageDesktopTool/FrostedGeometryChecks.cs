@@ -29,9 +29,11 @@ internal static class FrostedGeometryChecks
         internal string Name => FormattableString.Invariant($"{Layer}-{(Frosted ? "frosted" : "plain")}-t{(1 - Opacity) * 100:0}-s{Strength}-{Direction}-{Operation}");
     }
 
-    internal static int Run(bool smoke, bool hotspots)
+    internal static int Run(bool smoke, bool hotspots, bool plain = false)
     {
-        var scenes = Scenes(smoke, hotspots).ToArray();
+        // 普通模式的定向 smoke 不改变完整矩阵或毛玻璃热点的含义。
+        if (plain && (!smoke || hotspots)) return 2;
+        var scenes = Scenes(smoke, hotspots, plain).ToArray();
         using var session = new DesktopCheckSession("frosted-geometry");
         var evidence = DesktopCheckSession.EvidenceFor("frosted-geometry");
         var log = Path.Combine(evidence, "geometry.txt");
@@ -211,12 +213,12 @@ internal static class FrostedGeometryChecks
         }
     }
 
-    private static IEnumerable<Scene> Scenes(bool smoke, bool hotspots)
+    private static IEnumerable<Scene> Scenes(bool smoke, bool hotspots, bool plainSmoke)
     {
         string[] operations = ["toggle", "resize", "divider"];
         if (smoke)
         {
-            foreach (var operation in operations) yield return new("smoke", true, 0, 50, HeaderPosition.Bottom, operation, 4);
+            foreach (var operation in operations) yield return new("smoke", !plainSmoke, 0, 50, HeaderPosition.Bottom, operation, 4);
             yield break;
         }
         if (hotspots)
