@@ -51,3 +51,13 @@ PID 30348 退出 1，原生核对为 `Exited`；已登记隔离窗口全部销�
 三次真实 Ctrl+A、正式菜单文字输入／取消和原文件字节检查均正常。主代理另直接查看基线原始图，确认点击后普通窗口仍覆盖且 Folder 已有键盘焦点。基线 PID 38592、恢复候选 PID 51132 均原生确认 `Exited`，窗口、输入、隔离数据与会话恢复完成。两份原始运行各 7 个文件已分别逐项核验保存主工作区 `zorder-20261026T182000-c56ef4f7-raw/` 与 `zorder-20261026T182539-9dcc89b6-raw/`（均在 `.scratch/check-runs/folder-upgrade-start/`）。原失败不改判。
 
 当前源码已恢复到 `c8573b6`，工作树干净，阶段记录为 `CandidateRestored`；这表示实验结束后恢复候选，不表示候选合格。C 的每次几何不再沉底与 WPF 变为独立激活窗口都可能参与回归，不能凭闭环单独指定其中一项为根因。
+
+## 2026-10-27 永久回撤及当前包复测
+
+上述 `CandidateRestored` 是实验结束时的历史状态。C 组合既未消除缺边，又引入激活层级回归，现已在实施树永久回撤为 `07e83f4`，11 文件与父子基线 `bafc213` 逐项摘要一致；保留透明输入、有界采样、目录保留保护和 portable 层级检查，阶段状态为 `ParentBaselineRestored`。
+
+当前独立完整包 `.scratch/manual-review/folder-upgrade-01-parent-restored-07e83f4/` 回读 806 项摘要，EXE `FAF3EB52BB50F1495C952EBFA7E511960C3EE677CC0DE21186C286585A13EA02`、DLL `9F2FC9304DBCF3066292CB366CB4BB8366FB975D5B50459094ECD3D3C36AA07C`、完整包 `F9D9F1568B2CAC72BD0B79CBDB6C9B7F1ADA8852A4906823F10BB072C76239D5`。完整 CI 通过，日志为主工作区 `.scratch/check-runs/folder-upgrade-start/parent-restored-07e83f4-ci.log`。
+
+同包新运行 `20261027T180648-58772f77` 通过。四阶段交叠点均命中普通窗口 198840、RGB 177,41,131；实际点击／全选后 Folder 获得键盘焦点，正式改名输入／取消及文件字节保持检查通过。主代理直接查看点击后的原始截图，确认普通窗口保持覆盖。PID 6208 在受限查询中返回 Unknown／拒绝访问，已按恢复约定在正常 Windows 权限下独立原生确认 Exited；没有将受限查询失败当作退出。输入、隔离窗口及会话恢复完成。
+
+原始 7 文件逐项核验保存于主工作区 `zorder-parent-restored-20261027T180648-58772f77-raw/`，独立进程审计为同级 `zorder-parent-restored-20261027T180648-58772f77-process-audit.json`。这关闭了 C 引入的层级回归，尚未关闭原有缩放缺边或票 01。
