@@ -115,7 +115,7 @@ internal static class FrostedGeometryChecks
                     handles.Add(header.Handle); if (header.NativeHost.Background != IntPtr.Zero) handles.Add(header.NativeHost.Background);
                     if (fixtureKind == 2) handles.Add(runtime.Headers[neighbor.Id].Handle);
                     File.AppendAllText(log, $"场景={scene.Name}；夹具={fixtureKind}（0空，1真实文件及快捷方式，2多Folder）；前景={header.Handle}；背景={header.NativeHost.Background}；父={header.NativeHost.ActualParent}\n");
-                    var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header.Handle, header.NativeHost.Background, header.FrostedVisible);
+                    var capture = new PhysicalFrames(evidence, scene.Name, captureBounds, header, header.NativeHost.Background, header.FrostedVisible);
                     var sceneErrors = new List<Exception>();
                     try
                     {
@@ -244,9 +244,13 @@ internal static class FrostedGeometryChecks
     }
 
     // 固定区域覆盖变化前后边界，保存每一张物理采样；不随当前窗口缩小而漏掉残影。
-    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, IntPtr foreground, IntPtr background, bool material) : IAsyncDisposable
+    private sealed class PhysicalFrames(string evidence, string name, System.Drawing.Rectangle bounds, FolderHeader header, IntPtr background, bool material) : IAsyncDisposable
     {
+        private IntPtr foreground;
         internal const int BufferCapacity = 64;
+        private sealed record PanelObservation(WindowsDesktop.RECT Bounds, WindowsDesktop.RECT Envelope, long Qpc);
+        private PanelObservation? panel;
+        private bool observing;
         private sealed record CapturedFrame
         {
             internal required byte[] Pixels { get; init; }
@@ -260,6 +264,8 @@ internal static class FrostedGeometryChecks
             internal WindowsDesktop.RECT BackBefore { get; init; }
             internal WindowsDesktop.RECT FrontAfter { get; init; }
             internal WindowsDesktop.RECT BackAfter { get; init; }
+            internal required PanelObservation PanelBefore { get; init; }
+            internal required PanelObservation PanelAfter { get; init; }
             internal bool Complete { get; init; }
         }
 
@@ -283,8 +289,29 @@ internal static class FrostedGeometryChecks
 
         internal void Start()
         {
+            header.Dispatcher.VerifyAccess();
+            foreground = header.Handle;
+            ObservePanel(null, EventArgs.Empty);
+            header.Surface.LayoutUpdated += ObservePanel; observing = true;
             Directory.CreateDirectory(directory); running = true;
             worker = new Thread(Produce) { IsBackground = true }; worker.Start();
+        }
+        private void ObservePanel(object? sender, EventArgs args)
+        {
+            try
+            {
+                // 布局事件只在 UI 线程复制实际变换；工作线程不访问 WPF。
+                // 包络累积本场景所有旧／新位置，保留旧画面可能出现的区域。
+                if (!header.TryGetPanelBounds(out var current, false, false)) throw new IOException("实际面板布局不可观察。");
+                var previous = Volatile.Read(ref panel);
+                var envelope = previous == null ? current : new WindowsDesktop.RECT
+                {
+                    Left = Math.Min(previous.Envelope.Left, current.Left), Top = Math.Min(previous.Envelope.Top, current.Top),
+                    Right = Math.Max(previous.Envelope.Right, current.Right), Bottom = Math.Max(previous.Envelope.Bottom, current.Bottom)
+                };
+                Volatile.Write(ref panel, new(current, envelope, Stopwatch.GetTimestamp()));
+            }
+            catch (Exception error) { Fail(error); }
         }
         internal void Mark(string text)
         {
@@ -323,17 +350,20 @@ internal static class FrostedGeometryChecks
                         var start = clock.Elapsed.TotalMilliseconds;
                         var qpcStart = Stopwatch.GetTimestamp();
                         var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
+                        var panelBefore = Volatile.Read(ref panel) ?? throw new IOException("没有实际面板观测。");
                         var frontValidBefore = WindowsDesktop.GetWindowRect(foreground, out var frontBefore);
                         var backValidBefore = WindowsDesktop.GetWindowRect(background, out var backBefore) || background == IntPtr.Zero;
                         graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
                         graphics.Flush();
                         var captured = clock.Elapsed.TotalMilliseconds;
                         var qpcCaptured = Stopwatch.GetTimestamp();
+                        var panelAfter = Volatile.Read(ref panel) ?? throw new IOException("没有实际面板观测。");
                         var frontValidAfter = WindowsDesktop.GetWindowRect(foreground, out var frontAfter);
                         var backValidAfter = WindowsDesktop.GetWindowRect(background, out var backAfter) || background == IntPtr.Zero;
                         var complete = frontValidBefore && frontValidAfter && backValidBefore && backValidAfter
+                            && Inside(panelBefore.Envelope) && Inside(panelAfter.Envelope)
                             && (material ? background != IntPtr.Zero && Inside(backBefore) && Inside(backAfter)
-                                : Inside(frontBefore) && Inside(frontAfter)
+                                : Contains(frontBefore, panelBefore.Bounds) && Contains(frontAfter, panelAfter.Bounds)
                                     && (background == IntPtr.Zero || Inside(backBefore) && Inside(backAfter)));
                         if (!complete) coverageFailures++;
                         var data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -347,6 +377,7 @@ internal static class FrostedGeometryChecks
                             Start = start, Captured = captured, QpcStart = qpcStart, QpcCaptured = qpcCaptured,
                             CaptureGcPause = GC.GetTotalPauseDuration().TotalMilliseconds - pauseBefore,
                             FrontBefore = frontBefore, BackBefore = backBefore, FrontAfter = frontAfter, BackAfter = backAfter,
+                            PanelBefore = panelBefore, PanelAfter = panelAfter,
                             Complete = complete };
                         var depth = Interlocked.Increment(ref queued);
                         if (!queue.TryAdd(sample))
@@ -385,7 +416,7 @@ internal static class FrostedGeometryChecks
                 var columnLight = new int[bounds.Width];
                 var rectangle = new System.Drawing.Rectangle(0, 0, bounds.Width, bounds.Height);
                 using var csv = new StreamWriter(Path.Combine(directory, "frames.csv"), false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
-                csv.WriteLine("frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected,coverageComplete,analyzedMs,gcPauseMs,gen0Collections,gen1Collections,gen2Collections,qpcStart,qpcCaptured,qpcSaved,consumeStartMs,encodedMs,captureGcPauseMs,imageReusedFromFrame");
+                csv.WriteLine("frame,startMs,capturedMs,savedMs,frontBeforeX,frontBeforeY,frontBeforeWidth,frontBeforeHeight,backBeforeX,backBeforeY,backBeforeWidth,backBeforeHeight,frontAfterX,frontAfterY,frontAfterWidth,frontAfterHeight,backAfterX,backAfterY,backAfterWidth,backAfterHeight,lightRatio,maxRowLightRatio,localLightRatio,localRowLightRatio,localColumnLightRatio,suspected,coverageComplete,analyzedMs,gcPauseMs,gen0Collections,gen1Collections,gen2Collections,qpcStart,qpcCaptured,qpcSaved,consumeStartMs,encodedMs,captureGcPauseMs,imageReusedFromFrame,panelBeforeX,panelBeforeY,panelBeforeWidth,panelBeforeHeight,panelAfterX,panelAfterY,panelAfterWidth,panelAfterHeight,panelEnvelopeBeforeX,panelEnvelopeBeforeY,panelEnvelopeBeforeWidth,panelEnvelopeBeforeHeight,panelEnvelopeAfterX,panelEnvelopeAfterY,panelEnvelopeAfterWidth,panelEnvelopeAfterHeight,panelBeforeQpc,panelAfterQpc");
                 string? lastPath = null;
                 var lastImageFrame = -1;
                 writerReady.TrySetResult(true);
@@ -398,7 +429,7 @@ internal static class FrostedGeometryChecks
                         var pauseBefore = GC.GetTotalPauseDuration().TotalMilliseconds;
                         var gen0Before = GC.CollectionCount(0); var gen1Before = GC.CollectionCount(1); var gen2Before = GC.CollectionCount(2);
                         var bytes = frame.Pixels;
-                        var frontBefore = frame.FrontBefore;
+                        var frontBefore = frame.PanelBefore.Bounds;
                         var light = 0; var total = 0; var maxRow = 0d;
                         var localLight = 0; var localTotal = 0; var localRowPeak = 0d;
                         var innerLeft = Math.Clamp(frontBefore.Left - bounds.Left + 4, 0, bounds.Width);
@@ -467,7 +498,7 @@ internal static class FrostedGeometryChecks
                         var score = ratio + localRatio + localRowPeak + columnPeak;
                         if (score > peakScore) { peakScore = score; peakPath = path; }
                         savedCount++;
-                        csv.WriteLine(FormattableString.Invariant($"{frame.Number},{frame.Start:F3},{frame.Captured:F3},{saved:F3},{Rect(frame.FrontBefore)},{Rect(frame.BackBefore)},{Rect(frame.FrontAfter)},{Rect(frame.BackAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect},{frame.Complete},{analyzed:F3},{gcPause:F3},{GC.CollectionCount(0)-gen0Before},{GC.CollectionCount(1)-gen1Before},{GC.CollectionCount(2)-gen2Before},{frame.QpcStart},{frame.QpcCaptured},{qpcSaved},{consumeStart:F3},{encodedAt:F3},{frame.CaptureGcPause:F3},{reusedFrom}"));
+                        csv.WriteLine(FormattableString.Invariant($"{frame.Number},{frame.Start:F3},{frame.Captured:F3},{saved:F3},{Rect(frame.FrontBefore)},{Rect(frame.BackBefore)},{Rect(frame.FrontAfter)},{Rect(frame.BackAfter)},{ratio:F6},{maxRow:F6},{localRatio:F6},{localRowPeak:F6},{columnPeak:F6},{suspect},{frame.Complete},{analyzed:F3},{gcPause:F3},{GC.CollectionCount(0)-gen0Before},{GC.CollectionCount(1)-gen1Before},{GC.CollectionCount(2)-gen2Before},{frame.QpcStart},{frame.QpcCaptured},{qpcSaved},{consumeStart:F3},{encodedAt:F3},{frame.CaptureGcPause:F3},{reusedFrom},{Rect(frame.PanelBefore.Bounds)},{Rect(frame.PanelAfter.Bounds)},{Rect(frame.PanelBefore.Envelope)},{Rect(frame.PanelAfter.Envelope)},{frame.PanelBefore.Qpc},{frame.PanelAfter.Qpc}"));
                     }
                     catch (Exception error)
                     {
@@ -502,6 +533,8 @@ internal static class FrostedGeometryChecks
         internal Task StopAsync() => stopping ??= StopCoreAsync();
         private async Task StopCoreAsync()
         {
+            header.Dispatcher.VerifyAccess();
+            if (observing) { header.Surface.LayoutUpdated -= ObservePanel; observing = false; }
             running = false;
             if (worker != null) await Task.Run(worker.Join);
             worker = null; writer = null;
@@ -530,6 +563,8 @@ internal static class FrostedGeometryChecks
         private static string Rect(WindowsDesktop.RECT rect) => $"{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top}";
         private bool Inside(WindowsDesktop.RECT rect) => rect.Right > rect.Left && rect.Bottom > rect.Top
             && rect.Left >= bounds.Left && rect.Top >= bounds.Top && rect.Right <= bounds.Right && rect.Bottom <= bounds.Bottom;
+        private static bool Contains(WindowsDesktop.RECT outer, WindowsDesktop.RECT inner) => inner.Left >= outer.Left
+            && inner.Top >= outer.Top && inner.Right <= outer.Right && inner.Bottom <= outer.Bottom;
         public ValueTask DisposeAsync() => new(StopAsync());
     }
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };

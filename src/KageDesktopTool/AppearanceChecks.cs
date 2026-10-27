@@ -56,7 +56,8 @@ internal static class AppearanceChecks
                 var header = runtime.Headers[first.Folder.Id];
                 Check(header.Host != IntPtr.Zero && WindowsDesktop.IsWindowVisible(header.Handle), "真实桌面透明窗口可见");
                 await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
-                WindowsDesktop.GetWindowRect(header.Handle, out var originalBounds);
+                Check(header.TryGetPanelBounds(out var originalBounds), "取得实际预览面板边界");
+                Check(WindowsDesktop.GetWindowRect(header.Handle, out var originalViewport), "取得实际预览原生包络");
                 var original = header.Record;
                 var dialog = runtime.CreateAppearance(header.FolderId)!;
                 dialog.Show();
@@ -87,9 +88,11 @@ internal static class AppearanceChecks
                 await workspace.RefreshAsync(displays);
                 runtime.Render();
                 Check(((SolidColorBrush)header.Surface.Background).Color.A == 64, "后台刷新保留尚未应用的实时预览");
-                WindowsDesktop.GetWindowRect(header.Handle, out var previewBounds);
-                Check(originalBounds.Equals(previewBounds) && workspace.Snapshot.Folders.Single(f => f.Folder.Id == header.FolderId).Folder == original,
-                    "预览不改变实际 HWND 边界及正式样式与布局记录");
+                Check(header.TryGetPanelBounds(out var previewBounds)
+                    && WindowsDesktop.GetWindowRect(header.Handle, out var previewViewport)
+                    && originalBounds.Equals(previewBounds) && originalViewport.Equals(previewViewport)
+                    && workspace.Snapshot.Folders.Single(f => f.Folder.Id == header.FolderId).Folder == original,
+                    "预览不改变实际面板、原生包络及正式样式与布局记录");
                 Render(header.Surface, "06-半透明预览.png");
                 Render(dialog, "06-外观设置.png");
 

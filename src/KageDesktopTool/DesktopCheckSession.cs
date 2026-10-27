@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Kage.Workspace;
 
 namespace Kage.Desktop;
@@ -90,6 +92,28 @@ internal sealed class DesktopCheckSession : IDisposable
     internal static bool OwnsPoint(FolderHeader header, Point point) => header.OwnsInputWindow(
         WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }));
 
+    internal static WindowsDesktop.RECT PanelBounds(FolderHeader header)
+    {
+        if (!header.TryGetPanelBounds(out var bounds)) throw new InvalidOperationException("实际面板边界或原生包络不可观察。");
+        return bounds;
+    }
+
+    // 离屏结构检查只渲染面板局部，不能把大包络中的平移带进图像；不是画面验收。
+    internal static RenderTargetBitmap RenderPanel(FolderHeader header)
+    {
+        if (!header.TryGetPanelBounds(out var bounds)) throw new InvalidOperationException("无法观察实际面板及包络。");
+        var surface = header.Surface;
+        var width = bounds.Right - bounds.Left; var height = bounds.Bottom - bounds.Top;
+        var image = new RenderTargetBitmap(width, height, 96 * width / surface.ActualWidth,
+            96 * height / surface.ActualHeight, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (var context = drawing.RenderOpen())
+            context.DrawRectangle(new VisualBrush(surface) { ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = new Rect(surface.RenderSize), Stretch = Stretch.Fill }, null, new Rect(surface.RenderSize));
+        image.Render(drawing);
+        return image;
+    }
+
     internal static async Task<Point> InputPointAsync(Runtime runtime, FolderHeader header, FrameworkElement element, Point offset)
     {
         var stable = 0; Point? previous = null; var point = new Point();
@@ -168,7 +192,12 @@ internal sealed class DesktopCheckSession : IDisposable
             var title = new StringBuilder(256); GetWindowText(window, title, title.Capacity);
             if (title.ToString().StartsWith("Kage · ", StringComparison.Ordinal) && WindowsDesktop.IsWindowVisible(window)
                 && WindowsDesktop.GetWindowRect(window, out var bounds) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top)
+            {
+                var known = Runtime.Current?.Headers.Values.FirstOrDefault(header => header.Handle == window);
+                if (known != null && !known.TryGetPanelBounds(out bounds)) throw new InvalidOperationException("已有 Folder 的实际面板不可观察，拒绝放置隔离夹具。");
+                // 未知进程仍保守保留整个原生范围，不能忽略正式实例的占用。
                 occupied.Add(new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
+            }
             return true;
         }
         EnumWindows((window, parameter) => { Collect(window, parameter); EnumChildWindows(window, Collect, IntPtr.Zero); return true; }, IntPtr.Zero);

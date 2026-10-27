@@ -66,7 +66,7 @@ internal static class LayoutInputChecks
                 {
                     foreach (var window in runtime.Headers.Values)
                     {
-                        WindowsDesktop.GetWindowRect(window.Handle, out var rect);
+                        var rect = DesktopCheckSession.PanelBounds(window);
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == window.FolderId);
                         Require(rect.Left == window.Record.X && rect.Top == window.Record.Y
                             && rect.Right - rect.Left == Math.Ceiling(window.Record.HeaderWidth * snapshot.DisplayScale)
@@ -128,8 +128,7 @@ internal static class LayoutInputChecks
                 Require(Saved() == saved && workspace.Snapshot.Folders.Single(f => f.Folder.Id == obstacle.Id).Folder == obstacle, "底部展开保持其他布局");
                 Geometry();
                 header.UpdateLayout();
-                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(header.Surface.ActualWidth), (int)Math.Ceiling(header.Surface.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(header.Surface); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+                var bitmap = DesktopCheckSession.RenderPanel(header); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
                 using (var stream = File.Create(Path.Combine(evidence, "upgrade-02-divider.png"))) png.Save(stream);
                 IDesktopWorkspace restarted = new DesktopWorkspace(disk, new NoStartup()); await restarted.InitializeAsync(displays);
                 Require(restarted.Snapshot.Folders.Select(f => f.Folder).SequenceEqual(workspace.Snapshot.Folders.Select(f => f.Folder)), "真实输入结束后重启恢复全部布局");

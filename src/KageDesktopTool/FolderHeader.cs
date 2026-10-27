@@ -33,6 +33,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         : !FrostedVisible ? "当前环境无法显示毛玻璃" : "";
     private readonly Runtime runtime = Runtime.Current;
     private readonly Grid layout;
+    private readonly Canvas viewport;
     private readonly Grid header;
     private readonly HeaderName title;
     internal HeaderName NameDisplay => title;
@@ -58,6 +59,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         FolderId = folder.Folder.Id;
         NativeHost = new NativeFolderHost(FolderId, new NativeFolderBridge(Dispatcher, () => Handle,
             visible => { if (!closed) { if (visible) Show(); else Hide(); } },
+            ApplyNativeGeometry,
             () => { AllowDrop = false; AllowDrop = true; },
             (message, wp, hwnd) => ForwardNativePointer(message, wp, hwnd), BackdropCaptureLost,
             () => !closed && runtime.Owns(this) && ReferenceEquals(runtime, Runtime.Current)));
@@ -149,7 +151,10 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius), BorderThickness = new Thickness(1),
             BorderBrush = FolderVisualStyle.Outline, IsHitTestVisible = false });
         Surface.Child = surfaceLayout;
-        Content = Surface;
+        // 包络不绘制也不补 alpha；输入层仍只覆盖业务面板。
+        viewport = new Canvas();
+        viewport.Children.Add(Surface);
+        Content = viewport;
         PreviewMouseMove += (_, e) =>
         {
             if (!nativeNameHover || Mouse.Captured != title) return;
@@ -443,18 +448,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         var scaleChanged = displayScale != folder.DisplayScale;
         displayScale = folder.DisplayScale;
         Record = folder.Folder;
-        var sourceScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        // Explorer 子窗口可能沿用宿主 DPI。显式补偿 WPF 渲染尺寸和命中变换。
-        var compensation = displayScale / sourceScale;
-        Surface.LayoutTransform = compensation == 1 ? Transform.Identity : new ScaleTransform(compensation, compensation);
         var bounds = FolderGeometry.For(Record, displayScale);
-        // 已显示的窗口由宿主一次定位整个原生矩形；不能先分别设置 Width、Height，
-        // 使旧坐标处先出现两个中间尺寸。首次显示前仍须准备 WPF 的初始尺寸。
-        if (!IsVisible)
-        {
-            Width = bounds.Width / sourceScale;
-            Height = bounds.Height / sourceScale;
-        }
         ConfigureDirection();
         title.Set(Record.Name, Record.NameOrientation, FolderGeometry.Side(Record));
         Contents.Visibility = Record.Expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -466,12 +460,49 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         positioning = true;
         try
         {
-            NativeHost.Display(new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted, Record.Opacity == 0), refresh);
+            var display = new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted, Record.Opacity == 0);
+            if (folder.Visible) display = display with { OrdinaryViewport = NativeFolderBounds.ForPanel(display, runtime.DisplayEnvironment) };
+            NativeHost.Display(display, refresh);
         }
         finally { positioning = false; }
         // 预览复用已有内容和图标，只补偿窗口变换；完整刷新再读取目标 DPI 图标。
         if (scaleChanged && updateContentsOnScale) Contents.Update(folder, displayScale);
+    }
+
+    private void ApplyNativeGeometry(NativeFolderDisplay display, NativeFolderBounds bounds)
+    {
+        if (closed) return;
+        var sourceScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var compensation = display.Scale / sourceScale;
+        Surface.LayoutTransform = compensation == 1 ? Transform.Identity : new ScaleTransform(compensation, compensation);
+        // 物理像素取整只在 FolderGeometry 发生；布局补偿不再重复放大。
+        Surface.Width = display.Width / display.Scale;
+        Surface.Height = display.Height / display.Scale;
+        Canvas.SetLeft(Surface, (display.X - bounds.X) / sourceScale);
+        Canvas.SetTop(Surface, (display.Y - bounds.Y) / sourceScale);
+        if (!IsVisible)
+        {
+            Width = bounds.Width / sourceScale;
+            Height = bounds.Height / sourceScale;
+        }
+    }
+
+    // 观察实际可视树，供几何与物理取证分别核对 Panel／native viewport。
+    // 不用记录坐标代替实际呈现位置；调用方必须在 UI 线程访问。
+    internal bool TryGetPanelBounds(out WindowsDesktop.RECT bounds, bool updateLayout = true, bool requireNativeContainment = true)
+    {
+        Dispatcher.VerifyAccess();
+        bounds = default;
+        if (closed || PresentationSource.FromVisual(Surface) == null) return false;
+        if (updateLayout) UpdateLayout();
+        var start = Surface.PointToScreen(new Point());
+        var end = Surface.PointToScreen(new Point(Surface.ActualWidth, Surface.ActualHeight));
+        bounds = new WindowsDesktop.RECT { Left = (int)Math.Round(start.X), Top = (int)Math.Round(start.Y),
+            Right = (int)Math.Round(end.X), Bottom = (int)Math.Round(end.Y) };
+        return bounds.Right > bounds.Left && bounds.Bottom > bounds.Top && (!requireNativeContainment
+            || WindowsDesktop.GetWindowRect(Handle, out var native)
+                && bounds.Left >= native.Left && bounds.Top >= native.Top && bounds.Right <= native.Right && bounds.Bottom <= native.Bottom);
     }
 
     private HeaderPosition? arrangedDirection;

@@ -199,7 +199,7 @@ internal static class DisplayDpiChecks
             await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
             header.UpdateLayout();
             var folder = runtime!.Workspace.Snapshot.Folders.Single(f => f.Folder.Id == header.FolderId);
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            var rectangle = DesktopCheckSession.PanelBounds(header);
             if (frosted)
             {
                 WindowsDesktop.GetWindowRect(header.Host, out var backdrop);
@@ -229,7 +229,7 @@ internal static class DisplayDpiChecks
         }
         void Screenshot(FolderHeader header, string name)
         {
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            var rectangle = DesktopCheckSession.PanelBounds(header);
             using var bitmap = new System.Drawing.Bitmap(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
             using var graphics = System.Drawing.Graphics.FromImage(bitmap);
             graphics.CopyFromScreen(rectangle.Left, rectangle.Top, 0, 0, bitmap.Size);

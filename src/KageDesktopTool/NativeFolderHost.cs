@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
@@ -9,10 +12,29 @@ internal enum NativeFolderRefresh { Geometry, Retry, Recreate }
 
 // 所有几何均为屏幕物理像素；宿主不读取工作区、样式事务或可视树。
 internal sealed record NativeFolderDisplay(int X, int Y, int Width, int Height, double Scale,
-    bool Visible, bool Frosted, int Strength, bool EffectsAllowed, bool TransparentInput = false);
+    bool Visible, bool Frosted, int Strength, bool EffectsAllowed, bool TransparentInput = false,
+    NativeFolderBounds? OrdinaryViewport = null);
+
+internal sealed record NativeFolderBounds(int X, int Y, int Width, int Height)
+{
+    // 同屏交互使用整个工作区；只有跨屏过渡才扩大到相交工作区的包络。
+    // 不改变业务 Panel，也不把屏幕空洞判为业务可放置区域。
+    internal static NativeFolderBounds ForPanel(NativeFolderDisplay panel, IReadOnlyList<DisplayArea> displays)
+    {
+        var touched = displays.Where(area => panel.X < (long)area.X + area.Width && (long)panel.X + panel.Width > area.X
+            && panel.Y < (long)area.Y + area.Height && (long)panel.Y + panel.Height > area.Y).ToArray();
+        if (touched.Length == 0) throw new InvalidOperationException("可见面板没有对应的实际工作区。");
+        var left = Math.Min(panel.X, touched.Min(area => area.X));
+        var top = Math.Min(panel.Y, touched.Min(area => area.Y));
+        var right = Math.Max((long)panel.X + panel.Width, touched.Max(area => (long)area.X + area.Width));
+        var bottom = Math.Max((long)panel.Y + panel.Height, touched.Max(area => (long)area.Y + area.Height));
+        return new(left, top, checked((int)(right - left)), checked((int)(bottom - top)));
+    }
+}
 
 internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
-    Action<bool> SetVisible, Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active);
+    Action<bool> SetVisible, Action<NativeFolderDisplay, NativeFolderBounds> SetGeometry,
+    Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active);
 
 // 借用前景 HWND，独占背景与 OLE；普通和毛玻璃挂接共享同一恢复协议。
 internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge) : IDisposable
@@ -64,18 +86,19 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (retained || disposed) return;
         if (!display.Visible || Host == IntPtr.Zero)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
+        PrepareForeground(display);
         bridge.SetVisible(true);
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
             || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground)))
             FallBack(display);
         if (retained || disposed) return;
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, Foreground)
-            || !WindowsDesktop.Position(Foreground, ForegroundParent, display.X, display.Y, display.Width, display.Height))
+            || !PositionForeground(display))
         {
             FallBack(display);
             if (retained || disposed) return;
             if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, Foreground)
-                || !WindowsDesktop.Position(Foreground, ForegroundParent, display.X, display.Y, display.Width, display.Height))
+                || !PositionForeground(display))
             {
                 // 回退可能已经建立普通透明输入层。前景无法定位时也必须结束该层，
                 // 否则不可见的 Folder 仍会遮挡桌面输入；安全脱离失败仍由 retained 保护。
@@ -84,6 +107,24 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
                 bridge.SetVisible(false);
             }
         }
+    }
+
+    private NativeFolderBounds ForegroundBounds(NativeFolderDisplay display) => backdrop?.HasMaterial == true
+        ? new(display.X, display.Y, display.Width, display.Height)
+        : display.OrdinaryViewport ?? NativeFolderBounds.ForPanel(display, WindowsDesktop.Displays());
+
+    private void PrepareForeground(NativeFolderDisplay display) => bridge.SetGeometry(display, ForegroundBounds(display));
+
+    private bool PositionForeground(NativeFolderDisplay display)
+    {
+        var bounds = ForegroundBounds(display);
+        // 显示实际路径可能已因创建／定位失败回退，不能沿用最初的材质意图。
+        bridge.SetGeometry(display, bounds);
+        if (backdrop?.HasMaterial != true && WindowsDesktop.Attached(Foreground, ForegroundParent)
+            && WindowsDesktop.GetWindowRect(Foreground, out var actual)
+            && actual.Left == bounds.X && actual.Top == bounds.Y
+            && actual.Right - actual.Left == bounds.Width && actual.Bottom - actual.Top == bounds.Height) return true;
+        return WindowsDesktop.Position(Foreground, ForegroundParent, bounds.X, bounds.Y, bounds.Width, bounds.Height);
     }
 
     private void Attach(bool useBackdrop, bool preserveFailure, bool useMaterial, bool transparentInput)

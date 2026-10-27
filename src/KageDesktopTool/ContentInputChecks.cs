@@ -547,9 +547,7 @@ internal static partial class ContentInputChecks
     { var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0); var pixels = new byte[converted.PixelWidth * converted.PixelHeight * 4]; converted.CopyPixels(pixels, converted.PixelWidth * 4, 0); return pixels; }
     private static void Render(FolderHeader header, string path)
     {
-        var scale = VisualTreeHelper.GetDpi(header).DpiScaleX;
-        var image = new RenderTargetBitmap((int)Math.Ceiling(header.ActualWidth * scale), (int)Math.Ceiling(header.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-        image.Render(header); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
+        var image = DesktopCheckSession.RenderPanel(header); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
         using var file = File.Create(path); encoder.Save(file);
     }
     private static void CheckHit(FolderHeader header, Point point)

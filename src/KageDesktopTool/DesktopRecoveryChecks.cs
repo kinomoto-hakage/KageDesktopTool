@@ -114,7 +114,7 @@ internal static class DesktopRecoveryChecks
                 Check(runtime.HotkeyRegistered || !hotkeyProbe, "热键由控制器或现有应用占用，托盘创建入口继续有效");
                 var fixtureScale = WindowsDesktop.Displays().First().Scale;
                 covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
-                    Top = first.Record.Y / fixtureScale, Width = first.Width + 60, Height = first.Height + 60,
+                    Top = first.Record.Y / fixtureScale, Width = first.Surface.ActualWidth + 60, Height = first.Surface.ActualHeight + 60,
                     Background = Brushes.DarkBlue };
                 covering.Show();
                 covering.Activate();
@@ -430,7 +430,7 @@ internal static class DesktopRecoveryChecks
         }
     }
     private static Point HeaderPoint(FolderHeader header)
-    { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
+    { header.UpdateLayout(); return header.HeaderInput.PointToScreen(new Point(50, 16)); }
     private static IntPtr Hit(Point point) => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
     private static void Click(Point point)
     { SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }

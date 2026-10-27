@@ -397,7 +397,7 @@ internal static class FileMoveChecks
         }
     }
 
-    private static Point HeaderCenter(FolderHeader header) { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 70, rectangle.Top + 24); }
+    private static Point HeaderCenter(FolderHeader header) { header.UpdateLayout(); return header.HeaderInput.PointToScreen(new Point(50, 16)); }
     private static Point Center(Rect rectangle) => new(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
     private static AutomationElement? FindItem(AutomationElement root, params string[] names) => root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)).Cast<AutomationElement>().FirstOrDefault(item => names.Contains(item.Current.Name));
     private static AutomationElement? ShellItem(IntPtr window, string name) => FindItem(AutomationElement.FromHandle(window), name, Path.GetFileNameWithoutExtension(name));

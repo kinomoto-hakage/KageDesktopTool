@@ -105,7 +105,7 @@ internal static partial class ContentInputChecks
                 }
                 void Bounds()
                 {
-                    WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                    var rect = DesktopCheckSession.PanelBounds(header);
                     var scale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).DisplayScale;
                     var expected = FolderGeometry.For(header.Record, scale);
                     Require(rect.Left == expected.X && rect.Top == expected.Y && rect.Right - rect.Left == expected.Width
@@ -279,10 +279,7 @@ internal static partial class ContentInputChecks
 
                 RenderTargetBitmap Capture()
                 {
-                    var dpi = VisualTreeHelper.GetDpi(header).DpiScaleX;
-                    var bitmap = new RenderTargetBitmap((int)Math.Ceiling(header.ActualWidth * dpi), (int)Math.Ceiling(header.ActualHeight * dpi),
-                        96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
-                    bitmap.Render(header); return bitmap;
+                    return DesktopCheckSession.RenderPanel(header);
                 }
             }
             catch (Exception e)
@@ -354,7 +351,7 @@ internal static partial class ContentInputChecks
                         var header = runtime.Headers[record.Id]; await header.Contents.IconsLoaded; header.UpdateLayout();
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == record.Id);
                         var expected = FolderGeometry.For(record, snapshot.DisplayScale);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                        var rect = DesktopCheckSession.PanelBounds(header);
                         Require(header.Record == record && rect.Left == expected.X && rect.Top == expected.Y
                             && rect.Right - rect.Left == expected.Width && rect.Bottom - rect.Top == expected.Height
                             && WindowsDesktop.IsWindowVisible(header.Handle) && header.Contents.Items.Items.Count == 1,

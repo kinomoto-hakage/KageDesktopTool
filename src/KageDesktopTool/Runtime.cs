@@ -59,6 +59,7 @@ internal sealed class Runtime : IDisposable
     private bool? reportedAvailability;
     private bool displayRefreshPending;
     private DisplayArea[] displayEnvironment = WindowsDesktop.Displays();
+    internal IReadOnlyList<DisplayArea> DisplayEnvironment => displayEnvironment;
     private LayoutInteraction? activeInteraction;
     private FolderHeader? interactionOwner;
     private LayoutInteraction? committingInteraction;

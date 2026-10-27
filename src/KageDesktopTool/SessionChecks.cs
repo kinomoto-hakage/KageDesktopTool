@@ -58,13 +58,12 @@ internal static class SessionChecks
                 var first = headers[0];
                 Check(first.AllowsTransparency && ((SolidColorBrush)first.Surface.Background).Color.A is > 0 and < 255, "头部背景半透明");
                 first.UpdateLayout();
-                var image = new RenderTargetBitmap((int)first.Width, (int)first.Height, 96, 96, PixelFormats.Pbgra32);
-                image.Render(first);
+                var image = DesktopCheckSession.RenderPanel(first);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(image));
                 using (var preview = File.Create(Path.Combine(evidence, "正式头部.png"))) encoder.Save(preview);
-                WindowsDesktop.GetWindowRect(headers[0].Handle, out var a);
-                WindowsDesktop.GetWindowRect(headers[1].Handle, out var b);
+                var a = DesktopCheckSession.PanelBounds(headers[0]);
+                var b = DesktopCheckSession.PanelBounds(headers[1]);
                 Check(a.Right <= b.Left || b.Right <= a.Left || a.Bottom <= b.Top || b.Bottom <= a.Top, "实际头部窗口不重叠");
                 File.WriteAllText(Path.Combine(fixture, "内容", "真实工作", "保留.txt"), "隔离真实内容");
                 runtime.ShowSettings();
