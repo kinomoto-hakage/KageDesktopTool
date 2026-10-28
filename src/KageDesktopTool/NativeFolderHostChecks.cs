@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -51,6 +52,12 @@ internal static class NativeFolderHostChecks
                 Require(Math.Abs(panelStart.X - bounds.X) < 1 && Math.Abs(panelStart.Y - bounds.Y) < 1
                     && Math.Abs(panelEnd.X - bounds.X - bounds.Width) < 1 && Math.Abs(panelEnd.Y - bounds.Y - bounds.Height) < 1,
                     "实际可见面板仍匹配业务物理位置和尺寸");
+                ShowNativeWindow(header.Handle, 0);
+                File.AppendAllText(log, $"原生隐藏后：WPF IsVisible={header.IsVisible}；Visibility={header.Visibility}；native Visible={WindowsDesktop.IsWindowVisible(header.Handle)}\n");
+                Require(!WindowsDesktop.IsWindowVisible(header.Handle), "本实例的原生隐藏夹具已实际生效");
+                native.Display(intent);
+                Require(header.IsVisible && WindowsDesktop.IsWindowVisible(header.Handle) && native.Attached,
+                    "包络未变化时，原生隐藏仍可通过正式显示意图恢复");
                 native.Display(intent with { Frosted = true });
                 for (var attempt = 0; attempt < 30 && !native.FrostedAttached; attempt++)
                 {
@@ -93,4 +100,5 @@ internal static class NativeFolderHostChecks
     }
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
+    [DllImport("user32.dll", EntryPoint = "ShowWindow")] private static extern bool ShowNativeWindow(IntPtr window, int command);
 }

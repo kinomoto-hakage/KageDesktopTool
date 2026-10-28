@@ -364,6 +364,21 @@ internal static class TransparentInputChecks
             require(!WindowsDesktop.IsWindow(before) && (remaining == IntPtr.Zero || !WindowsDesktop.IsWindowVisible(remaining))
                 && hit != remaining, "双定位失败不留下遮挡桌面的幽灵透明输入层");
             require(GetCapture() != before && (remaining == IntPtr.Zero || GetCapture() != remaining), "双定位失败归还本 Folder 捕获");
+            var becameVisible = false;
+            DependencyPropertyChangedEventHandler visibility = (_, args) => becameVisible |= args.NewValue is true;
+            header.IsVisibleChanged += visibility;
+            try
+            {
+                var hits = fault.Hits;
+                native.Display(display);
+                require(fault.Hits == hits + 2 && !becameVisible && !native.Attached
+                    && !WindowsDesktop.IsWindowVisible(header.Handle),
+                    "隐藏状态双定位失败重试不先显示未经定位的前景");
+                var retryLayer = native.Background;
+                require(retryLayer == IntPtr.Zero || !WindowsDesktop.IsWindowVisible(retryLayer),
+                    "隐藏状态失败重试不残留透明输入层");
+            }
+            finally { header.IsVisibleChanged -= visibility; }
         }
         native.Display(display, NativeFolderRefresh.Retry); await Task.Delay(100);
         require(native.Attached && WindowsDesktop.IsWindowVisible(header.Handle) && DesktopCheckSession.OwnsPoint(header, Blank()),
