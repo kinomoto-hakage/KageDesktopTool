@@ -22,3 +22,23 @@ V2 的 324 项输出、7 项源码摘要均回读一致。build identity `22C016
 原型在仓库外 `C:/Users/ZYX/.codex/visualizations/2026/10/24/01a16cf1-98b1-7c90-9573-26e09fd71e91/wpf-live-material-probe/`。V1 完整快照、两次材质原始采集及普通 smoke 共 3,040 文件已逐项核验保存主工作区 `.scratch/check-runs/folder-upgrade-start/ordinary-ed05-and-material-live-archive/`；原配对记录不变。
 
 产品仍须证明 Explorer 捕获不采回自身、正常应用层级和键盘焦点、viewport 外原生输入／OLE、资源寿命、最终同包矩阵与恢复。此原型尚未证明完整可用的产品路线。
+
+## 独立 owned 前景的层级机制探索
+
+2026-10-28。另一个仓库外原型先不接材质，仅验证固定工作区 WPF 前景直接 owned 于实际 Explorer root 时，能否同时保留真实键盘输入和普通应用覆盖。A 只初始沉底；B 在自有 WM_WINDOWPOSCHANGING 中仅设置 HWND_BOTTOM、清除 NOZORDER，不吞消息、不递归定位，也不添加官方会忽略的 NOACTIVATE／NOOWNERZORDER 位。
+
+初始覆盖夹具曾被桌面遮住，V1／V2 未进入目标交互；V3 虽已真实显示洋红窗口，但单次 Activate 返回 false，新增的 API 前置断言拒绝 Ready。各次原退出 2 保留。V4 保留该调用及诊断，只依据实际可见／非最小化／非 cloaked／自有命中／洋红像素发布 Ready，随后原有真实点击必须使 helper 获得前台，才开始前景操作。没有弱化真实输入目标与责任保护。
+
+同一冻结 V4（build identity `33E68EE232A53FA9307B3D5E2D8ECAE90EB190A44B73795478354AC3A0504E4E`）取得以下结果：
+
+| 配对 | 模式与结果 |
+| --- | --- |
+| `owned-floor-20261028T183111-9d5d9633` | A：初始覆盖成立；点击、Ctrl+A、真实 Unicode 和菜单取消后均蓝盖。收尾瞬时原生身份 Unknown 使原运行仍为 2；后来独立原生复核全部 Exited、helper 正常关窗且桌面 Restored |
+| `owned-floor-20261028T183552-9f96db6a` | B：步骤退出 0，真实选择、Unicode 全选和菜单打开／Esc 完成，普通应用持续覆盖；四进程 Exited、恢复 Restored、无收尾错误 |
+| `owned-floor-20261028T183847-54a87fe1` | 返回 A：正常退出 1，相同四项遮挡失败；52 帧完整保存、四进程 Exited、恢复 Restored |
+
+主代理打开 A 原始 `000016.png`／`000019.png` 确认洋红覆盖到蓝盖的变化；独立复核也打开反向 A `000020.png` 确认蓝盖。B 的全部 50 PNG 摘要匹配 CSV；交互区 26 帧的 24 个完整不同 SHA 已逐张打开，未确认闪盖，重叠块 `[575,680)×[245,520)` 始终精确 RGB 177/41/131。**这些交互采样平均间隔 51.20 ms、最大 143.33 ms，不能排除一帧暂态，也不是产品层级通过。** 结果仅支持继续组合动态来源的材质与层级原型。
+
+反向 A 的另一次采集器启动在原型启动前失败于 Snapshot 原子替换 AccessDenied；原 `183711-5d0f38e9` 保留 2，拒绝归属未证实。已独立核对 monitor 退出、原型未启动、桌面恢复，并归档 startup-error 文件。历史调度还曾把额外恢复审计 JSON 当作运行记录，`183223-39da0c2f` 未启动 UI 即失败；驱动已按确切运行文件名筛选，真实待恢复／Alive／Unknown 门槛保持。
+
+已有非激活 carrier 的替代路线仍有输入硬边界：透明 Composition 根不等于输入孔洞，[HTTRANSPARENT](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest) 只明确搜索同线程底窗；[SetWindowRgn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowrgn) 同时裁剪绘制区域。未将这些方案写成可用回退，未修改产品材质路径或推进票 02。
