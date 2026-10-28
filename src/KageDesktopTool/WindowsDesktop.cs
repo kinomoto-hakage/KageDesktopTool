@@ -41,12 +41,12 @@ internal static class WindowsDesktop
         return Attached(window, host) ? host : IntPtr.Zero;
     }
 
-    internal static bool Position(IntPtr window, IntPtr host, int x, int y, int width, int height, bool show = true)
+    internal static bool Position(IntPtr window, IntPtr host, int x, int y, int width, int height)
     {
         if (!Attached(window, host)) return false;
         var point = new POINT { X = x, Y = y };
         return ScreenToClient(host, ref point)
-            && SetWindowPos(window, IntPtr.Zero, point.X, point.Y, width, height, 0x10u | 0x100u | (show ? 0x40u : 0u));
+            && SetWindowPos(window, IntPtr.Zero, point.X, point.Y, width, height, 0x10 | 0x40 | 0x100);
     }
 
     // 文件拖放只向调用方返回实际目标，不泄露 Explorer 窗口类名或层次。

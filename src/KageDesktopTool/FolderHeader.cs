@@ -59,7 +59,6 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         FolderId = folder.Folder.Id;
         NativeHost = new NativeFolderHost(FolderId, new NativeFolderBridge(Dispatcher, () => Handle,
             visible => { if (!closed) { if (visible) Show(); else Hide(); } },
-            () => IsVisible,
             ApplyNativeGeometry,
             () => { AllowDrop = false; AllowDrop = true; },
             (message, wp, hwnd) => ForwardNativePointer(message, wp, hwnd), BackdropCaptureLost,

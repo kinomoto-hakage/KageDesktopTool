@@ -33,7 +33,7 @@ internal sealed record NativeFolderBounds(int X, int Y, int Width, int Height)
 }
 
 internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
-    Action<bool> SetVisible, Func<bool> IsVisible, Action<NativeFolderDisplay, NativeFolderBounds> SetGeometry,
+    Action<bool> SetVisible, Action<NativeFolderDisplay, NativeFolderBounds> SetGeometry,
     Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active);
 
 // 借用前景 HWND，独占背景与 OLE；普通和毛玻璃挂接共享同一恢复协议。
@@ -87,21 +87,18 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (!display.Visible || Host == IntPtr.Zero)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
         PrepareForeground(display);
-        // 只有普通前景的 WPF 逻辑状态尚未显示时，才先定位隐藏的原生包络。
-        // 原生或祖先被外部隐藏不等于 WPF Hide，仍沿原 show=true 路径恢复。
-        var showAfterPosition = backdrop?.HasMaterial != true && !bridge.IsVisible();
-        if (!showAfterPosition) bridge.SetVisible(true);
+        bridge.SetVisible(true);
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
             || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground)))
             FallBack(display);
         if (retained || disposed) return;
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, Foreground)
-            || !PositionForeground(display, !showAfterPosition))
+            || !PositionForeground(display))
         {
             FallBack(display);
             if (retained || disposed) return;
             if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, Foreground)
-                || !PositionForeground(display, !showAfterPosition))
+                || !PositionForeground(display))
             {
                 // 回退可能已经建立普通透明输入层。前景无法定位时也必须结束该层，
                 // 否则不可见的 Folder 仍会遮挡桌面输入；安全脱离失败仍由 retained 保护。
@@ -110,7 +107,6 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
                 bridge.SetVisible(false);
             }
         }
-        if (showAfterPosition && Host != IntPtr.Zero) bridge.SetVisible(true);
     }
 
     private NativeFolderBounds ForegroundBounds(NativeFolderDisplay display) => backdrop?.HasMaterial == true
@@ -119,7 +115,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
 
     private void PrepareForeground(NativeFolderDisplay display) => bridge.SetGeometry(display, ForegroundBounds(display));
 
-    private bool PositionForeground(NativeFolderDisplay display, bool show = true)
+    private bool PositionForeground(NativeFolderDisplay display)
     {
         var bounds = ForegroundBounds(display);
         // 显示实际路径可能已因创建／定位失败回退，不能沿用最初的材质意图。
@@ -127,9 +123,8 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (backdrop?.HasMaterial != true && WindowsDesktop.Attached(Foreground, ForegroundParent)
             && WindowsDesktop.GetWindowRect(Foreground, out var actual)
             && actual.Left == bounds.X && actual.Top == bounds.Y
-            && actual.Right - actual.Left == bounds.Width && actual.Bottom - actual.Top == bounds.Height
-            && (!show || WindowsDesktop.IsWindowVisible(Foreground))) return true;
-        return WindowsDesktop.Position(Foreground, ForegroundParent, bounds.X, bounds.Y, bounds.Width, bounds.Height, show);
+            && actual.Right - actual.Left == bounds.Width && actual.Bottom - actual.Top == bounds.Height) return true;
+        return WindowsDesktop.Position(Foreground, ForegroundParent, bounds.X, bounds.Y, bounds.Width, bounds.Height);
     }
 
     private void Attach(bool useBackdrop, bool preserveFailure, bool useMaterial, bool transparentInput)
