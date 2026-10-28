@@ -29,6 +29,7 @@ public static class Program
         if (args.Contains("--desktop-keyboard-check")) return DesktopKeyboardWindowsChecks.Run();
         if (args.Contains("--effective-display-transition-check")) return EffectiveDisplayTransitionChecks.Run();
         if (args.Contains("--native-host-check")) return NativeFolderHostChecks.Run();
+        if (args.Contains("--plain-startup-position-check")) return PlainStartupPositionChecks.Run();
         if (args.Contains("--native-host-zorder-check")) return NativeFolderZOrderChecks.Run(args.Contains("--plain"));
         if (args.Contains("--native-host-retention-check")) return NativeFolderRetentionChecks.Run();
         if (args.Contains("--native-host-failure-check")) return NativeFolderFailureChecks.Run();

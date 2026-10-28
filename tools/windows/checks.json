@@ -29,6 +29,7 @@
     { "name": "native-host", "arguments": ["--native-host-check"], "suites": ["release", "native-host"], "interactive": true, "changesSystem": false },
     { "name": "native-host-zorder", "arguments": ["--native-host-zorder-check"], "suites": ["native-host"], "interactive": true, "changesSystem": false },
     { "name": "plain-host-zorder", "arguments": ["--native-host-zorder-check", "--plain"], "suites": ["ordinary-viewport"], "interactive": true, "changesSystem": false },
+    { "name": "plain-startup-position", "arguments": ["--plain-startup-position-check"], "suites": ["ordinary-viewport"], "interactive": true, "changesSystem": false },
     { "name": "publish", "arguments": ["--publish-check"], "suites": ["release"], "interactive": false, "changesSystem": false },
     { "name": "release-workflow", "arguments": ["--release-workflow-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "session", "arguments": ["--session-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
