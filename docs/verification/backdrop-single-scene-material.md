@@ -42,3 +42,17 @@ V2 的 324 项输出、7 项源码摘要均回读一致。build identity `22C016
 反向 A 的另一次采集器启动在原型启动前失败于 Snapshot 原子替换 AccessDenied；原 `183711-5d0f38e9` 保留 2，拒绝归属未证实。已独立核对 monitor 退出、原型未启动、桌面恢复，并归档 startup-error 文件。历史调度还曾把额外恢复审计 JSON 当作运行记录，`183223-39da0c2f` 未启动 UI 即失败；驱动已按确切运行文件名筛选，真实待恢复／Alive／Unknown 门槛保持。
 
 已有非激活 carrier 的替代路线仍有输入硬边界：透明 Composition 根不等于输入孔洞，[HTTRANSPARENT](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest) 只明确搜索同线程底窗；[SetWindowRgn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowrgn) 同时裁剪绘制区域。未将这些方案写成可用回退，未修改产品材质路径或推进票 02。
+
+## 动态材质与层级的组合原型
+
+2026-10-28 取证，2026-10-29 接续独立复核。新构建 `3FCDDE37CA32D1B1011DA68F71C302063434219F2D442D1BC37930CF9B76E361` 把固定 645×470 图像、Panel 几何和清晰控件放在同一 WPF 场景，原生 viewport 为工作区。自有 source 固定在右侧 `(1100,170,685,510)`，条纹与两个橙块持续变化；**来源在面板旁边，不是真实后方或 Explorer**。本构建未改产品。
+
+- A `owned-material-20261028T203821-fba97dc3` 正常退出 1：实际点击、Ctrl+A、文字、菜单取消及来源蓝绿后都覆盖普通应用；206 次读回、203 次上传，monitor 306／306、丢帧 0。原图 063 确认初始洋红覆盖，180 确认后来的蓝盖。
+- B `owned-material-20261028T204206-5fe7e49f` 步骤退出 0：六轮内部几何往返及真实键盘／菜单完成，199 次读回、197 次上传，来源有请求后新绿色帧；容量 1 槽无待处理引用，timer 已停止。两帧在交接前被后来的帧替换，原始计数保留；不是采集器丢帧。monitor 300／300、丢帧 0。
+- 两次均四进程 Exited、原 foreground／source／helper HWND 失效、桌面 Restored，无收尾错误。source 与 foreground 属于同一原型进程。关闭结论依赖冻结 Dispose 正常返回、原始零错误及退出审计，没有伪造资源关闭布尔。
+
+B 全部 300 PNG 已新算 SHA 并匹配 CSV。Stage01–07 内 218 帧的严格重叠块 `[575,680)×[245,520)` 全为精确洋红，平均间隔 20.0874 ms、最大 51.9032 ms，不能覆盖帧间空隙。独立完整打开 20 张 B 原图，覆盖多档几何、反向、选择、文字与蓝绿；这批抽样未确认额外白底、旧裁剪或分离的白边。225／226 保留可见的菜单关闭淡出，未将该可见层抹去。完整不同 SHA 有 274 个，**没有宣称逐张人工视觉通过**。
+
+复核脚本、逐帧字段、打开清单及限制位于主工作区 `.scratch/check-runs/folder-upgrade-start/20261029-combo-review/`。raw ROI 只到 x1000，source 本体从 x1100 开始；不能声称这些图直接展示 source 本体。物理面板蓝绿、source 自有更新及捕获／上传日志共同提供本原型的有限证据。
+
+下一步仍先验证真实 Explorer root 捕获与自身排除，以及同一个已创建 WPF HWND 的 child↔owned 转换。Runtime 先 EnsureHandle、后显示投影，创建前设置 Owner 的小实验不足以覆盖产品。两项独立原型目前仅准备，未取得真实通过；大 bitmap 成本、Panel 外 OLE、最终同包矩阵／恢复和用户阶段检查继续保留。
