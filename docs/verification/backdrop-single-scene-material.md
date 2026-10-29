@@ -56,3 +56,5 @@ B 全部 300 PNG 已新算 SHA 并匹配 CSV。Stage01–07 内 218 帧的严格
 复核脚本、逐帧字段、打开清单及限制位于主工作区 `.scratch/check-runs/folder-upgrade-start/20261029-combo-review/`。raw ROI 只到 x1000，source 本体从 x1100 开始；不能声称这些图直接展示 source 本体。物理面板蓝绿、source 自有更新及捕获／上传日志共同提供本原型的有限证据。
 
 下一步仍先验证真实 Explorer root 捕获与自身排除，以及同一个已创建 WPF HWND 的 child↔owned 转换。Runtime 先 EnsureHandle、后显示投影，创建前设置 Owner 的小实验不足以覆盖产品。两项独立原型目前仅准备，未取得真实通过；大 bitmap 成本、Panel 外 OLE、最终同包矩阵／恢复和用户阶段检查继续保留。
+
+2026-10-29 晚间接续：实际 Explorer root 的动态来源与前景排除已完成局部真实取证；可见 child↔owned 往返确认蓝盖与整块前景消失，不能接入产品。固定 owned 加 DefView 输入 child 的透明点击／拖动机制取得单变量红→绿→红，业务及 OLE 仍未验证。最新构建、原始帧、恢复和明确限制见[Explorer 捕获与拓扑边界](backdrop-explorer-capture-and-topology.md)，以上“仅准备”是早期检查点状态，不是当前结论。
