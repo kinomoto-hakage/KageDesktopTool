@@ -26,16 +26,8 @@ internal sealed class FolderSurface : Border
     internal FolderSurface()
     {
         CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius);
-    }
-
-    // 裁剪随同本轮 Arrange 的 RenderSize 产生，而不是在延后的 SizeChanged 通知
-    // 再独立改写 Visual.Clip；上下／左右锚定缩放时，位移和圆角必须属于同一布局提交。
-    protected override Geometry GetLayoutClip(Size layoutSlotSize)
-    {
-        var rounded = new RectangleGeometry(new Rect(RenderSize),
+        SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize),
             FolderVisualStyle.CornerRadius, FolderVisualStyle.CornerRadius);
-        var layoutClip = base.GetLayoutClip(layoutSlotSize);
-        return layoutClip == null ? rounded : Geometry.Combine(rounded, layoutClip, GeometryCombineMode.Intersect, null);
     }
 
     internal void Apply(FolderRecord folder)
@@ -66,6 +58,7 @@ internal sealed class FolderSurface : Border
         if (!record.Expanded)
         {
             drawing.DrawGeometry(headerBrush, null, outer);
+            DrawOutline(drawing);
             return;
         }
         var side = FolderGeometry.Side(record);
@@ -80,5 +73,16 @@ internal sealed class FolderSurface : Border
         var headGeometry = new RectangleGeometry(head);
         drawing.DrawGeometry(Background, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Exclude, null));
         drawing.DrawGeometry(headerBrush, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Intersect, null));
+        DrawOutline(drawing);
+    }
+
+    private void DrawOutline(DrawingContext drawing)
+    {
+        // 描边与材质、着色使用同一轮 RenderSize，不再等待另一个 Border 的 Arrange。
+        // 笔画中心内缩半个 DIP，使 1 DIP 轮廓仍完全位于原面板范围内。
+        const double inset = .5;
+        var bounds = new Rect(inset, inset, Math.Max(0, RenderSize.Width - 1), Math.Max(0, RenderSize.Height - 1));
+        var radius = Math.Max(0, FolderVisualStyle.CornerRadius - inset);
+        drawing.DrawRoundedRectangle(null, new Pen(FolderVisualStyle.Outline, 1), bounds, radius, radius);
     }
 }
