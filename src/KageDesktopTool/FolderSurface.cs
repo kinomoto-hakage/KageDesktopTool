@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Kage.Workspace;
 
 namespace Kage.Desktop;
@@ -11,6 +12,16 @@ internal sealed class FolderSurface : Border
 {
     private FolderRecord? record;
     private Brush headerBrush = Brushes.Transparent;
+    private BitmapSource? material;
+    private NativeFolderBounds? materialBounds;
+    private int panelX, panelY;
+    private double scale = 1;
+
+    internal void PositionMaterial(int x, int y, double displayScale)
+    { panelX = x; panelY = y; scale = displayScale; InvalidateVisual(); }
+
+    internal void SetMaterial(BitmapSource? image, NativeFolderBounds? bounds)
+    { material = image; materialBounds = bounds; InvalidateVisual(); }
 
     internal FolderSurface()
     {
@@ -35,6 +46,15 @@ internal sealed class FolderSurface : Border
     {
         if (record == null || ActualWidth <= 0 || ActualHeight <= 0) return;
         var outer = new RectangleGeometry(new Rect(RenderSize), FolderVisualStyle.CornerRadius, FolderVisualStyle.CornerRadius);
+        if (material != null && materialBounds is { } bounds)
+        {
+            // 模糊图像、着色、裁剪和清晰控件属于同一 WPF 场景。
+            // 图像按真实工作区采样，不随面板尺寸拉伸；着色 alpha 不改变模糊强度。
+            drawing.PushClip(outer);
+            drawing.DrawImage(material, new Rect((bounds.X - panelX) / scale, (bounds.Y - panelY) / scale,
+                bounds.Width / scale, bounds.Height / scale));
+            drawing.Pop();
+        }
         if (!record.Expanded)
         {
             drawing.DrawGeometry(headerBrush, null, outer);

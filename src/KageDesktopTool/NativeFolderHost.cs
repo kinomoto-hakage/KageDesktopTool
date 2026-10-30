@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Kage.Workspace;
 
@@ -34,7 +36,8 @@ internal sealed record NativeFolderBounds(int X, int Y, int Width, int Height)
 
 internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
     Action<bool> SetVisible, Func<bool> IsVisible, Action<NativeFolderDisplay, NativeFolderBounds> SetGeometry,
-    Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active);
+    Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active,
+    Action<BitmapSource?, NativeFolderBounds?> SetMaterial);
 
 // 借用前景 HWND，独占背景与 OLE；普通和毛玻璃挂接共享同一恢复协议。
 internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge) : IDisposable
@@ -50,13 +53,14 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
     private BackdropDropTarget? dropTarget;
     private bool oleInitialized;
     private bool dropRegistered;
+    private HwndSource? foregroundSource;
 
     internal bool ForegroundValid => WindowsDesktop.IsWindow(Foreground);
-    private IntPtr ForegroundParent => backdrop != null && !backdrop.HasMaterial ? backdrop.DesktopHost : host;
-    internal bool Attached => !disposed && !retained && host != IntPtr.Zero && WindowsDesktop.Attached(Foreground, ForegroundParent)
-        && (backdrop == null || WindowsDesktop.IsWindow(backdrop.DesktopHost));
-    internal IntPtr Host => Attached ? host : IntPtr.Zero;
-    private bool BackdropAttached => Attached && backdrop != null && host == backdrop.Handle;
+    internal bool Attached => !disposed && !retained && host != IntPtr.Zero && WindowsDesktop.DesktopOwned(Foreground, host)
+        && (backdrop == null || WindowsDesktop.Attached(backdrop.Handle, backdrop.DesktopHost)
+            && WindowsDesktop.GetAncestor(backdrop.DesktopHost, 2) == host);
+    internal IntPtr Host => Attached ? backdrop?.Handle ?? host : IntPtr.Zero;
+    private bool BackdropAttached => Attached && backdrop != null;
     internal bool FrostedAttached => BackdropAttached && backdrop!.HasMaterial;
     internal IntPtr ActualParent => ForegroundValid ? WindowsDesktop.GetParent(Foreground) : IntPtr.Zero;
     internal IntPtr Background => backdrop?.Handle ?? IntPtr.Zero;
@@ -87,12 +91,12 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (!display.Visible || Host == IntPtr.Zero)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
         PrepareForeground(display);
-        // 只有普通前景的 WPF 逻辑状态尚未显示时，才先定位隐藏的原生包络。
+        // WPF 逻辑状态尚未显示时，先定位隐藏的原生包络，再首次显示。
         // 原生或祖先被外部隐藏不等于 WPF Hide，仍沿原 show=true 路径恢复。
-        var showAfterPosition = backdrop?.HasMaterial != true && !bridge.IsVisible();
+        var showAfterPosition = !bridge.IsVisible();
         if (!showAfterPosition) bridge.SetVisible(true);
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
-            || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground)))
+            || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground, ForegroundBounds(display))))
             FallBack(display);
         if (retained || disposed) return;
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, Foreground)
@@ -113,9 +117,8 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (showAfterPosition && Host != IntPtr.Zero) bridge.SetVisible(true);
     }
 
-    private NativeFolderBounds ForegroundBounds(NativeFolderDisplay display) => backdrop?.HasMaterial == true
-        ? new(display.X, display.Y, display.Width, display.Height)
-        : display.OrdinaryViewport ?? NativeFolderBounds.ForPanel(display, WindowsDesktop.Displays());
+    private NativeFolderBounds ForegroundBounds(NativeFolderDisplay display) =>
+        display.OrdinaryViewport ?? NativeFolderBounds.ForPanel(display, WindowsDesktop.Displays());
 
     private void PrepareForeground(NativeFolderDisplay display) => bridge.SetGeometry(display, ForegroundBounds(display));
 
@@ -124,12 +127,12 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         var bounds = ForegroundBounds(display);
         // 显示实际路径可能已因创建／定位失败回退，不能沿用最初的材质意图。
         bridge.SetGeometry(display, bounds);
-        if (backdrop?.HasMaterial != true && WindowsDesktop.Attached(Foreground, ForegroundParent)
+        if (WindowsDesktop.DesktopOwned(Foreground, host)
             && WindowsDesktop.GetWindowRect(Foreground, out var actual)
             && actual.Left == bounds.X && actual.Top == bounds.Y
             && actual.Right - actual.Left == bounds.Width && actual.Bottom - actual.Top == bounds.Height
             && (!show || WindowsDesktop.IsWindowVisible(Foreground))) return true;
-        return WindowsDesktop.Position(Foreground, ForegroundParent, bounds.X, bounds.Y, bounds.Width, bounds.Height, show);
+        return WindowsDesktop.PositionDesktopOwned(Foreground, host, bounds.X, bounds.Y, bounds.Width, bounds.Height, show);
     }
 
     private void Attach(bool useBackdrop, bool preserveFailure, bool useMaterial, bool transparentInput)
@@ -150,23 +153,17 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
 
     private bool CreateBackdrop(bool material)
     {
-        backdrop = NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null : FrostedBackdrop.TryCreate(host, bridge, this, material);
-        if (backdrop != null && AttachBackdrop()) { host = backdrop.Handle; return true; }
+        backdrop = NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null
+            : FrostedBackdrop.TryCreate(WindowsDesktop.Host(), bridge, this, material);
+        if (backdrop != null && AttachBackdrop()) return true;
         if (ReleaseBackdrop() && !disposed) host = AttachExplorer();
         return false;
     }
 
     private bool AttachBackdrop()
     {
-        var foreground = Foreground;
-        var style = WindowsDesktop.GetWindowLongPtr(foreground, -16).ToInt64();
-        WindowsDesktop.SetWindowLongPtr(foreground, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.AttachForeground, backdrop!.Handle)) return false;
-        // 无重定向父窗口不能承载 WPF layered child 的可见画面。
-        // 普通前景沿用 Explorer 父关系，透明输入窗口为其下方的兄弟；材质仍用原父子合成。
-        var parent = backdrop.HasMaterial ? backdrop.Handle : backdrop.DesktopHost;
-        WindowsDesktop.SetParent(foreground, parent);
-        if (!WindowsDesktop.Attached(foreground, parent)) return false;
+        if (!WindowsDesktop.DesktopOwned(Foreground, host)) return false;
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.OleInitialize, backdrop.Handle) || OleInitialize(IntPtr.Zero) < 0) return false;
         oleInitialized = true;
         dropTarget = new BackdropDropTarget(this);
@@ -181,7 +178,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (!ReleaseBackdrop() || disposed) return;
         host = AttachExplorer();
         if (display.TransparentInput && host != IntPtr.Zero && CreateBackdrop(false)
-            && !backdrop!.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground))
+            && !backdrop!.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength, Foreground, ForegroundBounds(display)))
         {
             if (!ReleaseBackdrop() || disposed) return;
             host = AttachExplorer();
@@ -235,10 +232,35 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         bridge.Dispatcher.VerifyAccess();
         disposed = true;
         if (ReleaseBackdrop()) host = IntPtr.Zero;
+        foregroundSource?.RemoveHook(ForegroundMessage); foregroundSource = null;
     }
-    private IntPtr AttachExplorer() => backdrop != null && WindowsDesktop.Attached(Foreground, backdrop.Handle)
-        && NativeFolderFailures.Reject(this, NativeFolderFailure.AttachExplorer, backdrop.Handle)
-        ? IntPtr.Zero : WindowsDesktop.Attach(Foreground);
+    private IntPtr AttachExplorer()
+    {
+        if (backdrop != null && WindowsDesktop.Attached(Foreground, backdrop.Handle)
+            && NativeFolderFailures.Reject(this, NativeFolderFailure.AttachExplorer, backdrop.Handle)) return IntPtr.Zero;
+        var root = WindowsDesktop.OwnByDesktop(Foreground);
+        if (root != IntPtr.Zero && foregroundSource == null)
+        {
+            foregroundSource = HwndSource.FromHwnd(Foreground);
+            foregroundSource?.AddHook(ForegroundMessage);
+        }
+        return root;
+    }
+
+    // 激活与真实键盘焦点不应将桌面 Folder 提到普通应用上方。
+    // 只调整本 HWND 的既有定位请求，不递归定位，不吞掉 WPF 消息处理。
+    private IntPtr ForegroundMessage(IntPtr window, int message, IntPtr wp, IntPtr lp, ref bool handled)
+    {
+        if (message == 0x46 && lp != IntPtr.Zero && !disposed && WindowsDesktop.DesktopOwned(window, host))
+        {
+            var position = Marshal.PtrToStructure<WindowPosition>(lp);
+            position.After = new IntPtr(1); position.Flags &= ~4u;
+            Marshal.StructureToPtr(position, lp, false);
+        }
+        return IntPtr.Zero;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPosition { internal IntPtr Window, After; internal int X, Y, Width, Height; internal uint Flags; }
     private bool AcceptDrop(BackdropDropTarget target) => ReferenceEquals(dropTarget, target)
         && BackdropAttached && bridge.Active() && FileDrag.CanReceive;
     private void QueueDrop(BackdropDropTarget target, string[] paths) => bridge.Dispatcher.BeginInvoke(async () =>

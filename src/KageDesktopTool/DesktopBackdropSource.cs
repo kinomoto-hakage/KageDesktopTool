@@ -9,11 +9,12 @@ using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Security.Authorization.AppCapabilityAccess;
 using WinRT;
+using ApiInformation = Windows.Foundation.Metadata.ApiInformation;
 
 namespace Kage.Desktop;
 
-// 同一桌面只捕获一次。Folder 的 owned 顶层窗口及其清晰子窗口不属于
-// Explorer 的内容树，因此无需排除普通截图，也不会递归采入自身。
+// 同一实际 Explorer root 只捕获一次；固定 owned 前景不属于其 child 内容树。
+// 不修改普通截图能力；捕获会话明确排除 secondary windows，避免将自身材质递归采入。
 internal sealed class DesktopBackdropSource : IDisposable
 {
     private static readonly Dictionary<IntPtr, DesktopBackdropSource> sources = new();
@@ -24,6 +25,7 @@ internal sealed class DesktopBackdropSource : IDisposable
     internal bool Failed => failed;
     private volatile bool failed;
     internal IntPtr Root { get; }
+    private WindowsDesktop.RECT rootBounds;
     private IDirect3DDevice? device;
     private GraphicsCaptureItem? item;
     private Direct3D11CaptureFramePool? pool;
@@ -70,6 +72,10 @@ internal sealed class DesktopBackdropSource : IDisposable
         Root = root;
         try
         {
+            var desktop = WindowsDesktop.Host();
+            if (desktop == IntPtr.Zero || WindowsDesktop.GetAncestor(desktop, 2) != root
+                || !WindowsDesktop.GetWindowRect(root, out rootBounds))
+                throw new InvalidOperationException("捕获来源不是当前实际 Explorer root。");
             Marshal.ThrowExceptionForHR(D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7,
                 out var native, out _, out var context));
             try
@@ -101,10 +107,20 @@ internal sealed class DesktopBackdropSource : IDisposable
             }
             finally { Marshal.Release(factory); }
             item.Closed += Closed;
+            if (item.Size.Width != rootBounds.Right - rootBounds.Left || item.Size.Height != rootBounds.Bottom - rootBounds.Top)
+                throw new InvalidOperationException("捕获尺寸与真实 Explorer root 不一致。");
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, item.Size);
             pool.FrameArrived += FrameArrived;
             session = pool.CreateCaptureSession(item);
             session.IsCursorCaptureEnabled = false;
+            if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IncludeSecondaryWindows")
+                && ApiInformation.IsWriteablePropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IncludeSecondaryWindows"))
+            {
+                var secondary = session.As<IGraphicsCaptureSession6>();
+                secondary.SetIncludeSecondaryWindows(0);
+                secondary.GetIncludeSecondaryWindows(out var included);
+                if (included != 0) throw new InvalidOperationException("捕获会话未排除 secondary windows。");
+            }
             session.As<IGraphicsCaptureSession3>().SetBorderRequired(0);
             session.StartCapture();
         }
@@ -140,7 +156,8 @@ internal sealed class DesktopBackdropSource : IDisposable
             {
                 var next = sender.TryGetNextFrame();
                 if (next == null) return;
-                if (item == null || next.ContentSize.Width != item.Size.Width || next.ContentSize.Height != item.Size.Height)
+                if (item == null || next.ContentSize.Width != item.Size.Width || next.ContentSize.Height != item.Size.Height
+                    || !WindowsDesktop.GetWindowRect(Root, out var actual) || !actual.Equals(rootBounds))
                 { next.Dispose(); failed = true; return; }
                 bitmap?.Dispose(); frame?.Dispose();
                 frame = next;
@@ -196,6 +213,12 @@ internal sealed class DesktopBackdropSource : IDisposable
     [ComImport, Guid("f2cdd966-22ae-5ea1-9596-3a289344c3be"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IGraphicsCaptureSession3
     { void GetIIds(out uint count, out IntPtr ids); void GetRuntimeClassName(out IntPtr name); void GetTrustLevel(out int level); void GetBorderRequired(out byte value); void SetBorderRequired(byte value); }
+    [ComImport, Guid("d7419236-be20-5e9f-bcd6-c4e98fd6afdc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureSession6
+    {
+        void GetIIds(out uint count, out IntPtr ids); void GetRuntimeClassName(out IntPtr name); void GetTrustLevel(out int level);
+        void GetIncludeSecondaryWindows(out byte value); void SetIncludeSecondaryWindows(byte value);
+    }
     [ComImport, Guid("743ED370-06EC-5040-A58A-901F0F757095"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IGraphicsCaptureAccessStatics
     { void GetIIds(out uint count, out IntPtr ids); void GetRuntimeClassName(out IntPtr name); void GetTrustLevel(out int level); void RequestAccessAsync(int request, out IntPtr operation); }

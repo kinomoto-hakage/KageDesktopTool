@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Automation;
 using Kage.Workspace;
 
@@ -28,6 +29,31 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
     internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host) && GetParent(window) == host;
+
+    internal static bool DesktopOwned(IntPtr window, IntPtr root) => IsWindow(window) && IsWindow(root)
+        && GetParent(window) == root && GetAncestor(window, 2) == window
+        && (GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) == 0;
+
+    // 正式 Folder 的前景自首次展示起保持顶层 owned；材质开关不再更改它的父子关系。
+    // 既有 Attach 仍供真实桌面来源夹具和其他 child 调用方使用。
+    internal static IntPtr OwnByDesktop(IntPtr window)
+    {
+        var view = Host();
+        var root = view == IntPtr.Zero ? IntPtr.Zero : GetAncestor(view, 2);
+        if (!IsWindow(window) || !IsWindow(root)) return IntPtr.Zero;
+        if (DesktopOwned(window, root)) return root;
+        var style = GetWindowLongPtr(window, -16).ToInt64();
+        if ((style & 0x40000000L) != 0 || GetAncestor(window, 2) != window) SetParent(window, IntPtr.Zero);
+        SetWindowLongPtr(window, -16, new IntPtr((style & ~0x40000000L) | 0x80000000L));
+        if (HwndSource.FromHwnd(window)?.RootVisual is Window foreground)
+            new WindowInteropHelper(foreground).Owner = root;
+        else SetWindowLongPtr(window, -8, root);
+        return DesktopOwned(window, root) ? root : IntPtr.Zero;
+    }
+
+    internal static bool PositionDesktopOwned(IntPtr window, IntPtr root, int x, int y, int width, int height, bool show)
+        => DesktopOwned(window, root) && SetWindowPos(window, new IntPtr(1), x, y, width, height,
+            0x10u | 0x100u | (show ? 0x40u : 0u));
 
     internal static IntPtr Attach(IntPtr window)
     {
@@ -150,6 +176,7 @@ internal static class WindowsDesktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
     [DllImport("user32.dll")] internal static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rectangle);

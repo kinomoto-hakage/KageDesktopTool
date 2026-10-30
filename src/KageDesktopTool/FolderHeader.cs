@@ -57,13 +57,15 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal FolderHeader(FolderSnapshot folder)
     {
         FolderId = folder.Folder.Id;
+        Surface = new FolderSurface();
         NativeHost = new NativeFolderHost(FolderId, new NativeFolderBridge(Dispatcher, () => Handle,
             visible => { if (!closed) { if (visible) Show(); else Hide(); } },
             () => IsVisible,
             ApplyNativeGeometry,
             () => { AllowDrop = false; AllowDrop = true; },
             (message, wp, hwnd) => ForwardNativePointer(message, wp, hwnd), BackdropCaptureLost,
-            () => !closed && runtime.Owns(this) && ReferenceEquals(runtime, Runtime.Current)));
+            () => !closed && runtime.Owns(this) && ReferenceEquals(runtime, Runtime.Current),
+            (image, bounds) => { if (!closed) Surface.SetMaterial(image, bounds); }));
         Record = folder.Folder;
         Title = "Kage · " + Record.Name;
         WindowStyle = WindowStyle.None;
@@ -76,7 +78,6 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        Surface = new FolderSurface();
         layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Record.HeaderHeight) });
         layout.RowDefinitions.Add(new RowDefinition());
@@ -480,6 +481,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         // 物理像素取整只在 FolderGeometry 发生；布局补偿不再重复放大。
         Surface.Width = display.Width / display.Scale;
         Surface.Height = display.Height / display.Scale;
+        Surface.PositionMaterial(display.X, display.Y, display.Scale);
         Canvas.SetLeft(Surface, (display.X - bounds.X) / sourceScale);
         Canvas.SetTop(Surface, (display.Y - bounds.Y) / sourceScale);
         if (!IsVisible)

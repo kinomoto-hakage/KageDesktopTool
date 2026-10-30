@@ -70,7 +70,11 @@ internal static class NativeFolderHostChecks
                 }
                 var background = native.Host;
                 Require(native.FrostedAttached && native.OwnsInputWindow(background)
-                    && WindowsDesktop.GetParent(header.Handle) == background, "毛玻璃显示意图建立真实背景并统一输入归属");
+                    && WindowsDesktop.GetParent(header.Handle) == explorerRoot
+                    && WindowsDesktop.GetParent(background) == WindowsDesktop.Host(),
+                    "毛玻璃显示意图保持同一 owned 前景，透明输入 child 仍属真实 DefView");
+                Require(WindowsDesktop.GetWindowRect(header.Handle, out var materialViewport) && materialViewport.Equals(viewport),
+                    "普通切换毛玻璃不改变工作区 viewport");
                 native.Display(intent with { Frosted = true, Visible = false });
                 Require(native.Attached && !WindowsDesktop.IsWindowVisible(header.Handle)
                     && !WindowsDesktop.IsWindowVisible(background), "请求隐藏与实际挂接分别表达");
@@ -80,7 +84,8 @@ internal static class NativeFolderHostChecks
                 Require(native.ForegroundValid && !native.Attached && !native.FrostedAttached
                     && native.Host == IntPtr.Zero && !native.OwnsInputWindow(background), "显示更新之间发生的真实脱离立即反映在查询中");
                 native.Display(intent);
-                Require(native.Attached && !native.FrostedAttached && !WindowsDesktop.IsWindow(background), "普通模式恢复释放旧背景而保留前景");
+                Require(native.Attached && !native.FrostedAttached && !WindowsDesktop.IsWindow(background)
+                    && WindowsDesktop.GetParent(header.Handle) == explorerRoot, "普通模式恢复释放旧背景并恢复同一 owned 前景");
                 native.Display(intent with { Frosted = true });
                 background = native.Host;
                 header.Close();
