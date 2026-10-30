@@ -20,7 +20,7 @@ namespace Kage.Desktop;
 
 // 通过正式工作区、真实手势与连续物理屏幕采样检查几何变化。
 // 自动亮区标记只供定位；visual-review.json 未复核前不能宣称画面验收通过。
-internal static class FrostedGeometryChecks
+internal static partial class FrostedGeometryChecks
 {
     private static readonly Stopwatch clock = Stopwatch.StartNew();
     private sealed record Scene(string Layer, bool Frosted, double Opacity, int Strength, HeaderPosition Direction,
@@ -253,6 +253,7 @@ internal static class FrostedGeometryChecks
         private sealed record PanelObservation(WindowsDesktop.RECT Bounds, WindowsDesktop.RECT Envelope, long Qpc);
         private PanelObservation? panel;
         private bool observing;
+        private VisualStateTrace? visualTrace;
         private sealed record CapturedFrame
         {
             internal required byte[] Pixels { get; init; }
@@ -296,6 +297,8 @@ internal static class FrostedGeometryChecks
             ObservePanel(null, EventArgs.Empty);
             header.Surface.LayoutUpdated += ObservePanel; observing = true;
             Directory.CreateDirectory(directory); running = true;
+            visualTrace = new VisualStateTrace(header, Fail);
+            visualTrace.Start();
             worker = new Thread(Produce) { IsBackground = true }; worker.Start();
         }
         private void ObservePanel(object? sender, EventArgs args)
@@ -320,6 +323,7 @@ internal static class FrostedGeometryChecks
             lock (errorGate)
                 if (captureErrors.Count != 0) throw new AggregateException("连续物理采样已失败，停止后续场景操作。", captureErrors);
             marks.Add(FormattableString.Invariant($"{clock.Elapsed.TotalMilliseconds:F3},{text},{Stopwatch.GetTimestamp()}"));
+            visualTrace?.Mark(text);
         }
 
         private void Produce()
@@ -537,11 +541,13 @@ internal static class FrostedGeometryChecks
         {
             header.Dispatcher.VerifyAccess();
             if (observing) { header.Surface.LayoutUpdated -= ObservePanel; observing = false; }
+            visualTrace?.Stop();
             running = false;
             if (worker != null) await Task.Run(worker.Join);
             worker = null; writer = null;
             Attempt(() => { buffers?.Dispose(); pending?.Dispose(); }); buffers = null; pending = null;
             Attempt(() => File.WriteAllLines(Path.Combine(directory, "gestures.csv"), new[] { "timeMs,action,qpc" }.Concat(marks)));
+            Attempt(() => visualTrace?.Save(Path.Combine(directory, "visual-state.json")));
             if (peakPath != null) Attempt(() => File.Copy(peakPath, Path.Combine(directory, "peak.png"), true));
             Attempt(() => File.WriteAllText(Path.Combine(directory, "capture-summary.json"), JsonSerializer.Serialize(Summary(), JsonOptions)));
             if (captureErrors.Count != 0)

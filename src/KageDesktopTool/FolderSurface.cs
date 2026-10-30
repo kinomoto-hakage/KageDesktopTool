@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,6 +7,9 @@ using System.Windows.Media.Imaging;
 using Kage.Workspace;
 
 namespace Kage.Desktop;
+
+internal sealed record FolderRenderStamp(long Sequence, long Qpc, double Width, double Height, bool Expanded,
+    int PanelX, int PanelY, double Scale, NativeFolderBounds? MaterialBounds);
 
 // 头部与正文分别填色，避免叠加着色改变用户设定的背景 alpha。
 internal sealed class FolderSurface : Border
@@ -16,6 +20,9 @@ internal sealed class FolderSurface : Border
     private NativeFolderBounds? materialBounds;
     private int panelX, panelY;
     private double scale = 1;
+    internal bool ObserveDrawing { get; set; }
+    internal FolderRenderStamp? LastRenderStamp { get; private set; }
+    private long renderSequence;
 
     internal void PositionMaterial(int x, int y, double displayScale)
     { panelX = x; panelY = y; scale = displayScale; InvalidateVisual(); }
@@ -67,6 +74,7 @@ internal sealed class FolderSurface : Border
         {
             drawing.DrawGeometry(headerBrush, null, outer);
             DrawOutline(drawing);
+            StampRender();
             return;
         }
         var side = FolderGeometry.Side(record);
@@ -82,6 +90,14 @@ internal sealed class FolderSurface : Border
         drawing.DrawGeometry(Background, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Exclude, null));
         drawing.DrawGeometry(headerBrush, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Intersect, null));
         DrawOutline(drawing);
+        StampRender();
+    }
+
+    private void StampRender()
+    {
+        // 只标识 OnRender 托管函数体末尾；不是 DrawingContext 关闭、DWM 提交或呈现时刻。
+        if (ObserveDrawing) LastRenderStamp = new(++renderSequence, Stopwatch.GetTimestamp(), RenderSize.Width,
+            RenderSize.Height, record!.Expanded, panelX, panelY, scale, materialBounds);
     }
 
     private void DrawOutline(DrawingContext drawing)

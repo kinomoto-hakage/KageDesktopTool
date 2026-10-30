@@ -21,6 +21,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal bool DisplayCurrent => !closed && ReferenceEquals(runtime, Runtime.Current)
         && runtime.Owns(this) && NativeHost.ForegroundValid;
     internal FolderSurface Surface { get; }
+    // 仅供正式 Windows 检查观察几何应用边界；无订阅者时不采集或写日志。
+    internal event Action<NativeFolderDisplay, NativeFolderBounds>? NativeGeometryApplied;
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
     internal Thumb HeaderDivider { get; }
@@ -493,6 +495,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             // 再返回宿主定位透明输入 child；不等待渲染、GPU 或消息泵。
             viewport.UpdateLayout();
         }
+        NativeGeometryApplied?.Invoke(display, bounds);
     }
 
     // 观察实际可视树，供几何与物理取证分别核对 Panel／native viewport。
