@@ -148,8 +148,10 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         layout.Children.Add(HeaderDivider);
         ConfigureResize(grip, false);
         ConfigureResize(HeaderDivider, true);
-        // 描边在 Surface 的同一绘制提交内产生，不占用内容尺寸。
+        // 装饰描边叠在几何上，避免下／右头部的锚点受边框占用尺寸影响。
         var surfaceLayout = new Grid(); surfaceLayout.Children.Add(layout);
+        surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius), BorderThickness = new Thickness(1),
+            BorderBrush = FolderVisualStyle.Outline, IsHitTestVisible = false });
         Surface.Child = surfaceLayout;
         // 包络不绘制也不补 alpha；输入层仍只覆盖业务面板。
         viewport = new Canvas();
@@ -486,6 +488,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         {
             Width = bounds.Width / sourceScale;
             Height = bounds.Height / sourceScale;
+        }
+        else
+        {
+            // 可见面板先完成同一轮尺寸、Canvas 位移、裁剪和子元素布局，
+            // 再返回宿主定位透明输入 child；不等待渲染、GPU 或消息泵。
+            viewport.UpdateLayout();
         }
     }
 
