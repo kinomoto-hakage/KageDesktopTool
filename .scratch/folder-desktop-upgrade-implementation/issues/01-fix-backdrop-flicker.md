@@ -3,7 +3,7 @@
 Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: implement_01
+Assignee: ticket01_product
 Created: 2026-10-24
 
 **What to build:** 展开折叠、连续缩放和厚度调整在普通／毛玻璃及四向头部下画面正确，真实透明输入、OLE 与系统／Explorer 恢复保持可用。
@@ -57,3 +57,5 @@ Created: 2026-10-24
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
 
 2026-10-27 回撤已确认的 owned-popup 层级回归：11 个文件恢复已对照的 bafc213 父子路径，保留普通透明输入、采样与辅助进程保护，以及 portable 层级检查。该回撤的新包 CI／真实检查尚待运行，不借历史绿灯关闭票据；见[层级回归与回撤记录](../../../docs/verification/backdrop-activation-zorder.md)。
+
+2026-10-30 用户要求按 implement-spec 排查低效实施并继续。当前由全新上下文的 `ticket01_product` 唯一负责正式产品实现，复用并保留已有实施树 `codex/folder-upgrade-01-backdrop`，先合入集成 `905beee`，按 tdd 先在正式 `native-host` 入口加入 owned 拓扑红断言（`066bcff`）。主代理串行负责完整 CI／真实 Windows／恢复，独立审计流程；不以探针完成或文档提交关闭本票。工程及阶段用户验收前，依赖票保持受阻。

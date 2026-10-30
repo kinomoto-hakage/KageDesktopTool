@@ -10,9 +10,17 @@
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
-| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-upgrade-01-backdrop` | 实现中；尚无本次通过结论 |
+| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-upgrade-01-backdrop` | 已认领，唯一实施者 `ticket01_product`；正式宿主／单场景材质实现中，尚未通过 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
 | 02–14、16 | 尚未开始 | 保持前置约束 |
+
+## 当前唯一交付对象（2026-10-30）
+
+- 集成认领已统一为 `claimed / ticket01_product`。实施者使用全新上下文，保留原 a5 成果，在原实施树合入集成 `905beee` 后按 tdd 推进正式材质候选；主代理独占真实 Windows／完整 CI，其他代理仅只读审计与验收入口盘点。
+- 流程审计确认：认领状态双轨、集成和候选基线分叉、固定像素块遗漏前景存在正控，以及探索未及时回到产品，是应纠正的执行问题；没有据此降低矩阵／物理／用户验收要求。审计笔记位于仓库外 visual 根 `implementation-flow-audit-20261030.md`。
+- 正式红检查提交 `066bcff` 已完成完整 CI exit 0，并冻结主工作区 `.scratch/manual-review/folder-upgrade-01-owned-red-066bcff/`。真实 `native-host` 的 `20261030T180821-5aaf9767` exit 1，明确命中新增 root-owned 前景断言；PID 36828 原生 Exited，RestoreAsync 未报恢复失败，原 Failed/NeedsAttention 保留。构建／包／记录绑定见 `.scratch/check-runs/folder-upgrade-start/20261030-owned-red-checkpoint.json`。
+- 唯一下一产品改动：固定 root-owned 前景与统一 viewport、真实共享 root 帧投递到同一 WPF 材质场景、DefView 无绘制输入 child 保留业务与 OLE。编译通过后仍须由主代理跑原入口及连续物理正控，不能仅凭目标结构宣称修复。
+- 144×4 与热点执行器已存在，不重造采集器。验收盘点另指出毛玻璃透明空白 OLE／.lnk 字节／独立 EXE 重启等窄缺口，首个产品切片成立后按既有入口补齐；不继续复制独立原型套件。
 
 ## 会话与历史现场核对
 
