@@ -37,6 +37,10 @@ internal static class NativeFolderHostChecks
                 var bounds = FolderGeometry.For(folder.Folder, folder.DisplayScale);
                 var intent = new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, folder.DisplayScale, true, false, 50, true);
                 native.Display(intent);
+                var explorerRoot = GetAncestor(WindowsDesktop.Host(), 2);
+                Require((WindowsDesktop.GetWindowLongPtr(header.Handle, -16).ToInt64() & 0x40000000L) == 0
+                    && WindowsDesktop.GetParent(header.Handle) == explorerRoot,
+                    "前景首次显示即为实际 Explorer root 拥有的顶层窗口，样式切换不再改变可见 HWND 拓扑");
                 Require(native.ForegroundValid && native.Attached && !native.FrostedAttached
                     && native.Host == WindowsDesktop.GetParent(header.Handle), "普通显示意图挂接真实 Explorer");
                 Require(native.OwnsInputWindow(header.Handle) && !native.OwnsInputWindow(IntPtr.Zero), "输入归属识别真实前景并拒绝空句柄");
@@ -101,4 +105,5 @@ internal static class NativeFolderHostChecks
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     [DllImport("user32.dll", EntryPoint = "ShowWindow")] private static extern bool ShowNativeWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
 }
