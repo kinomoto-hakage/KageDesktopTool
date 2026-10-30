@@ -20,6 +20,7 @@
 - 流程审计确认：认领状态双轨、集成和候选基线分叉、固定像素块遗漏前景存在正控，以及探索未及时回到产品，是应纠正的执行问题；没有据此降低矩阵／物理／用户验收要求。审计笔记位于仓库外 visual 根 `implementation-flow-audit-20261030.md`。
 - 正式红检查提交 `066bcff` 已完成完整 CI exit 0，并冻结主工作区 `.scratch/manual-review/folder-upgrade-01-owned-red-066bcff/`。真实 `native-host` 的 `20261030T180821-5aaf9767` exit 1，明确命中新增 root-owned 前景断言；PID 36828 原生 Exited，RestoreAsync 未报恢复失败，原 Failed/NeedsAttention 保留。构建／包／记录绑定见 `.scratch/check-runs/folder-upgrade-start/20261030-owned-red-checkpoint.json`。
 - 唯一下一产品改动：固定 root-owned 前景与统一 viewport、真实共享 root 帧投递到同一 WPF 材质场景、DefView 无绘制输入 child 保留业务与 OLE。编译通过后仍须由主代理跑原入口及连续物理正控，不能仅凭目标结构宣称修复。
+- 该产品切片现已落为 `7c0be4f`／冻结 `81ad0e7`，同包 CI、正式宿主、五档强度蓝绿、普通首显、普通／材质遮挡与毛玻璃透明输入通过。首轮 smoke 完整物理复核却确认 resize GDI236／monitor688 缺边，所以不放行。仅改布局裁剪的 `1a28fa3` 仍有 GDI 异常未闭合，当前回到 81 红基线单独检验描边归属 H2。原包、原失败、完整原帧与恢复均保留；[最新产品证据](../../docs/verification/backdrop-explorer-capture-and-topology.md)明确覆盖和限制。
 - 144×4 与热点执行器已存在，不重造采集器。验收盘点另指出毛玻璃透明空白 OLE／.lnk 字节／独立 EXE 重启等窄缺口，首个产品切片成立后按既有入口补齐；不继续复制独立原型套件。
 
 ## 会话与历史现场核对

@@ -2,6 +2,35 @@
 
 2026-10-29。本文接续[单场景材质记录](backdrop-single-scene-material.md)。所有结果均来自独立原型，**没有接入产品，也没有完成票 01**。产品实施树仍冻结在 `a5f94a256c58d8bbf758d4d5dd6b32b92fbcfe1d`；普通路径的同包局部通过不能代替材质、最终矩阵或用户验收。
 
+## 2026-10-30：已转入正式产品，仍未通过
+
+本节更新上一段的历史状态：旧原型结论保持原范围；正式产品现已沿同一业务 seam 实现候选，不再停留在独立原型。用户指出实施进度不及预期后，按 implement-spec 重新统一集成认领为 `ticket01_product`，新上下文实施者复用原工作树并保留 a5 成果、合入集成基线。流程审计另存仓库外 visual 根 `implementation-flow-audit-20261030.md`；确认责任状态双轨、候选／集成基线分叉与探索未及时回到产品，但不能据此合并已知失败代码或降低验收。
+
+- `066bcff`：在正式 `native-host` 入口增加 root-owned 前景红断言；完整 CI 0，冻结完整包后真实运行 `20261030T180821-5aaf9767` 按该断言失败。PID 36828 原生退出、恢复未报错；原 Failed/NeedsAttention 不改判。
+- `7c0be4f`／冻结 `81ad0e7`：产品 `NativeFolderHost` 固定 owned 与统一 viewport；`FrostedBackdrop` 只管理 DefView 输入 child；新 `DesktopMaterialScene` 从共享真实 root 生成独占 BGRA 帧，经单帧邮箱交给 `FolderSurface`，与着色／控件同一 WPF 场景绘制。保留着色 alpha 与强度独立、透明输入与原 OLE 业务路径。具体产品说明在实施树 `docs/verification/backdrop-product-owned-scene.md`。
+- 同一个完整产品包 `.scratch/manual-review/folder-upgrade-01-owned-scene-81ad0e7/` 完整 CI 0；正式 `native-host`（`181956-78e293ea`）、强度 0/25/50/75/100 真实蓝绿（`182226-614a2d0c`）、普通首显（`182317-2d01f6c2`）、普通层级（`182320-15972b85`）、毛玻璃层级（`182329-223f07f4`）和毛玻璃透明输入（`182338-f8b9ef29`）均 Passed，相关进程原生 Exited。该覆盖不是最终同包专项或整票通过。
+
+### 首轮产品 smoke 的真实失败
+
+`20261030T182704-36b94b57` 的正式毛玻璃几何 smoke 退出 0，三个场景各四轮；自动工具仍明确画面 pending。独立 monitor 1048／1048、丢帧 0，三进程 Exited，运行时／后方窗口／输入／桌面恢复完成。
+
+主代理及两个只读复核代理完整打开各场景所有不同完整 SHA 原图：toggle 6 GDI＋6 monitor，resize 49＋47，divider 21＋21。toggle 与 divider 本次有限样本未确认异常；**resize 第四轮反向附近确认顶部及右边框缺失，底边在旧右界截断**。GDI `000236.png` 与独立 monitor `000688.png` 同时出现，monitor `000687/000689` 完整，主代理另完整打开三帧确认，不能把自动零计数或采样跨度当作豁免。
+
+```text
+monitor 000688.png SHA256
+F419AF39AEDAE4589A24E2B4D0396D8B41FF6BD1D43899E36C261E5BB2A99987
+```
+
+连续 monitor 的三个操作段平均间隔约 17.4–17.5 ms，最大分别 23.34／20.20／23.34 ms。它们只说明本次有限采样，不声称捕获显示器全部刷新。原始数据、打开清单、四轮轨迹关联和结果在 `.scratch/check-runs/folder-upgrade-start/20261030-product-smoke-review/`；2022 项原始配对及复核资料逐项 SHA 复制到主工作区 `20261030-product-81ad0e7-smoke-archive/`。归档 Verified 仅指完整性。
+
+### 单变量继续
+
+预先列出三项可证伪假设：独立 SizeChanged 裁剪、独立描边子元素，以及 Canvas 位移／尺寸跨提交。先只改裁剪到布局阶段的 H1 提交 `1a28fa3`，完整 CI 0，独立包与同一正式 smoke 配对 `184246-2efebc6d`／`184243-65760056` 正常结束；monitor 1076／1076、丢帧 0、自有进程退出恢复。两张 GDI `000106/000174` 仍显示缺边，临近五张 monitor 完整；保留为尚未闭合的异常，不宣称 H1 消除问题。资料在 `20261030-product-h1-smoke-review/`。
+
+辅助离线边缘反馈已在 81 原始资料上报红，精确定位 GDI236 与 monitor688；v1 顶部固定 RGB 对正常亚像素描边误标的问题、人工原图对照和 v2 修正单独保留。该工具只定位本蓝色来源／Bottom 缩放夹具的侧边缺失，不自动授予完整视觉通过。后续回撤 H1，以 81 为红基线只检验 H2 描边归属；没有重开平台原型，也不修改透明度或阻断输入。
+
+旧 failure／retention 检查中的父子结构期待、实际 OLE／恢复和完整 144×4／热点三次仍待闭合。当前实施代码未合入集成产品线，票 01 保持 claimed，02–14／16 仍受前置约束。
+
 原始数据和完整构建存放在主工作区 `.scratch/check-runs/folder-upgrade-start/`。下文时间标识均为本机运行标识，不能仅凭工具退出码判断画面正确。
 
 ## 实际 Explorer root 捕获
