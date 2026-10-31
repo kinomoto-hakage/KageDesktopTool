@@ -1,9 +1,9 @@
 # 01: 修复背景闪烁并完成材质输入验收
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: Codex（当前会话，2026-10-31）
 Created: 2026-10-24
 
 **What to build:** 展开折叠、连续缩放和厚度调整在普通／毛玻璃及四向头部下画面正确，真实透明输入、OLE 与系统／Explorer 恢复保持可用。
@@ -49,3 +49,5 @@ Created: 2026-10-24
 ## Comments
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
+
+2026-10-31 用户要求回退至 8899d757ac25c23274eca2f902273fbb17236a56 后重新实施。本会话从该基点认领，回退前提交保留在 codex/backup-before-backdrop-restart-20261031；不继承已回退实施的通过结论。

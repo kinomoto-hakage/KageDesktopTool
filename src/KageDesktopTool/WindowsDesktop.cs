@@ -27,7 +27,21 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
-    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host) && GetParent(window) == host;
+    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
+        && ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) != 0
+            ? GetAncestor(window, 1) == host
+            : GetAncestor(window, 1) == GetDesktopWindow() && GetWindow(window, 4) == host);
+
+    // 非标准的外部 SetParent 可能留下 owner；安全释放同时核对两种依赖。
+    internal static bool DependsOn(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
+        && (GetAncestor(window, 1) == host || GetWindow(window, 4) == host);
+
+    internal static void Detach(IntPtr window)
+    {
+        SetParent(window, IntPtr.Zero);
+        if ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) == 0)
+            SetWindowLongPtr(window, -8, IntPtr.Zero);
+    }
 
     internal static IntPtr Attach(IntPtr window)
     {
@@ -36,6 +50,7 @@ internal static class WindowsDesktop
         if (Attached(window, host)) return host;
         // SetParent 不转换 WS_POPUP／WS_CHILD，须在挂接前显式调整。
         var style = GetWindowLongPtr(window, -16).ToInt64();
+        if ((style & 0x40000000L) == 0) Detach(window);
         SetWindowLongPtr(window, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
         SetParent(window, host);
         return Attached(window, host) ? host : IntPtr.Zero;
@@ -44,6 +59,9 @@ internal static class WindowsDesktop
     internal static bool Position(IntPtr window, IntPtr host, int x, int y, int width, int height)
     {
         if (!Attached(window, host)) return false;
+        // owned 顶层前景使用屏幕坐标；普通 Explorer 子窗口使用父客户区坐标。
+        if ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) == 0)
+            return SetWindowPos(window, new IntPtr(1), x, y, width, height, 0x10 | 0x40);
         var point = new POINT { X = x, Y = y };
         return ScreenToClient(host, ref point)
             && SetWindowPos(window, IntPtr.Zero, point.X, point.Y, width, height, 0x10 | 0x40);
@@ -150,6 +168,9 @@ internal static class WindowsDesktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
     [DllImport("user32.dll")] internal static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rectangle);

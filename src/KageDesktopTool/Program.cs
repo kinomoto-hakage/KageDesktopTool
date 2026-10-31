@@ -12,6 +12,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
@@ -58,7 +59,7 @@ public static class Program
         if (args.Contains("--display-dpi-check")) return DisplayDpiChecks.Run();
         if (args.Contains("--appearance-check")) return AppearanceChecks.Run();
         if (args.Contains("--settings-notification-check")) return SettingsNotificationChecks.Run(args.Contains("--notification-only"), args.Contains("--settings-only"));
-        if (args.Contains("--file-move-check")) return FileMoveChecks.Run();
+        if (args.Contains("--file-move-check")) return FileMoveChecks.Run(transparent: args.Contains("--transparent"));
         if (args.Contains("--move-progress-check")) return MoveProgressChecks.Run(args.Contains("--quick-only"));
         if (args.Contains("--folder-action-check")) return FolderActionChecks.Run();
         if (args.Contains("--root-migration-check")) return RootMigrationChecks.Run();

@@ -130,11 +130,11 @@ internal static class NativeFolderRetentionChecks
                 runtime.Render(); header = runtime.Headers[records[0].Id]; native = header.NativeHost; foreground = header.Handle;
                 item = workspace.Snapshot.Folders.First(); bounds = FolderGeometry.For(item.Folder, item.DisplayScale);
                 intent = intent with { X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height };
-                var obsoleteInteraction = runtime.BeginInteraction(header.FolderId)!;
+                var obsoleteInteraction = await BeginAsync(header.FolderId);
                 WindowsDesktop.keybd_event(0x1b, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "真实 Esc 未取消旧交互");
                 WindowsDesktop.keybd_event(0x1b, 0, 2, UIntPtr.Zero);
-                var currentInteraction = runtime.BeginInteraction(other.FolderId)!;
+                var currentInteraction = await BeginAsync(other.FolderId);
                 var feedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
                 await runtime.CommitInteractionAsync(obsoleteInteraction);
                 Require(runtime.Interacting && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == feedback,
@@ -231,6 +231,12 @@ internal static class NativeFolderRetentionChecks
                         && WindowsDesktop.Attached(deletingForeground, deletingBackground), choice + "：Close被取消且已移出Headers，资源仍保活");
                     WindowsDesktop.SetParent(deletingForeground, WindowsDesktop.Host());
                     runtime.RefreshFrostedEnvironment();
+                    Require(deletingNative.Retained && WindowsDesktop.IsWindow(deletingBackground)
+                        && WindowsDesktop.IsWindow(deletingForeground), choice + "：改变父关系后仍保留 owner，不能误作安全脱离");
+                    WindowsDesktop.Detach(deletingForeground);
+                    Require(!WindowsDesktop.DependsOn(deletingForeground, deletingBackground)
+                        && WindowsDesktop.IsWindow(deletingForeground), choice + "：实际解除父关系及 owner，前景仍有效");
+                    runtime.RefreshFrostedEnvironment();
                     Require(deletingNative.Finalized && !WindowsDesktop.IsWindow(deletingBackground)
                         && WindowsDesktop.IsWindow(deletingForeground) && other.Host == otherHost,
                         choice + "：集合外宿主经原恢复机会实查已脱离并完成终结，未销毁借用前景");
@@ -258,6 +264,16 @@ internal static class NativeFolderRetentionChecks
             }
         };
         app.Run(); return exit;
+        async Task<LayoutInteraction> BeginAsync(Guid id)
+        {
+            // 环境刷新期间正式入口可暂时拒绝创建会话；没有会话就不能验证迟到提交。
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                if (runtime!.BeginInteraction(id) is { } started) return started;
+                await Task.Delay(50);
+            }
+            throw new InvalidOperationException("迟到提交检查未能准备正式布局会话。");
+        }
         void Require(bool condition, string message)
         { if (!condition) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
     }

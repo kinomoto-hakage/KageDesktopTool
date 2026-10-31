@@ -17,7 +17,7 @@ namespace Kage.Desktop;
 // 实际 OLE、桌面及 Explorer 检查；只创建并清理随机命名的隔离项目。
 internal static class FileMoveChecks
 {
-    internal static int Run(bool frosted = false, bool nativeFailures = false)
+    internal static int Run(bool frosted = false, bool nativeFailures = false, bool transparent = false)
     {
         using var session = new DesktopCheckSession("file-move-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-file-move-" + Guid.NewGuid().ToString("N"));
@@ -50,7 +50,7 @@ internal static class FileMoveChecks
                 var targetRecord = workspace.Snapshot.Folders.Last().Folder;
                 targetLayout.BeginDrag(0, 0); targetLayout.DragTo(600 - targetRecord.X, 20 - targetRecord.Y); targetLayout.EndDrag();
                 Check((await workspace.CommitLayoutAsync(targetLayout)).Succeeded, "隔离第二个 Folder 预留原地展开空间");
-                if (frosted)
+                if (frosted || transparent)
                 {
                     var placementScreen = WindowsDesktop.Displays().First();
                     var placementRecords = DesktopCheckSession.PlaceRecords(workspace.Snapshot.Folders.Select(f => f.Folder with { Expanded = true }),
@@ -68,9 +68,9 @@ internal static class FileMoveChecks
                     foreach (var item in workspace.Snapshot.Folders.ToArray())
                     {
                         var style = workspace.BeginAppearance(item.Folder.Id)!;
-                        style.SetFrosted(true); style.SetOpacity(0);
+                        style.SetFrosted(frosted); style.SetOpacity(0);
                         style.SetFrostedStrength(item.Folder.Id == placementRecords[0].Id ? 0 : 100);
-                        Check((await workspace.ApplyAppearanceAsync(style)).Succeeded, "OLE 验收保存完全透明毛玻璃");
+                        Check((await workspace.ApplyAppearanceAsync(style)).Succeeded, "OLE 验收保存完全透明样式");
                     }
                 }
                 var capability = true;

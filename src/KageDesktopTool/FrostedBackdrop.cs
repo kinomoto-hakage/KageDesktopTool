@@ -10,12 +10,13 @@ using WinRT;
 
 namespace Kage.Desktop;
 
-// 独立背景由桌面拥有，清晰的 WPF 前景仍作为子窗口。
+// 独立背景由桌面拥有，清晰的 WPF 前景作为其 owned 窗口。
 // 共享 Explorer 的实时 GPU 帧仅绘制背景，强度不改变着色或前景透明度。
 internal sealed class FrostedBackdrop : IDisposable
 {
     internal IntPtr Handle { get; private set; }
     internal IntPtr DesktopHost { get; }
+    internal bool Frosted { get; }
     private Compositor? compositor;
     private DesktopWindowTarget? target;
     private SpriteVisual? visual;
@@ -29,17 +30,35 @@ internal sealed class FrostedBackdrop : IDisposable
     private IntPtr previousProcedure;
     private NativeFolderBridge? bridge;
     private static IntPtr queueController;
+    private static readonly WindowProcedure defaultProcedure = DefWindowProc;
+    private static ushort registeredClass;
 
-    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
+    private static string RegisterBackgroundClass()
+    {
+        const string name = "Kage.CompositionBackdrop";
+        if (registeredClass != 0) return name;
+        var definition = new WindowClass
+        {
+            Procedure = Marshal.GetFunctionPointerForDelegate(defaultProcedure),
+            Instance = GetModuleHandle(null), Name = name
+        };
+        registeredClass = RegisterClass(ref definition);
+        if (registeredClass == 0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "无法注册背景窗口类。");
+        return name;
+    }
+
+    internal static FrostedBackdrop? TryCreate(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host, bool frosted = true)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
-        try { return new FrostedBackdrop(desktopHost, bridge, host); }
+        try { return new FrostedBackdrop(desktopHost, bridge, host, frosted); }
         catch (Exception) { return null; }
     }
 
-    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host)
+    private FrostedBackdrop(IntPtr desktopHost, NativeFolderBridge bridge, NativeFolderHost host, bool frosted)
     {
         DesktopHost = desktopHost;
+        Frosted = frosted;
         this.bridge = bridge;
         procedure = WindowMessage;
         try
@@ -47,7 +66,8 @@ internal sealed class FrostedBackdrop : IDisposable
             var owner = GetAncestor(desktopHost, 2);
             if (owner == IntPtr.Zero) throw new InvalidOperationException("桌面宿主不可用。");
             compositor = CreateCompositor();
-            Handle = CreateWindowEx(0x08000080, "STATIC", "Kage 毛玻璃背景", 0x80000000,
+            // WS_EX_NOREDIRECTIONBITMAP：像素只来自 Composition，不保留 GDI 底图。
+            Handle = CreateWindowEx(0x08200080, RegisterBackgroundClass(), "", 0x80000000,
                 0, 0, 1, 1, owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new InvalidOperationException("无法建立背景窗口。");
             previousProcedure = WindowsDesktop.SetWindowLongPtr(Handle, -4, Marshal.GetFunctionPointerForDelegate(procedure));
@@ -59,6 +79,9 @@ internal sealed class FrostedBackdrop : IDisposable
             if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterWindow, Handle))
                 throw new InvalidOperationException("检查定向拒绝：已取得背景窗口与 Composition target。");
             visual = compositor.CreateSpriteVisual();
+            target.Root = visual;
+            // 普通样式只需要透明原生输入面，不捕获桌面，也不绘制任何颜色。
+            if (!frosted) return;
             source = DesktopBackdropSource.Acquire(owner);
             if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterSource, Handle))
                 throw new InvalidOperationException("检查定向拒绝：已取得共享背景来源引用。");
@@ -101,22 +124,25 @@ internal sealed class FrostedBackdrop : IDisposable
 
     internal bool Position(int x, int y, int width, int height, double scale, int strength)
     {
-        if (!WindowsDesktop.IsWindow(Handle) || visual == null || source == null || renderFailed || source.Failed
-            || !WindowsDesktop.GetWindowRect(source.Root, out var rootBounds)) return false;
+        if (!WindowsDesktop.IsWindow(Handle) || visual == null || renderFailed) return false;
         try
         {
-            lock (source.Sync)
+            if (Frosted)
             {
-                if (swapChain == null || blur == null || renderer == null) return false;
-                if (sampleWidth != width || sampleHeight != height) swapChain.ResizeBuffers(width, height, 96);
-                sampleWidth = width; sampleHeight = height;
-                sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
-                // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
-                // 0 保持清晰，增强端 96。百分比不是物理像素半径。
-                var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
-                blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
-                source.RenderCurrent(renderer);
-                if (renderFailed) return false;
+                if (source == null || source.Failed || !WindowsDesktop.GetWindowRect(source.Root, out var rootBounds)) return false;
+                lock (source.Sync)
+                {
+                    if (swapChain == null || blur == null || renderer == null) return false;
+                    if (sampleWidth != width || sampleHeight != height) swapChain.ResizeBuffers(width, height, 96);
+                    sampleWidth = width; sampleHeight = height;
+                    sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
+                    // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
+                    // 0 保持清晰，增强端 96。百分比不是物理像素半径。
+                    var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
+                    blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
+                    source.RenderCurrent(renderer);
+                    if (renderFailed) return false;
+                }
             }
         }
         catch (Exception) { renderFailed = true; return false; }
@@ -147,6 +173,10 @@ internal sealed class FrostedBackdrop : IDisposable
 
     private IntPtr WindowMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp)
     {
+        // 背景像素完全由 Composition 提供。默认 STATIC 擦底和文字绘制会在
+        // 几何变化时透出；确认更新区即可，不能再往该窗口的 GDI 表面绘制。
+        if (message == 0x14) return new IntPtr(1);
+        if (message == 0xF) { ValidateRect(hwnd, IntPtr.Zero); return IntPtr.Zero; }
         if (message == 0x21) return new IntPtr(3);
         if (message == 0x84) return new IntPtr(1);
         if (message is 0x215 or 0x1F) bridge?.CaptureLost();
@@ -194,12 +224,26 @@ internal sealed class FrostedBackdrop : IDisposable
     }
     [StructLayout(LayoutKind.Sequential)] private struct QueueOptions { internal int Size, ThreadType, ApartmentType; }
     private delegate IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WindowClass
+    {
+        internal uint Style;
+        internal IntPtr Procedure;
+        internal int ClassExtra, WindowExtra;
+        internal IntPtr Instance, Icon, Cursor, Background;
+        internal string? Menu;
+        internal string Name;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern ushort RegisterClass(ref WindowClass definition);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? module);
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")] private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("coremessaging.dll")] private static extern int CreateDispatcherQueueController(QueueOptions options, out IntPtr controller);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowEx(uint extendedStyle, string className,
         string title, uint style, int x, int y, int width, int height, IntPtr owner, IntPtr menu, IntPtr instance, IntPtr parameter);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);

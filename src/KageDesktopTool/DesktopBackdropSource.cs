@@ -12,7 +12,7 @@ using WinRT;
 
 namespace Kage.Desktop;
 
-// 同一桌面只捕获一次。Folder 的 owned 顶层窗口及其清晰子窗口不属于
+// 同一桌面只捕获一次。Folder 的 owned 背景及独立清晰前景不属于
 // Explorer 的内容树，因此无需排除普通截图，也不会递归采入自身。
 internal sealed class DesktopBackdropSource : IDisposable
 {
