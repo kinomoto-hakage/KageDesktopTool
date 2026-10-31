@@ -85,6 +85,7 @@ internal static class BackdropFrameChecks
                     var sampleShortcut = Path.Combine(content, "真实快捷方式.lnk");
                     if (contentCase == 0) { File.Delete(sampleFile); File.Delete(sampleShortcut); }
                     else { File.WriteAllBytes(sampleFile, [0, 42, 255]); CreateShortcut(sampleShortcut, sampleFile); }
+                    var sampleShortcutBytes = contentCase == 0 ? Array.Empty<byte>() : File.ReadAllBytes(sampleShortcut);
                     var records = new List<FolderRecord> { record };
                     if (contentCase == 2)
                     {
@@ -124,9 +125,23 @@ internal static class BackdropFrameChecks
                     {
                         var operation = scenario.Operation;
                         var name = key;
-                        var pointer = new WindowsDesktopInputAdapter();
                         var parking = new Point(originX + envelopeWidth - 25, originY + envelopeHeight - 25);
-                        pointer.Move(parking);
+                        Point ParkingPoint()
+                        {
+                            var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)parking.X, Y = (int)parking.Y });
+                            if (!WindowsDesktop.IsWindowVisible(bg) || hit != bg && !WindowsDesktop.IsChild(bg, hit))
+                                throw new InvalidOperationException("隔离夹具的鼠标停靠留白已失效或被遮挡。");
+                            return parking;
+                        }
+                        var parkingTarget = new DesktopInputTarget(header.Dispatcher, $"隔离背景留白 HWND={bg}",
+                            () => Task.FromResult(ParkingPoint()), ParkingPoint, observe: point =>
+                            {
+                                if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("无法读取停靠鼠标现场。");
+                                var actual = point ?? new Point(cursor.X, cursor.Y);
+                                var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)actual.X, Y = (int)actual.Y });
+                                return new DesktopInputObservation(actual, hit, $"隔离背景HWND={bg}；可见={WindowsDesktop.IsWindowVisible(bg)}");
+                            });
+                        await session.Input.HoverAsync(parkingTarget);
                         await Task.Delay(200);
                         using var capture = new ScreenCapture(evidence, name, header.Handle, new System.Drawing.Rectangle(originX + 20, originY + 20, envelopeWidth - 40, envelopeHeight - 40));
                         capture.Start(); await Task.Delay(180);
@@ -143,7 +158,7 @@ internal static class BackdropFrameChecks
                                     await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
                                     // 完成点击后移到本次夹具的留白，避免长时间停驻按钮
                                     // 产生正常 ToolTip，被亮条筛查误认为背景异常。
-                                    pointer.Move(parking);
+                                    await session.Input.HoverAsync(parkingTarget);
                                     await DesktopCheckSession.WaitAsync(() => header.Record.Expanded != expanded && !runtime.Interacting,
                                         "真实展开／折叠未发生", 30, 30);
                                     Trace($"toggle-{repetition}-{leg}");
@@ -188,7 +203,7 @@ internal static class BackdropFrameChecks
                         File.AppendAllText(log, JsonSerializer.Serialize(summary) + "\n");
                     }
                     if (contentCase != 0) Require(File.ReadAllBytes(sampleFile).SequenceEqual(new byte[] { 0, 42, 255 })
-                        && File.Exists(sampleShortcut), "画面操作保留真实文件字节及快捷方式");
+                        && File.ReadAllBytes(sampleShortcut).SequenceEqual(sampleShortcutBytes), "画面操作保留真实文件及快捷方式字节");
                     if (records.Count > 1) Require(runtime.Headers[records[1].Id].Record == records[1], "其他 Folder 样式与几何独立");
                     runtime.Dispose(); runtime = null; await Task.Delay(100);
                 }

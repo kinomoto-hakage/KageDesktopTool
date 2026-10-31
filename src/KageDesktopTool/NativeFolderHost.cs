@@ -131,9 +131,9 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         return dropRegistered;
     }
 
-    private void FallBack(bool frosted)
+    private void FallBack(bool requestedBackdrop)
     {
-        backdropFailed = frosted;
+        backdropFailed = requestedBackdrop;
         if (!ReleaseBackdrop() || disposed) return;
         host = AttachExplorer();
         bridge.RefreshOle();

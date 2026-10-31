@@ -97,6 +97,15 @@ internal static class FileMoveChecks
                 var incomingNames = new[] { "任意类型.xyz", "真实快捷方式.lnk", "普通子文件夹" };
                 File.WriteAllBytes(Path.Combine(explorerPath, incomingNames[0]), [0, 42, 255]);
                 MakeShortcut(Path.Combine(explorerPath, incomingNames[1]), fixture);
+                var incomingShortcutBytes = File.ReadAllBytes(Path.Combine(explorerPath, incomingNames[1]));
+                var shortcutTarget = Path.Combine(fixture, "快捷方式目标.txt");
+                var shortcutTargetBytes = File.ReadAllBytes(shortcutTarget);
+                void CheckShortcutMove(string source, string destination, byte[] expected, string stage)
+                {
+                    Check(!File.Exists(source) && File.ReadAllBytes(destination).SequenceEqual(expected)
+                        && File.ReadAllBytes(shortcutTarget).SequenceEqual(shortcutTargetBytes), stage + "：原 .lnk 字节完整、源消失，指向目标字节保持原位");
+                    File.AppendAllText(log, $"快捷方式实查：{source} → {destination}；SHA256={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expected))}\n");
+                }
                 Directory.CreateDirectory(Path.Combine(explorerPath, incomingNames[2]));
                 File.WriteAllText(Path.Combine(explorerPath, incomingNames[2], "内容.txt"), "普通子目录内容");
                 using var process = Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { explorerPath }, UseShellExecute = false });
@@ -164,12 +173,14 @@ internal static class FileMoveChecks
                 Check(!File.Exists(Path.Combine(explorerPath, incomingNames[0])) && !File.Exists(Path.Combine(explorerPath, incomingNames[1])) && !Directory.Exists(Path.Combine(explorerPath, incomingNames[2])), "Explorer 多选拖入后全部源消失");
                 Check(File.ReadAllBytes(Path.Combine(firstPath, incomingNames[0])).SequenceEqual(new byte[] { 0, 42, 255 }) && File.ReadAllText(Path.Combine(firstPath, incomingNames[2], "内容.txt")) == "普通子目录内容", "Explorer 拖入文件及子目录字节一致");
                 Check(File.Exists(Path.Combine(fixture, "快捷方式目标.txt")), "只移动真实 .lnk，指向目标未移动");
+                CheckShortcutMove(Path.Combine(explorerPath, incomingNames[1]), Path.Combine(firstPath, incomingNames[1]), incomingShortcutBytes, "Explorer 移入 Folder");
                 Check(workspace.Snapshot.Folders.First().FileCount == 2 && workspace.Snapshot.Folders.Count == 2, "拖入更新计数，子文件夹不转换为 Folder");
 
                 await DragFolderItems(first, incomingNames, HeaderCenter(second));
                 await WaitUntil(() => workspace.Snapshot.Folders.Last().FileCount == 2 && runtime.ActiveMove == null);
                 CloseResults();
                 Check(!File.Exists(Path.Combine(firstPath, incomingNames[0])) && File.Exists(Path.Combine(secondPath, incomingNames[0])), "Folder 间真实多选仅移动一次");
+                CheckShortcutMove(Path.Combine(firstPath, incomingNames[1]), Path.Combine(secondPath, incomingNames[1]), incomingShortcutBytes, "Folder 间移动");
                 SetForegroundWindow(explorer);
                 var explorerBlank = ExplorerBackground(explorer);
                 // 前台切换异步完成；先确认实际命中 Explorer，再核对目标解析。
@@ -185,11 +196,13 @@ internal static class FileMoveChecks
                 await WaitUntil(() => File.Exists(Path.Combine(explorerPath, incomingNames[0])) && runtime.ActiveMove == null);
                 CloseResults();
                 Check(workspace.Snapshot.Folders.Last().Entries.Count == 0 && File.ReadAllBytes(Path.Combine(explorerPath, incomingNames[0])).SequenceEqual(new byte[] { 0, 42, 255 }), "拖出 Explorer 明确目标，真实字节与源消失一致");
+                CheckShortcutMove(Path.Combine(secondPath, incomingNames[1]), Path.Combine(explorerPath, incomingNames[1]), incomingShortcutBytes, "Folder 移出 Explorer");
 
                 // 桌面夹具均有随机前缀，不选择或改动其他桌面内容。
                 var desktopFixture = Path.Combine(fixture, "桌面夹具源"); Directory.CreateDirectory(desktopFixture);
                 File.WriteAllBytes(Path.Combine(desktopFixture, desktopNames[0]), [7, 0, 255]);
                 MakeShortcut(Path.Combine(desktopFixture, desktopNames[1]), fixture);
+                var desktopShortcutBytes = File.ReadAllBytes(Path.Combine(desktopFixture, desktopNames[1]));
                 Directory.CreateDirectory(Path.Combine(desktopFixture, desktopNames[2]));
                 File.WriteAllText(Path.Combine(desktopFixture, desktopNames[2], "内容.txt"), "桌面子目录");
                 ShowWindow(explorer, 6);
@@ -200,6 +213,7 @@ internal static class FileMoveChecks
                 // 只安排本次真实移到桌面的随机夹具，避开用户 Folder 遮挡的默认左列。
                 var desktopSetup = await workspace.MoveAsync(desktopNames.Select(name => Path.Combine(desktopFixture, name)).ToArray(), MoveTarget.Desktop);
                 Check(desktopSetup.Items.All(item => item.Outcome == Outcome.Success), "真实建立桌面拖入夹具");
+                CheckShortcutMove(Path.Combine(desktopFixture, desktopNames[1]), Path.Combine(desktop, desktopNames[1]), desktopShortcutBytes, "建立桌面夹具");
                 var desktopPoint = DesktopBackground();
                 Check(await DesktopIconPlacement.PlaceAsync(desktopSetup, new WindowsDesktop.POINT { X = (int)desktopPoint.X, Y = (int)desktopPoint.Y }) == null,
                     "只将随机桌面夹具安排到可见空白区域，不移动用户 Folder 或图标");
@@ -222,12 +236,14 @@ internal static class FileMoveChecks
                 await WaitUntil(() => workspace.Snapshot.Folders.First().FileCount == 2 && runtime.ActiveMove == null);
                 CloseResults();
                 Check(desktopNames.All(name => !File.Exists(Path.Combine(desktop, name)) && !Directory.Exists(Path.Combine(desktop, name))), "实际桌面文件快捷方式子目录多选拖入");
+                CheckShortcutMove(Path.Combine(desktop, desktopNames[1]), Path.Combine(firstPath, desktopNames[1]), desktopShortcutBytes, "桌面移入 Folder");
                 var blank = DesktopBackground();
                 var recorded = runtime.Feedback.Entries.Count;
                 await DragFolderItems(first, desktopNames, blank);
                 await WaitUntil(() => File.Exists(Path.Combine(desktop, desktopNames[0])) && runtime.ActiveMove == null);
                 CloseResults();
                 Check(File.ReadAllBytes(Path.Combine(desktop, desktopNames[0])).SequenceEqual(new byte[] { 7, 0, 255 }) && File.ReadAllText(Path.Combine(desktop, desktopNames[2], "内容.txt")) == "桌面子目录", "多选拖出至 Windows 实际桌面，字节一致");
+                CheckShortcutMove(Path.Combine(firstPath, desktopNames[1]), Path.Combine(desktop, desktopNames[1]), desktopShortcutBytes, "Folder 移出桌面");
                 Check(workspace.Snapshot.Folders.First().Entries.Count == 0, "桌面移出同步源展示与计数");
                 Check(desktop == Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "桌面目录由 Windows 获取，兼容重定向");
                 Check(runtime.Feedback.Entries.Count == recorded + 1, "桌面定位随同批移动仅记录一次结果");
