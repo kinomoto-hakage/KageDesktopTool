@@ -396,9 +396,12 @@ internal static partial class ContentInputChecks
                 if (MenuLabels().Any(label => label.Contains("显示更多选项", StringComparison.Ordinal)))
                 { await ClickMenu("显示更多选项"); await Task.Delay(400); }
                 await ClickMenu("重命名"); await Task.Delay(350);
-                await TypeText("renamed.txt");
+                var renameWindow = app.Windows.OfType<ContentRenameDialog>().Single(window => window.IsVisible);
+                var renameTarget = DesktopInputTarget.For(runtime, renameWindow, FindElements<TextBox>(renameWindow).Single());
+                await session.Input.ClickAsync(renameTarget);
+                await TypeText("renamed.txt", renameTarget);
                 await Task.Delay(150);
-                Key(0x0D); await Task.Delay(700);
+                await session.Input.KeyAsync(renameTarget, 0x0D); await Task.Delay(700);
                 var renamedPath = Path.Combine(folder.ActualPath, "renamed.txt");
                 Require(File.Exists(renamedPath) && !File.Exists(document), "原生菜单改名更新实际路径");
                 await WaitUntil(() => contents.SelectedPaths().SequenceEqual(new[] { renamedPath }));
@@ -599,12 +602,16 @@ internal static partial class ContentInputChecks
         var rect = item.Current.BoundingRectangle;
         await MouseAt(new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2), false);
     }
-    private static async Task TypeText(string text)
+    private static async Task TypeText(string text, DesktopInputTarget target)
     {
-        keybd_event(0x11, 0, 0, UIntPtr.Zero); Key(0x41); keybd_event(0x11, 0, 2, UIntPtr.Zero);
+        target.VerifyKeyboard();
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        try { target.VerifyKeyboard(); Key(0x41); }
+        finally { keybd_event(0x11, 0, 2, UIntPtr.Zero); }
         await Task.Delay(100);
         foreach (var character in text)
         {
+            target.VerifyKeyboard();
             var inputs = new[] { new NativeInput { Type = 1, Data = new InputUnion { Keyboard = new KeyboardInput { Scan = character, Flags = 4 } } },
                 new NativeInput { Type = 1, Data = new InputUnion { Keyboard = new KeyboardInput { Scan = character, Flags = 6 } } } };
             if (SendInput(2, inputs, Marshal.SizeOf<NativeInput>()) != 2) throw new IOException("Windows 未接受隔离名称输入。");

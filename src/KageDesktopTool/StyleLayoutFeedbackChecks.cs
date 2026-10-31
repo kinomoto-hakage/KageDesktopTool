@@ -12,9 +12,11 @@ namespace Kage.Desktop;
 
 internal static partial class ContentInputChecks
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     // 观察真实 HWND 消息与系统鼠标输入，覆盖人工反馈的瞬时预览和分隔线轨迹。
     internal static int RunStyleLayoutFeedback()
     {
+        using var inputSession = new DesktopCheckSession("style-feedback-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-style-feedback-" + Guid.NewGuid().ToString("N"));
         var evidence = DesktopCheckSession.EvidenceFor("folder-grid-selection-and-header");
         Directory.CreateDirectory(fixture); Directory.CreateDirectory(evidence);
@@ -61,7 +63,10 @@ internal static partial class ContentInputChecks
                 var rename = new ContentRenameDialog(target.Id, shortcut.ActualPath); rename.Show(); rename.Activate();
                 await Task.Delay(150);
                 Check(FindElements<TextBox>(rename).Single().Text == shortcut.DisplayName, "快捷方式改名仅编辑显示名称");
-                await TypeText("Wallpaper Engine 已改名"); Key(0x0D); await WaitUntil(() => !rename.IsVisible);
+                var renameTarget = DesktopInputTarget.For(runtime, rename, FindElements<TextBox>(rename).Single());
+                await inputSession.Input.ClickAsync(renameTarget);
+                await TypeText("Wallpaper Engine 已改名", renameTarget);
+                await inputSession.Input.KeyAsync(renameTarget, 0x0D); await WaitUntil(() => !rename.IsVisible);
                 shortcut = workspace.Snapshot.Folders.Single().Entries.Single();
                 Check(shortcut.Name == "Wallpaper Engine 已改名.url" && File.ReadAllBytes(shortcut.ActualPath).SequenceEqual(bytes)
                     && Pixels((System.Windows.Media.Imaging.BitmapSource)ShellIcons.ForFile(shortcut.ActualPath, false, 48)!).SequenceEqual(Pixels(image)),
@@ -75,9 +80,15 @@ internal static partial class ContentInputChecks
                 }
                 async Task Choose(HeaderPosition direction)
                 {
-                    await MouseAt(Center(dialog!.PositionChoice), false); Key(0x24);
-                    for (var i = 0; i < (int)direction; i++) Key(0x28);
-                    Key(0x0D); await Task.Delay(180);
+                    await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog!, dialog!.PositionChoice)); StyleKey(0x24);
+                    for (var i = 0; i < (int)direction; i++) StyleKey(0x28);
+                    StyleKey(0x0D); await Task.Delay(180);
+                }
+                void StyleKey(byte key)
+                {
+                    if (dialog == null || !dialog.IsVisible || GetForegroundWindow() != new WindowInteropHelper(dialog).Handle)
+                        throw new IOException("样式键盘目标已失去前台，停止发送输入。");
+                    Key(key);
                 }
                 await OpenStyle(); await Choose(HeaderPosition.Right);
                 var expected = header.Record;
@@ -113,7 +124,7 @@ internal static partial class ContentInputChecks
                     Check(dialog!.SideWidth.Minimum == (side ? 64 : 42) && dialog.SideWidth.Maximum == (side ? 360 : 82)
                         && Math.Abs(dialog.SideWidth.Value - thickness) < .01, $"样式厚度滑块范围和值适应方向：{direction}");
                     var sliderPoint = Center(dialog.SideWidth);
-                    await MouseAt(sliderPoint, false); Key(0x27); await Task.Delay(150);
+                    await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, dialog.SideWidth)); StyleKey(0x27); await Task.Delay(150);
                     thickness = side ? dialog.Interaction.Draft.SideHeaderWidth : dialog.Interaction.Draft.HeaderHeight;
                     Check(Math.Abs(thickness - dialog.SideWidth.Value) < .01
                         && Texts(dialog).Any(t => t.Text == $"{thickness:0.#} DIP"), $"真实滑块输入预览并显示厚度数值：{direction}");
@@ -124,7 +135,7 @@ internal static partial class ContentInputChecks
                     png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                     using (var file = File.Create(Path.Combine(evidence, $"feedback-style-{direction}.png"))) png.Save(file);
                     Render(header, Path.Combine(evidence, $"feedback-preview-{direction}.png"));
-                    await MouseAt(Center(dialog.ApplyButton), false); await WaitUntil(() => dialog.Interaction.Closed);
+                    await StyleDialogChecks.ApplyAsync(inputSession.Input, runtime, dialog, workspace);
                     if (!dialog.Interaction.Closed) throw new IOException("样式未完成保存。");
                     dialog = null; await Task.Delay(150); header.UpdateLayout();
                     var before = Saved(); var divider = Center(header.HeaderDivider); CheckHit(header, divider);
@@ -163,7 +174,7 @@ internal static partial class ContentInputChecks
                 runtime.Render(); await Task.Delay(150); blocked = Saved();
                 await OpenStyle();
                 var thumb = FindElements<System.Windows.Controls.Primitives.Thumb>(dialog!.SideWidth).Single();
-                await MouseAt(Center(thumb), false); Key(0x23); await Task.Delay(150);
+                await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, thumb)); StyleKey(0x23); await Task.Delay(150);
                 Check(dialog.Interaction.Draft == blocked && header.Record == blocked && Saved() == blocked
                     && dialog.SideWidth.Value == blocked.HeaderHeight && dialog.Error.Text.Length > 0,
                     "真实厚度滑块越界保留最后有效尺寸及原点并提示");
@@ -182,7 +193,7 @@ internal static partial class ContentInputChecks
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); }
             finally
             {
-                mouse_event(4, 0, 0, 0, UIntPtr.Zero); dialog?.Close(); runtime?.Dispose();
+                mouse_event(4, 0, 0, 0, UIntPtr.Zero); await inputSession.RestoreAsync(); dialog?.Close(); runtime?.Dispose();
                 if (desktopShown) Desktop(); SetCursorPos(cursor.X, cursor.Y); app.Shutdown();
             }
         };
