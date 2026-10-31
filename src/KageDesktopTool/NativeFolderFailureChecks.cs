@@ -152,7 +152,7 @@ internal static class NativeFolderFailureChecks
                 runtime.RefreshFrostedEnvironment();
                 var draftBounds = FolderGeometry.For(dialog.Interaction.Draft, item.DisplayScale);
                 Require(native.FrostedAttached && header.Record == dialog.Interaction.Draft
-                    && WindowsDesktop.GetWindowRect(header.Handle, out var draftRect) && draftRect.Left == draftBounds.X
+                    && header.TryGetVisibleBounds(out var draftRect) && draftRect.Left == draftBounds.X
                     && draftRect.Top == draftBounds.Y && draftRect.Bottom - draftRect.Top == draftBounds.Height
                     && workspace.Snapshot.Folders.First().Folder == formal
                     && File.ReadAllBytes(Path.Combine(session.DirectoryPath, "状态", "workspace.json")).SequenceEqual(originalJson),
@@ -163,7 +163,7 @@ internal static class NativeFolderFailureChecks
                 var start = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var feedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
                 SetCursorPos((int)start.X, (int)start.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && GetCapture() == native.Host, "真实按下未取得背景捕获");
+                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "真实按下未取得背景捕获");
                 SetCursorPos((int)start.X, (int)start.Y + 12); await Task.Delay(150);
                 using (NativeFolderFailures.Inject(native, NativeFolderFailure.PositionBackground))
                     native.Display(intent);

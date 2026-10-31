@@ -151,7 +151,7 @@ internal static class FileMoveChecks
                         await WaitUntil(() => (source = ShellItem(explorer, name)) != null);
                         SelectShellItems(explorerPath, [name]);
                         var target = await DesktopCheckSession.InputPointAsync(runtime, first, first.HeaderInput, new Point(120, 18));
-                        Check(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)target.X, Y = (int)target.Y }) == first.Host,
+                        Check(first.OwnsInputWindow(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)target.X, Y = (int)target.Y })),
                             name + "：真实 OLE 投递目标命中恢复后的透明背景 HWND");
                         await PhysicalDrag(Center(source!.Current.BoundingRectangle), target);
                         await WaitUntil(() => File.Exists(Path.Combine(firstPath, name)) && runtime.ActiveMove == null);
@@ -403,7 +403,7 @@ internal static class FileMoveChecks
         }
     }
 
-    private static Point HeaderCenter(FolderHeader header) { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 70, rectangle.Top + 24); }
+    private static Point HeaderCenter(FolderHeader header) { header.TryGetVisibleBounds(out var rectangle); return new(rectangle.Left + 70, rectangle.Top + 24); }
     private static Point Center(Rect rectangle) => new(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
     private static AutomationElement? FindItem(AutomationElement root, params string[] names) => root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)).Cast<AutomationElement>().FirstOrDefault(item => names.Contains(item.Current.Name));
     private static AutomationElement? ShellItem(IntPtr window, string name) => FindItem(AutomationElement.FromHandle(window), name, Path.GetFileNameWithoutExtension(name));

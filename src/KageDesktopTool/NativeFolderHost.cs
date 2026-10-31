@@ -12,7 +12,11 @@ internal sealed record NativeFolderDisplay(int X, int Y, int Width, int Height, 
     bool Visible, bool Frosted, int Strength, bool EffectsAllowed, bool CaptureTransparentInput = false);
 
 internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
-    Action<bool> SetVisible, Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active);
+    Action<bool> SetVisible, Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active,
+    Action<NativeBackdropFrame?> RenderBackdrop, Action<NativeFolderDisplay, NativeFolderViewport> PrepareDisplay);
+
+internal sealed record NativeBackdropFrame(int Width, int Height, byte[] Pixels);
+internal sealed record NativeFolderViewport(int X, int Y, int Width, int Height);
 
 // 借用前景 HWND，独占背景与 OLE；普通和毛玻璃挂接共享同一恢复协议。
 internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge) : IDisposable
@@ -64,6 +68,8 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (retained || disposed) return;
         if (refresh != NativeFolderRefresh.Geometry) backdropFailed = false;
         var useBackdrop = display.Frosted && display.EffectsAllowed;
+        var viewport = WindowsDesktop.RenderingViewport();
+        bridge.PrepareDisplay(display, viewport);
         var needsWindow = useBackdrop || display.CaptureTransparentInput;
         if (!Attached || refresh == NativeFolderRefresh.Recreate && backdrop != null
             || backdrop != null && (!needsWindow || backdrop.Frosted != useBackdrop)
@@ -74,18 +80,18 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         if (retained || disposed) return;
         if (!display.Visible || Host == IntPtr.Zero)
         { bridge.SetVisible(false); backdrop?.Hide(); return; }
-        bridge.SetVisible(true);
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
             || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength)))
             FallBack(needsWindow);
         if (retained || disposed) return;
+        bridge.SetVisible(true);
         if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionForeground, Foreground)
-            || !WindowsDesktop.Position(Foreground, host, display.X, display.Y, display.Width, display.Height))
+            || !WindowsDesktop.Position(Foreground, host, viewport.X, viewport.Y, viewport.Width, viewport.Height))
         {
             FallBack(needsWindow);
             if (retained || disposed) return;
             if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, Foreground)
-                || !WindowsDesktop.Position(Foreground, host, display.X, display.Y, display.Width, display.Height))
+                || !WindowsDesktop.Position(Foreground, host, viewport.X, viewport.Y, viewport.Width, viewport.Height))
             { host = IntPtr.Zero; bridge.SetVisible(false); }
         }
     }
@@ -175,6 +181,8 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
             var uninitialize = oleInitialized; oleInitialized = false;
             var registeredTarget = dropTarget; dropTarget = null;
             bridge.CaptureLost();
+            var releasedCapture = GetCapture();
+            if (releasedCapture == released.Handle || releasedCapture == Foreground || WindowsDesktop.IsChild(Foreground, releasedCapture)) ReleaseCapture();
             if (revoke) RevokeDragDrop(released.Handle);
             if (uninitialize) OleUninitialize();
             released.Dispose();

@@ -66,11 +66,11 @@ internal static class LayoutInputChecks
                 {
                     foreach (var window in runtime.Headers.Values)
                     {
-                        WindowsDesktop.GetWindowRect(window.Handle, out var rect);
+                        window.TryGetVisibleBounds(out var rect);
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == window.FolderId);
                         Require(rect.Left == window.Record.X && rect.Top == window.Record.Y
                             && rect.Right - rect.Left == Math.Ceiling(window.Record.HeaderWidth * snapshot.DisplayScale)
-                            && rect.Bottom - rect.Top == Math.Ceiling((window.Record.HeaderHeight + (window.Record.Expanded ? window.Record.BodyHeight : 0)) * snapshot.DisplayScale), "HWND 物理几何与业务记录一致");
+                            && rect.Bottom - rect.Top == Math.Ceiling((window.Record.HeaderHeight + (window.Record.Expanded ? window.Record.BodyHeight : 0)) * snapshot.DisplayScale), "可见外框物理几何与业务记录一致");
                     }
                 }
                 var start = HeaderPoint();
@@ -108,11 +108,17 @@ internal static class LayoutInputChecks
                 WindowsDesktop.keybd_event(0x1B, 0, 0, UIntPtr.Zero); await Task.Delay(100);
                 WindowsDesktop.keybd_event(0x1B, 0, 2, UIntPtr.Zero);
                 await Wait(() => !runtime.Interacting); Mouse(4);
+                await Wait(() => (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) == 0
+                    && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0);
+                await Task.Delay(150);
                 Require(Saved() == cancelled && header.Record == cancelled, "真实 Esc 取消拖动并恢复窗口");
                 header.UpdateLayout(); dividerPoint = divider.PointToScreen(new Point(divider.ActualWidth / 2, divider.ActualHeight / 2));
                 await Start(dividerPoint); Move(new Point(dividerPoint.X, dividerPoint.Y + 6 * scale)); await Task.Delay(100);
                 WindowsDesktop.keybd_event(0x1B, 0, 0, UIntPtr.Zero); await Task.Delay(100); WindowsDesktop.keybd_event(0x1B, 0, 2, UIntPtr.Zero);
                 await Wait(() => !runtime.Interacting); Mouse(4);
+                await Wait(() => (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) == 0
+                    && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0);
+                await Task.Delay(150);
                 Require(Saved() == cancelled && header.Record == cancelled, "真实 Esc 取消分隔线预览");
                 start = HeaderPoint(); await Start(start); Move(new Point(start.X - 10, start.Y + 10)); await Task.Delay(100);
                 var last = header.Record;

@@ -152,7 +152,7 @@ internal static class FolderSurfaceChecks
                 async Task Capture(string file)
                 {
                     await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, file), () => [header], () => { });
-                    if (!WindowsDesktop.GetWindowRect(header.Handle, out var bounds)) throw new IOException("无法取得面板截图范围。");
+                    if (!header.TryGetVisibleBounds(out var bounds)) throw new IOException("无法取得面板截图范围。");
                     using var panel = new System.Drawing.Bitmap(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
                     using (var graphics = System.Drawing.Graphics.FromImage(panel))
                         graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, panel.Size);

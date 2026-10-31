@@ -10,6 +10,7 @@
     { "name": "backdrop-strength-matrix", "arguments": ["--backdrop-frames-check", "--matrix=strength"], "suites": ["backdrop-matrix"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-tint-matrix", "arguments": ["--backdrop-frames-check", "--matrix=tint"], "suites": ["backdrop-matrix"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-hotspots", "arguments": ["--backdrop-frames-check", "--matrix=hotspots"], "suites": ["backdrop-hotspots"], "interactive": true, "changesSystem": false },
+    { "name": "backdrop-calibration", "arguments": ["--backdrop-frames-check", "--matrix=calibration"], "suites": ["backdrop-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "about-settings", "arguments": ["--about-settings-check"], "suites": ["release", "about"], "interactive": true, "changesSystem": false },
     { "name": "folder-surface", "arguments": ["--folder-surface-check"], "suites": ["release", "appearance"], "interactive": true, "changesSystem": false },
     { "name": "desktop-gestures-recovery", "arguments": ["--desktop-gestures-recovery-check"], "suites": ["gestures"], "interactive": true, "changesSystem": false },

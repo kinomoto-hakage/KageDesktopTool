@@ -116,18 +116,18 @@ internal static class ContentLayoutChecks
                 // 用真实 HWND 边界检查受阻、反向和丢失捕获；输入入口与鼠标事件相同。
                 first.BeginHeaderDrag(new Point(0, 0));
                 first.DragHeaderTo(new Point(-3000, 0));
-                WindowsDesktop.GetWindowRect(first.Handle, out var atEdge);
+                first.TryGetVisibleBounds(out var atEdge);
                 first.DragHeaderTo(new Point(-6000, 0));
                 first.DragHeaderTo(new Point(-5999, 0));
-                WindowsDesktop.GetWindowRect(first.Handle, out var reversed);
+                first.TryGetVisibleBounds(out var reversed);
                 Check(reversed.Left == atEdge.Left + 1, $"实际窗口受阻后立即反向一屏幕像素：{atEdge.Left} → {reversed.Left}，记录 {first.Record.X}，宿主 {first.Host}");
                 CheckWindows();
                 Check(first.HeaderInput.CaptureMouse(), "真实头部取得鼠标捕获");
                 first.HeaderInput.ReleaseMouseCapture();
                 await WaitUntil(() => !runtime.Interacting);
-                WindowsDesktop.GetWindowRect(first.Handle, out var ended);
+                first.TryGetVisibleBounds(out var ended);
                 first.DragHeaderTo(new Point(200, 200));
-                WindowsDesktop.GetWindowRect(first.Handle, out var ignored);
+                first.TryGetVisibleBounds(out var ignored);
                 Check(ended.Left == ignored.Left && ended.Top == ignored.Top, "丢失鼠标捕获结束拖动并忽略后续轨迹");
 
                 var linkItem = list.Items.Cast<ListBoxItem>().Single(item => (string)item.Tag == link);
@@ -158,14 +158,14 @@ internal static class ContentLayoutChecks
                     var windows = runtime.Headers.Values.Where(h => WindowsDesktop.IsWindowVisible(h.Handle)).ToArray();
                     foreach (var window in windows)
                     {
-                        WindowsDesktop.GetWindowRect(window.Handle, out var bounds);
+                        window.TryGetVisibleBounds(out var bounds);
                         Check(displays.Any(d => bounds.Left >= d.X && bounds.Top >= d.Y && bounds.Right <= d.X + d.Width && bounds.Bottom <= d.Y + d.Height), "真实窗口在工作区域内");
                     }
                     for (var i = 0; i < windows.Length; i++)
                     for (var j = i + 1; j < windows.Length; j++)
                     {
-                        WindowsDesktop.GetWindowRect(windows[i].Handle, out var a);
-                        WindowsDesktop.GetWindowRect(windows[j].Handle, out var b);
+                        windows[i].TryGetVisibleBounds(out var a);
+                        windows[j].TryGetVisibleBounds(out var b);
                         Check(a.Right <= b.Left || b.Right <= a.Left || a.Bottom <= b.Top || b.Bottom <= a.Top, "实际展开窗口不重叠");
                     }
                 }

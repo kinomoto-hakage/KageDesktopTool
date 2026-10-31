@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Kage.Workspace;
 
 namespace Kage.Desktop;
@@ -11,6 +12,19 @@ internal sealed class FolderSurface : Border
 {
     private FolderRecord? record;
     private Brush headerBrush = Brushes.Transparent;
+    private WriteableBitmap? backdrop;
+
+    internal void SetBackdrop(NativeBackdropFrame? frame)
+    {
+        if (frame == null) backdrop = null;
+        else
+        {
+            if (backdrop == null || backdrop.PixelWidth != frame.Width || backdrop.PixelHeight != frame.Height)
+                backdrop = new WriteableBitmap(frame.Width, frame.Height, 96, 96, PixelFormats.Pbgra32, null);
+            backdrop.WritePixels(new Int32Rect(0, 0, frame.Width, frame.Height), frame.Pixels, frame.Width * 4, 0);
+        }
+        InvalidateVisual();
+    }
 
     internal FolderSurface()
     {
@@ -35,6 +49,12 @@ internal sealed class FolderSurface : Border
     {
         if (record == null || ActualWidth <= 0 || ActualHeight <= 0) return;
         var outer = new RectangleGeometry(new Rect(RenderSize), FolderVisualStyle.CornerRadius, FolderVisualStyle.CornerRadius);
+        if (backdrop != null)
+        {
+            drawing.PushClip(outer);
+            drawing.DrawImage(backdrop, new Rect(RenderSize));
+            drawing.Pop();
+        }
         if (!record.Expanded)
         {
             drawing.DrawGeometry(headerBrush, null, outer);

@@ -199,18 +199,18 @@ internal static class DisplayDpiChecks
             await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
             header.UpdateLayout();
             var folder = runtime!.Workspace.Snapshot.Folders.Single(f => f.Folder.Id == header.FolderId);
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            header.TryGetVisibleBounds(out var rectangle);
             if (frosted)
             {
                 WindowsDesktop.GetWindowRect(header.Host, out var backdrop);
                 Check(header.FrostedVisible && header.Record.FrostedStrength == 75 && backdrop.Equals(rectangle),
-                    label + "：非默认75%强度在DPI通知及尺寸恢复后保持，背景与前景物理边界一致");
+                    label + "：非默认75%强度在DPI通知及尺寸恢复后保持，原生输入面与可见 Surface 物理边界一致");
             }
             File.AppendAllText(log, $"{label}：窗口={rectangle.Left},{rectangle.Top},{rectangle.Right - rectangle.Left},{rectangle.Bottom - rectangle.Top}，记录={folder.Folder.X},{folder.Folder.Y}，尺寸={folder.Folder.HeaderWidth},{folder.Folder.HeaderHeight + folder.Folder.BodyHeight}，缩放={folder.DisplayScale}\n");
             Check(folder.Visible && WindowsDesktop.IsWindow(header.Handle)
                 && rectangle.Left == folder.Folder.X && rectangle.Top == folder.Folder.Y
                 && rectangle.Right - rectangle.Left == Math.Ceiling(folder.Folder.HeaderWidth * folder.DisplayScale)
-                && rectangle.Bottom - rectangle.Top == Math.Ceiling((folder.Folder.HeaderHeight + folder.Folder.BodyHeight) * folder.DisplayScale), label + "：实际 HWND 边界与业务物理边界一致");
+                && rectangle.Bottom - rectangle.Top == Math.Ceiling((folder.Folder.HeaderHeight + folder.Folder.BodyHeight) * folder.DisplayScale), label + "：可见 Surface 边界与业务物理边界一致");
             var metrics = NativeViewMetrics.ForScale(folder.DisplayScale);
             foreach (ListBoxItem item in header.Contents.Items.Items)
             {
@@ -229,7 +229,7 @@ internal static class DisplayDpiChecks
         }
         void Screenshot(FolderHeader header, string name)
         {
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            header.TryGetVisibleBounds(out var rectangle);
             using var bitmap = new System.Drawing.Bitmap(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
             using var graphics = System.Drawing.Graphics.FromImage(bitmap);
             graphics.CopyFromScreen(rectangle.Left, rectangle.Top, 0, 0, bitmap.Size);

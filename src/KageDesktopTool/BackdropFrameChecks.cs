@@ -47,8 +47,9 @@ internal static class BackdropFrameChecks
                 var source = new FolderRecord(Guid.NewGuid(), "闪烁隔离夹具", HeaderWidth: 360, BodyHeight: 220,
                     Expanded: true, Frosted: true, Opacity: 0, Color: "#18334A");
                 // 四向及尺寸变化均放入预留区域，避开已运行的正式 Folder。
-                var envelopeWidth = (int)Math.Ceiling(456 * area.Scale) + 320;
-                var envelopeHeight = (int)Math.Ceiling(268 * area.Scale) + 320;
+                // 同时覆盖“新尺寸、旧锚点”的错误中间矩形，避免异常漏出取景外。
+                var envelopeWidth = (int)Math.Ceiling((source.HeaderWidth * 2 + source.SideHeaderWidth) * area.Scale) + 320;
+                var envelopeHeight = (int)Math.Ceiling((source.BodyHeight * 2 + source.HeaderHeight) * area.Scale) + 320;
                 var envelope = source with { HeaderWidth = envelopeWidth / area.Scale, HeaderHeight = 0, BodyHeight = envelopeHeight / area.Scale };
                 var placed = DesktopCheckSession.PlaceRecords([envelope], area, Rect.Empty)[0];
                 var originX = placed.X; var originY = placed.Y;
@@ -110,7 +111,7 @@ internal static class BackdropFrameChecks
                     void Trace(string phase)
                     {
                         WindowsDesktop.GetCursorPos(out var cursor);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var bounds);
+                        header.TryGetVisibleBounds(out var bounds);
                         File.AppendAllText(trajectoryPath, FormattableString.Invariant($"{DateTime.UtcNow:o},{Clock.Elapsed.TotalMilliseconds:F3},{phase},{cursor.X},{cursor.Y},{bounds.Left},{bounds.Top},{bounds.Right - bounds.Left},{bounds.Bottom - bounds.Top}\n"));
                     }
                     File.AppendAllText(log, $"场景={key}；内容={contentCase}；HWND={header.Handle}；背景={header.NativeHost.Background}；DPI={area.Scale * 96}\n");
@@ -143,7 +144,26 @@ internal static class BackdropFrameChecks
                             });
                         await session.Input.HoverAsync(parkingTarget);
                         await Task.Delay(200);
-                        using var capture = new ScreenCapture(evidence, name, header.Handle, new System.Drawing.Rectangle(originX + 20, originY + 20, envelopeWidth - 40, envelopeHeight - 40));
+                        // 用真实后方白底测量当前着色后的白底颜色，而非将正常
+                        // 轮廓的固定亮度当作异常。校准完成后恢复条纹再开始操作采样。
+                        var white = Colors.White;
+                        SetPattern(white, white);
+                        await Task.Delay(350);
+                        var leakColors = new[] { System.Drawing.Color.FromArgb(240, 240, 240), System.Drawing.Color.White,
+                            SampleMedian(header.NameDisplay, new Point(Math.Max(2, header.NameDisplay.ActualWidth - 10),
+                                Math.Max(2, header.NameDisplay.ActualHeight - 10))),
+                            SampleMedian(header.Contents.Viewport, new Point(header.Contents.Viewport.ActualWidth - 20,
+                                header.Contents.Viewport.ActualHeight - 20)) }
+                            .Where(c => c.R > 75 && c.G > 90 && c.B > 100).Distinct().ToArray();
+                        SetPattern(Color.FromRgb(17, 51, 85), Color.FromRgb(35, 65, 95));
+                        await Task.Delay(350);
+                        File.AppendAllText(log, "真实白底校准=" + JsonSerializer.Serialize(leakColors.Select(c => new { c.R, c.G, c.B })) + "\n");
+                        var nameStart = header.NameDisplay.PointToScreen(new Point());
+                        var nameEnd = header.NameDisplay.PointToScreen(new Point(header.NameDisplay.ActualWidth, header.NameDisplay.ActualHeight));
+                        var caption = operation == "toggle" ? System.Drawing.Rectangle.FromLTRB((int)Math.Floor(nameStart.X),
+                            (int)Math.Floor(nameStart.Y), (int)Math.Ceiling(nameEnd.X), (int)Math.Ceiling(nameEnd.Y)) : (System.Drawing.Rectangle?)null;
+                        using var capture = new ScreenCapture(evidence, name, header.NativeHost.Background != IntPtr.Zero ? header.NativeHost.Background : header.Handle,
+                            new System.Drawing.Rectangle(originX + 20, originY + 20, envelopeWidth - 40, envelopeHeight - 40), leakColors, caption);
                         capture.Start(); await Task.Delay(180);
                         for (var repetition = 0; repetition < cycles; repetition++)
                         {
@@ -208,8 +228,14 @@ internal static class BackdropFrameChecks
                     runtime.Dispose(); runtime = null; await Task.Delay(100);
                 }
                 File.WriteAllText(Path.Combine(evidence, "results.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
-                exit = results.Any(r => r.AnomalousFrames != 0 || r.MissingForegroundFrames != 0) ? 1 : 0;
+                exit = results.Any(r => r.AnomalousFrames != 0 || r.MissingForegroundFrames != 0 || r.MissingCaptionFrames != 0) ? 1 : 0;
                 File.AppendAllText(log, $"判定退出码={exit}（1=亮区／细边或前景丢失，0=本次自动筛查未捕获，仍须复核原始画面，2=输入／夹具或恢复失败）。\n");
+
+                void SetPattern(Color fill, Color stripe)
+                {
+                    backdropPattern.Background = new SolidColorBrush(fill);
+                    foreach (Border band in backdropPattern.Children) band.Background = new SolidColorBrush(stripe);
+                }
             }
             catch (Exception error) { File.AppendAllText(log, "夹具失败：" + error + "\n"); exit = 2; }
             finally
@@ -234,6 +260,15 @@ internal static class BackdropFrameChecks
 
     private sealed record FrameCase(string Name, bool Frosted, double Opacity, int Strength, HeaderPosition Direction, string Operation, int Cycles);
 
+    private static System.Drawing.Color SampleMedian(FrameworkElement element, Point offset)
+    {
+        var colors = new List<System.Drawing.Color>();
+        for (var y = 0; y < 3; y++)
+        for (var x = 0; x < 3; x++) colors.Add(DesktopCheckSession.Pixel(element.PointToScreen(offset + new Vector(x * 2, y * 2))));
+        return System.Drawing.Color.FromArgb(colors.Select(c => c.R).Order().ElementAt(4),
+            colors.Select(c => c.G).Order().ElementAt(4), colors.Select(c => c.B).Order().ElementAt(4));
+    }
+
     private static void CreateShortcut(string path, string target)
     {
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
@@ -250,7 +285,16 @@ internal static class BackdropFrameChecks
     {
         var layer = args.FirstOrDefault(a => a.StartsWith("--matrix=", StringComparison.Ordinal))?[9..];
         var operations = new[] { "toggle", "resize", "divider" };
-        if (layer == "core")
+        if (layer == "calibration")
+        {
+            foreach (var frosted in new[] { false, true })
+            foreach (var opacity in new[] { .5, 1d })
+            {
+                yield return new($"calibration-{frosted}-{opacity}", frosted, opacity, 50, HeaderPosition.Left, "toggle", 4);
+                yield return new($"calibration-{frosted}-{opacity}", frosted, opacity, 50, HeaderPosition.Bottom, "resize", 4);
+            }
+        }
+        else if (layer == "core")
         {
             foreach (var frosted in new[] { false, true })
             foreach (var opacity in new[] { 0d, .5, 1 })
@@ -285,20 +329,30 @@ internal static class BackdropFrameChecks
     }
 
     // 独立线程抓取屏幕上的物理像素；不等待 UI 空闲，不使用 RenderTargetBitmap。
-    private sealed record CaptureResult(string Scenario, int Samples, int AnomalousFrames, int MissingForegroundFrames, double MaxWhiteRatio, double MaxLightRatio, int MaxBrightRun, double MeanIntervalMs, double MaxIntervalMs);
+    private sealed record CaptureResult(string Scenario, int Samples, int AnomalousFrames, int MissingForegroundFrames,
+        int MissingCaptionFrames, double MaxWhiteRatio, double MaxLightRatio, int MaxBrightRun, double MeanIntervalMs, double MaxIntervalMs);
 
-    private sealed class ScreenCapture(string directory, string name, IntPtr target, System.Drawing.Rectangle area) : IDisposable
+    private sealed class ScreenCapture(string directory, string name, IntPtr target, System.Drawing.Rectangle area,
+        System.Drawing.Color[] leakColors, System.Drawing.Rectangle? caption) : IDisposable
     {
+        // 场景串行，上一采样线程结束后复用颜色查找表，避免逐像素遍历调色板。
+        private static readonly byte[] palette = new byte[1 << 24];
         private readonly List<string> rows = new();
         private readonly List<double> intervals = new();
         private readonly List<(int Frame, System.Drawing.Bitmap Bitmap)> frames = new();
         private readonly BlockingCollection<(int Frame, System.Drawing.Bitmap Bitmap)> archiveQueue = new(64);
         private volatile bool running; private Thread? worker, archiveWorker; private Exception? error, archiveError;
-        private int count, anomalies, missingForeground, maxBrightRun; private double maxWhite, maxLight, lastTime;
+        private int count, anomalies, missingForeground, missingCaption, captionReference, maxBrightRun; private double maxWhite, maxLight, lastTime;
         private System.Drawing.Bitmap? peak; private int peakFrame; private double peakRatio = -1;
         internal int Samples => Volatile.Read(ref count);
         internal void Start()
         {
+            Array.Clear(palette);
+            foreach (var expected in leakColors)
+            for (var r = Math.Max(0, expected.R - 8); r <= Math.Min(255, expected.R + 8); r++)
+            for (var g = Math.Max(0, expected.G - 8); g <= Math.Min(255, expected.G + 8); g++)
+            for (var b = Math.Max(0, expected.B - 8); b <= Math.Min(255, expected.B + 8); b++)
+                palette[(r << 16) | (g << 8) | b] = 1;
             running = true;
             archiveWorker = new Thread(Archive) { IsBackground = true }; archiveWorker.Start();
             worker = new Thread(Loop) { IsBackground = true }; worker.Start();
@@ -345,14 +399,33 @@ internal static class BackdropFrameChecks
                         {
                             var i = y * data.Stride + x * 4;
                             if (bytes[i] > 200 && bytes[i + 1] > 200 && bytes[i + 2] > 200) foregroundPixels++;
-                            var bright = bytes[i] > 100 && bytes[i + 1] > 90 && bytes[i + 2] > 75;
-                            rowRun = bright ? rowRun + 1 : 0;
-                            columns[x] = bright ? columns[x] + 1 : 0;
-                            brightRun = Math.Max(brightRun, Math.Max(rowRun, columns[x]));
+                            if (palette[(bytes[i + 2] << 16) | (bytes[i + 1] << 8) | bytes[i]] != 0)
+                            {
+                                rowRun++; columns[x]++;
+                                brightRun = Math.Max(brightRun, Math.Max(rowRun, columns[x]));
+                            }
+                            else { rowRun = 0; columns[x] = 0; }
                         }
                     }
                     maxBrightRun = Math.Max(maxBrightRun, brightRun);
                     if (foregroundPixels < 4) missingForeground++;
+                    var captionPixels = 0;
+                    if (caption is { } nameArea)
+                    {
+                        for (var y = Math.Max(0, nameArea.Top - area.Top); y < Math.Min(height, nameArea.Bottom - area.Top); y++)
+                        for (var x = Math.Max(0, nameArea.Left - area.Left); x < Math.Min(width, nameArea.Right - area.Left); x++)
+                        {
+                            var i = y * data.Stride + x * 4;
+                            if (bytes[i] > 180 && bytes[i + 1] > 180 && bytes[i + 2] > 180) captionPixels++;
+                        }
+                        if (count == 0)
+                        {
+                            if (captionPixels < 8) throw new IOException("切换采样前没有实际名称像素，不能建立正确头部参照。");
+                            captionReference = captionPixels;
+                        }
+                    }
+                    var captionLost = caption != null && captionPixels < captionReference * .4;
+                    if (captionLost) missingCaption++;
                     // 避开边缘、按钮、名称；恒定深色背景内不应出现大片接近白色的像素。
                     for (var y = 8; y < height - 8; y += 3)
                     for (var x = width / 3; x < width * 2 / 3; x += 3)
@@ -362,13 +435,13 @@ internal static class BackdropFrameChecks
                     var lightRatio = total == 0 ? 0 : (double)light / total; maxLight = Math.Max(maxLight, lightRatio);
                     if (lightRatio > peakRatio)
                     { peak?.Dispose(); peak = (System.Drawing.Bitmap)bitmap.Clone(); peakFrame = count; peakRatio = lightRatio; }
-                    if (ratio > .12 || lightRatio > .12 || brightRun >= 96 || foregroundPixels < 4)
+                    if (ratio > .12 || lightRatio > .12 || brightRun >= 96 || foregroundPixels < 4 || captionLost)
                     {
                         anomalies++;
                         if (frames.Count < 16) frames.Add((count, (System.Drawing.Bitmap)bitmap.Clone()));
                     }
                     if (count != 0) intervals.Add(started - lastTime); lastTime = started;
-                    rows.Add(FormattableString.Invariant($"{count},{startedUtc:o},{started:F3},{Clock.Elapsed.TotalMilliseconds:F3},{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top},{after.Left},{after.Top},{after.Right - after.Left},{after.Bottom - after.Top},{area.Left},{area.Top},{width},{height},{ratio:F6},{lightRatio:F6},{brightRun},{foregroundPixels}"));
+                    rows.Add(FormattableString.Invariant($"{count},{startedUtc:o},{started:F3},{Clock.Elapsed.TotalMilliseconds:F3},{rect.Left},{rect.Top},{rect.Right - rect.Left},{rect.Bottom - rect.Top},{after.Left},{after.Top},{after.Right - after.Left},{after.Bottom - after.Top},{area.Left},{area.Top},{width},{height},{ratio:F6},{lightRatio:F6},{brightRun},{foregroundPixels},{captionPixels},{captionReference}"));
                     count++; Thread.Sleep(2);
                 }
             }
@@ -379,13 +452,13 @@ internal static class BackdropFrameChecks
             running = false; worker?.Join(); worker = null;
             archiveQueue.CompleteAdding(); archiveWorker?.Join(); archiveWorker = null;
             while (archiveQueue.TryTake(out var pending)) pending.Bitmap.Dispose();
-            File.WriteAllLines(Path.Combine(directory, name + "-frames.csv"), new[] { "frame,utc,startMs,endMs,beforeX,beforeY,beforeWidth,beforeHeight,afterX,afterY,afterWidth,afterHeight,sampleX,sampleY,sampleWidth,sampleHeight,whiteRatio,lightRatio,brightRun,foregroundPixels" }.Concat(rows));
+            File.WriteAllLines(Path.Combine(directory, name + "-frames.csv"), new[] { "frame,utc,startMs,endMs,beforeX,beforeY,beforeWidth,beforeHeight,afterX,afterY,afterWidth,afterHeight,sampleX,sampleY,sampleWidth,sampleHeight,whiteRatio,lightRatio,brightRun,foregroundPixels,captionPixels,captionReference" }.Concat(rows));
             foreach (var frame in frames) { frame.Bitmap.Save(Path.Combine(directory, name + $"-anomaly-{frame.Frame}.png")); frame.Bitmap.Dispose(); }
             frames.Clear(); if (error != null || archiveError != null) throw new IOException("屏幕采集或连续存档失败", error ?? archiveError);
             if (count == 0) throw new IOException("没有物理画面采样，拒绝以零异常放行。");
             if (peak != null) { peak.Save(Path.Combine(directory, name + $"-peak-{peakFrame}.png")); peak.Dispose(); peak = null; }
         }
-        internal CaptureResult Summary() => new(name, count, anomalies, missingForeground, maxWhite, maxLight, maxBrightRun,
+        internal CaptureResult Summary() => new(name, count, anomalies, missingForeground, missingCaption, maxWhite, maxLight, maxBrightRun,
             intervals.Count == 0 ? 0 : intervals.Average(), intervals.Count == 0 ? 0 : intervals.Max());
         public void Dispose() { try { if (worker != null) Stop(); } finally { archiveQueue.Dispose(); } }
     }

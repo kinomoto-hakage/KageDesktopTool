@@ -78,7 +78,7 @@ internal static class NativeFolderRetentionChecks
                 var retainedPoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var retainedFeedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
                 SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && GetCapture() == native.Host, "单纯保留未获得真实背景捕获");
+                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "单纯保留未获得真实背景捕获");
                 SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y + 12); await Task.Delay(120);
                 failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                 var retainedCaptureWindow = native.Background;
@@ -117,7 +117,7 @@ internal static class NativeFolderRetentionChecks
                 var capturePoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var beforeClose = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
                 SetCursorPos((int)capturePoint.X, (int)capturePoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && GetCapture() == native.Host, "关闭交错未获得真实透明分隔线捕获");
+                await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "关闭交错未获得真实透明分隔线捕获");
                 SetCursorPos((int)capturePoint.X, (int)capturePoint.Y + 12); await Task.Delay(120);
                 failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                 native.Display(intent with { EffectsAllowed = false });

@@ -33,6 +33,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         : !FrostedVisible ? "当前环境无法显示毛玻璃" : "";
     private readonly Runtime runtime = Runtime.Current;
     private readonly Grid layout;
+    private readonly Canvas viewportCanvas;
     private readonly Grid header;
     private readonly HeaderName title;
     internal HeaderName NameDisplay => title;
@@ -47,6 +48,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private bool positioning;
     private Point? resizePoint;
     private Thumb? nativeThumb;
+    private bool nativeHeaderDrag;
     private Button? nativeButton;
     private bool nativeRightItem;
     private double nativeScrollOffset;
@@ -56,11 +58,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal FolderHeader(FolderSnapshot folder)
     {
         FolderId = folder.Folder.Id;
+        Surface = new FolderSurface();
         NativeHost = new NativeFolderHost(FolderId, new NativeFolderBridge(Dispatcher, () => Handle,
             visible => { if (!closed) { if (visible) Show(); else Hide(); } },
             () => { AllowDrop = false; AllowDrop = true; },
             (message, wp, hwnd) => ForwardNativePointer(message, wp, hwnd), BackdropCaptureLost,
-            () => !closed && runtime.Owns(this) && ReferenceEquals(runtime, Runtime.Current)));
+            () => !closed && runtime.Owns(this) && ReferenceEquals(runtime, Runtime.Current),
+            frame => { if (!closed) Surface.SetBackdrop(frame); }, PrepareDisplay));
         Record = folder.Folder;
         Title = "Kage · " + Record.Name;
         WindowStyle = WindowStyle.None;
@@ -69,11 +73,11 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
+        SourceInitialized += (_, _) => HwndSource.FromHwnd(Handle).AddHook(ObserveCapture);
         Icon = Runtime.ApplicationIcon;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        Surface = new FolderSurface();
         layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Record.HeaderHeight) });
         layout.RowDefinitions.Add(new RowDefinition());
@@ -149,7 +153,9 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius), BorderThickness = new Thickness(1),
             BorderBrush = FolderVisualStyle.Outline, IsHitTestVisible = false });
         Surface.Child = surfaceLayout;
-        Content = Surface;
+        viewportCanvas = new Canvas { ClipToBounds = true };
+        viewportCanvas.Children.Add(Surface);
+        Content = viewportCanvas;
         PreviewMouseMove += (_, e) =>
         {
             if (!nativeNameHover || Mouse.Captured != title) return;
@@ -177,6 +183,15 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
                     || e.ChangedButton == MouseButton.Left && Keyboard.Modifiers != ModifierKeys.None))
                 selection.Claim(Contents);
             else selection.Clear();
+        };
+        PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            var hit = e.OriginalSource as DependencyObject;
+            if (FindParent<Thumb>(hit) == null && (FindParent<Button>(hit) != null
+                || hit != header && !header.IsAncestorOf(hit))) return;
+            // 可见材质不改变布局手势的捕获协议；真实按下仍进入原生布局入口。
+            BackdropInput(0x201, IntPtr.Zero, Handle);
+            e.Handled = true;
         };
         var menu = new ContextMenu();
         menu.Closed += (_, _) =>
@@ -274,7 +289,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         interaction?.EndDrag();
         interaction = null;
         resizePoint = null;
-        nativeThumb = null; nativeButton = null; NativeRelease();
+        nativeThumb = null; nativeHeaderDrag = false; nativeButton = null; NativeRelease();
         header.ReleaseMouseCapture();
         if (Mouse.Captured != null && IsAncestorOf(Mouse.Captured as DependencyObject)) Mouse.Capture(null);
     }
@@ -330,9 +345,14 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             if (nativeThumb != null && FindParent<ScrollBar>(nativeThumb) != null)
             {
                 nativeScrollOffset = ContentPointerInput.Descendant<ScrollViewer>(Contents.Items)?.VerticalOffset ?? 0;
-                nativeScrollPoint = screen; NativeCapture(nativeHandle); return;
+                nativeScrollPoint = screen; NativeCapture(Handle); return;
             }
-            if (nativeThumb != null) { runtime.Selection.Clear(); BeginResize(); NativeCapture(nativeHandle); return; }
+            if (nativeThumb != null)
+            {
+                runtime.Selection.Clear(); BeginResize();
+                if (interaction != null) NativeCapture(Handle); else nativeThumb = null;
+                return;
+            }
             if (nativeButton != null) { NativeCapture(nativeHandle); return; }
             if (FindParent<FolderContents>(hit) == Contents && FindParent<ScrollBar>(hit) == null)
             {
@@ -342,8 +362,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
                 return;
             }
             runtime.Selection.Clear();
-            if (header.IsAncestorOf(hit) || hit == header) { BeginHeaderDrag(screen); if (interaction != null) header.CaptureMouse(); }
+            if (header.IsAncestorOf(hit) || hit == header)
+            {
+                BeginHeaderDrag(screen);
+                if (interaction != null) { nativeHeaderDrag = true; NativeCapture(Handle); }
+            }
         }
+        else if (message == 0x200 && nativeHeaderDrag) DragHeaderTo(screen);
         else if (message == 0x200 && nativeThumb != null)
         {
             var bar = FindParent<ScrollBar>(nativeThumb);
@@ -357,6 +382,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         }
         else if (message == 0x202)
         {
+            if (nativeHeaderDrag) { nativeHeaderDrag = false; NativeRelease(); _ = EndInteractionAsync(); }
             if (nativeThumb != null) { nativeThumb = null; NativeRelease(); _ = EndInteractionAsync(); }
             if (nativeButton != null)
             {
@@ -403,11 +429,35 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
 
     internal void BackdropCaptureLost()
     {
-        var resizing = nativeThumb != null;
-        nativeThumb = null; nativeButton = null; nativeRightItem = false;
+        var resizing = nativeThumb != null || nativeHeaderDrag;
+        nativeThumb = null; nativeHeaderDrag = false; nativeButton = null; nativeRightItem = false;
         // DestroyWindow／ReleaseCapture 会同步重入 WindowProc。先清理原生状态，
         // 再退出当前系统消息栈结束布局，避免释放背景时递归 Render 或重复提交。
-        if (!resizing || closed || interaction == null) return;
+        if (!resizing) return;
+        QueueCaptureCompletion();
+    }
+
+    private IntPtr ObserveCapture(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
+    {
+        if ((nativeThumb != null || nativeHeaderDrag) && message is >= 0x200 and <= 0x20E)
+        {
+            BackdropInput((uint)message, wp, hwnd);
+            handled = true;
+            return IntPtr.Zero;
+        }
+        // 材质和前景共同呈现后，真实捕获也可能属于 WPF HWND。只观察系统
+        // 捕获通知，不合成输入，也不释放已转移给其他窗口的捕获。
+        if (message == 0x1F || message == 0x215 && !OwnsInputWindow(lp))
+        {
+            if (nativeThumb != null || nativeHeaderDrag) BackdropCaptureLost();
+            else QueueCaptureCompletion();
+        }
+        return IntPtr.Zero;
+    }
+
+    private void QueueCaptureCompletion()
+    {
+        if (closed || interaction == null) return;
         var completed = interaction;
         interaction = null; resizePoint = null;
         completed.EndDrag();
@@ -416,7 +466,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCapture")] private static extern IntPtr NativeCapture(IntPtr hwnd);
-    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")] private static extern bool NativeRelease();
+    private void NativeRelease()
+    {
+        if (NativeHost.OwnsInputWindow(CurrentCapture())) ReleaseNativeCapture();
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetCapture")] private static extern IntPtr CurrentCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")] private static extern bool ReleaseNativeCapture();
 
     void IFolderDisplayTarget.Apply(FolderDisplayApplication application)
     {
@@ -448,8 +503,6 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         var compensation = displayScale / sourceScale;
         Surface.LayoutTransform = compensation == 1 ? Transform.Identity : new ScaleTransform(compensation, compensation);
         var bounds = FolderGeometry.For(Record, displayScale);
-        Width = bounds.Width / sourceScale;
-        Height = bounds.Height / sourceScale;
         ConfigureDirection();
         title.Set(Record.Name, Record.NameOrientation, FolderGeometry.Side(Record));
         Contents.Visibility = Record.Expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -471,6 +524,44 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     }
 
     private HeaderPosition? arrangedDirection;
+    private void PrepareDisplay(NativeFolderDisplay display, NativeFolderViewport viewport)
+    {
+        if (closed) return;
+        var sourceScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        Surface.Width = display.Width / display.Scale;
+        Surface.Height = display.Height / display.Scale;
+        Canvas.SetLeft(Surface, (display.X - viewport.X) / sourceScale);
+        Canvas.SetTop(Surface, (display.Y - viewport.Y) / sourceScale);
+        // HWND 保持稳定视口，只有可见 Surface 的布局变化进入同一 WPF 帧。
+        // 全透明留白不绘制，也不会成为 Folder 的占位或命中范围。
+        if (!IsVisible)
+        {
+            Width = viewport.Width / sourceScale; Height = viewport.Height / sourceScale;
+            Left = viewport.X / sourceScale; Top = viewport.Y / sourceScale;
+        }
+        Surface.UpdateLayout();
+    }
+
+    internal WindowsDesktop.RECT VisibleBounds
+    {
+        get
+        {
+            Surface.UpdateLayout();
+            var first = Surface.PointToScreen(new Point());
+            var last = Surface.PointToScreen(new Point(Surface.ActualWidth, Surface.ActualHeight));
+            return new WindowsDesktop.RECT { Left = (int)Math.Round(first.X), Top = (int)Math.Round(first.Y),
+                Right = (int)Math.Round(last.X), Bottom = (int)Math.Round(last.Y) };
+        }
+    }
+
+    internal bool TryGetVisibleBounds(out WindowsDesktop.RECT bounds)
+    {
+        bounds = default;
+        if (closed || PresentationSource.FromVisual(Surface) == null) return false;
+        bounds = VisibleBounds;
+        return bounds.Right > bounds.Left && bounds.Bottom > bounds.Top;
+    }
+
     private void ConfigureDirection()
     {
         var side = FolderGeometry.Side(Record);

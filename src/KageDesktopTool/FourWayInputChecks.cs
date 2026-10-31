@@ -105,7 +105,7 @@ internal static partial class ContentInputChecks
                 }
                 void Bounds()
                 {
-                    WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                    header.TryGetVisibleBounds(out var rect);
                     var scale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).DisplayScale;
                     var expected = FolderGeometry.For(header.Record, scale);
                     Require(rect.Left == expected.X && rect.Top == expected.Y && rect.Right - rect.Left == expected.Width
@@ -354,7 +354,7 @@ internal static partial class ContentInputChecks
                         var header = runtime.Headers[record.Id]; await header.Contents.IconsLoaded; header.UpdateLayout();
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == record.Id);
                         var expected = FolderGeometry.For(record, snapshot.DisplayScale);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                        header.TryGetVisibleBounds(out var rect);
                         Require(header.Record == record && rect.Left == expected.X && rect.Top == expected.Y
                             && rect.Right - rect.Left == expected.Width && rect.Bottom - rect.Top == expected.Height
                             && WindowsDesktop.IsWindowVisible(header.Handle) && header.Contents.Items.Items.Count == 1,

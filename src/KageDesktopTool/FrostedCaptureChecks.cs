@@ -59,7 +59,7 @@ internal static class FrostedCaptureChecks
                 var suspended = await Resize(async preview =>
                 {
                     environment = environment with { EnergySaver = 1 }; runtime.RefreshFrostedEnvironment();
-                    Require(!WindowsDesktop.IsWindow(preview.Host) && !header.FrostedVisible, "暂停实际销毁正在捕获的旧背景 HWND");
+                    Require(!WindowsDesktop.IsWindow(preview.Background) && !header.FrostedVisible, "暂停实际销毁正在捕获的旧背景 HWND");
                     await Wait(() => !runtime.Interacting, "暂停释放背景后布局会话结束，不残留 activeInteraction");
                 });
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == suspended.Height
@@ -70,11 +70,11 @@ internal static class FrostedCaptureChecks
                 Require(header.FrostedVisible && header.Record.Frosted, "解除暂停后重建已保存的开启效果");
                 var cancelled = await Resize(async preview =>
                 {
-                    session.Defer(() => { if (WindowsDesktop.IsWindow(preview.Host)) EnableWindow(preview.Host, true); });
-                    EnableWindow(preview.Host, false);
-                    Require(!IsWindowEnabled(preview.Host), "实际 EnableWindow 禁用原生捕获窗口触发系统 WM_CANCELMODE");
+                    session.Defer(() => { if (WindowsDesktop.IsWindow(preview.Capture)) EnableWindow(preview.Capture, true); });
+                    EnableWindow(preview.Capture, false);
+                    Require(!IsWindowEnabled(preview.Capture), "实际 EnableWindow 禁用原生捕获窗口触发系统 WM_CANCELMODE");
                     await Wait(() => !runtime.Interacting, "系统取消模式结束原生缩放交互");
-                    EnableWindow(preview.Host, true);
+                    EnableWindow(preview.Capture, true);
                 });
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == cancelled.Height
                     && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == cancelled.Feedback + 1, "取消模式与丢捕获组合只提交一次");
@@ -82,7 +82,7 @@ internal static class FrostedCaptureChecks
                 await Wait(() => !runtime.Interacting, "普通鼠标松开结束原生缩放"); await Task.Delay(150);
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == released.Height
                     && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == released.Feedback + 1, "普通 ReleaseCapture 同步重入不产生第二次提交");
-                (double Height, IntPtr Host, int Feedback) interrupted = default;
+                ResizePreview interrupted = default;
                 Exception? interruption = null;
                 try
                 {
@@ -98,10 +98,10 @@ internal static class FrostedCaptureChecks
                 var currentPoint = new Point(currentCursor.X, currentCursor.Y);
                 var currentHit = WindowsDesktop.WindowFromPoint(currentCursor);
                 Require(diagnostic.Contains($"Folder={id}；窗口={new WindowInteropHelper(header).Handle}；控件=Thumb/")
-                    && diagnostic.Contains($"已验证落点={currentPoint - new Vector(0, 12)}；已验证命中HWND={interrupted.Host}")
+                    && diagnostic.Contains($"已验证落点={currentPoint - new Vector(0, 12)}；已验证命中HWND={interrupted.Capture}")
                     && diagnostic.Contains($"现场=当前落点={currentPoint}；当前命中HWND={currentHit}")
                     && diagnostic.Contains("目标窗口内落点控件=")
-                    && diagnostic.Contains($"捕获HWND={interrupted.Host}") && diagnostic.Contains("阶段=持有"),
+                    && diagnostic.Contains($"捕获HWND={interrupted.Capture}") && diagnostic.Contains("阶段=持有"),
                     "同一手势interface的真实Folder中断日志包含目标HWND、控件、已验证命中和移动后的实际落点／命中／捕获身份");
                 await Wait(() => !runtime.Interacting, "异常局部松开后原生布局交互结束");
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == interrupted.Height
@@ -112,19 +112,19 @@ internal static class FrostedCaptureChecks
                 Require(File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }), "捕获丢失不改变真实内容字节");
                 exit = 0;
 
-                async Task<(double Height, IntPtr Host, int Feedback)> Resize(Func<(double Height, IntPtr Host, int Feedback), Task> scenario)
+                async Task<ResizePreview> Resize(Func<ResizePreview, Task> scenario)
                 {
-                    (double Height, IntPtr Host, int Feedback) preview = default;
+                    ResizePreview preview = default;
                     await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.HeaderDivider, () => new Point(20, 1)), async hold =>
                     {
-                        Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)hold.Start.X, Y = (int)hold.Start.Y }) == header.Host,
-                            "分隔线透明像素真实命中原生背景");
+                        Require(header.OwnsInputWindow(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)hold.Start.X, Y = (int)hold.Start.Y })),
+                            "分隔线透明样式落点真实命中当前 Folder");
                         var feedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
-                        await Wait(() => runtime.Interacting && GetCapture() == header.Host, "物理按下透明 Thumb 取得原生缩放捕获");
+                        await Wait(() => runtime.Interacting && header.OwnsInputWindow(GetCapture()), "物理按下透明样式 Thumb 取得本 Folder 缩放捕获");
                         var before = header.Record.HeaderHeight;
                         await hold.MoveAsync(hold.Start + new Vector(0, 12), 150);
                         Require(header.Record.HeaderHeight > before, "持有期间真实移动产生有效尺寸预览，不等待自己结束");
-                        preview = (header.Record.HeaderHeight, header.Host, feedback);
+                        preview = new ResizePreview(header.Record.HeaderHeight, header.NativeHost.Background, GetCapture(), feedback);
                         await scenario(preview);
                     });
                     Require(!session.Input.HasPendingInput && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0,
@@ -152,6 +152,8 @@ internal static class FrostedCaptureChecks
         async Task Wait(Func<bool> condition, string message)
         { await DesktopCheckSession.WaitAsync(condition, message, 25, 50); Require(true, message); }
     }
+    private readonly record struct ResizePreview(double Height, IntPtr Background, IntPtr Capture, int Feedback);
+
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     [DllImport("user32.dll")] private static extern IntPtr SetCapture(IntPtr hwnd);

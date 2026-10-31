@@ -430,7 +430,7 @@ internal static class DesktopRecoveryChecks
         }
     }
     private static Point HeaderPoint(FolderHeader header)
-    { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
+    { header.TryGetVisibleBounds(out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
     private static IntPtr Hit(Point point) => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
     private static void Click(Point point)
     { SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }

@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Windows.UI.Composition;
@@ -11,9 +12,10 @@ using WinRT;
 namespace Kage.Desktop;
 
 // 独立背景由桌面拥有，清晰的 WPF 前景作为其 owned 窗口。
-// 共享 Explorer 的实时 GPU 帧仅绘制背景，强度不改变着色或前景透明度。
+// GPU 计算实时模糊像素，经桥交给 WPF 与清晰前景一同呈现；原生窗口只接收透明输入。
 internal sealed class FrostedBackdrop : IDisposable
 {
+    internal const string WindowClassName = "Kage.CompositionBackdrop";
     internal IntPtr Handle { get; private set; }
     internal IntPtr DesktopHost { get; }
     internal bool Frosted { get; }
@@ -21,7 +23,13 @@ internal sealed class FrostedBackdrop : IDisposable
     private DesktopWindowTarget? target;
     private SpriteVisual? visual;
     private DesktopBackdropSource? source;
-    private CanvasSwapChain? swapChain;
+    private CanvasRenderTarget? renderTarget;
+    private bool geometryReady;
+    private int generation;
+    private readonly object publication = new();
+    private PendingFrame? pendingFrame;
+    private bool frameScheduled;
+    private sealed record PendingFrame(int Generation, NativeBackdropFrame Pixels);
     private GaussianBlurEffect? blur;
     private Action<CanvasBitmap>? renderer;
     private volatile bool renderFailed;
@@ -35,7 +43,7 @@ internal sealed class FrostedBackdrop : IDisposable
 
     private static string RegisterBackgroundClass()
     {
-        const string name = "Kage.CompositionBackdrop";
+        const string name = WindowClassName;
         if (registeredClass != 0) return name;
         var definition = new WindowClass
         {
@@ -85,20 +93,7 @@ internal sealed class FrostedBackdrop : IDisposable
             source = DesktopBackdropSource.Acquire(owner);
             if (NativeFolderFailures.Reject(host, NativeFolderFailure.AfterSource, Handle))
                 throw new InvalidOperationException("检查定向拒绝：已取得共享背景来源引用。");
-            swapChain = new CanvasSwapChain(source.Canvas, 1, 1, 96);
-            var iid = new Guid("790a45f7-0d42-4876-983a-0a55cfe6f4aa");
-            swapChain.As<ICanvasResourceWrapperNative>().GetNativeResource(IntPtr.Zero, 96, in iid, out var chainPointer);
-            try
-            {
-                compositor.As<ICompositorInterop>().CreateCompositionSurfaceForSwapChain(chainPointer, out var surfacePointer);
-                try
-                {
-                    var surface = MarshalInterface<ICompositionSurface>.FromAbi(surfacePointer);
-                    visual.Brush = compositor.CreateSurfaceBrush(surface);
-                }
-                finally { Marshal.Release(surfacePointer); }
-            }
-            finally { Marshal.Release(chainPointer); }
+            renderTarget = new CanvasRenderTarget(source.Canvas, 1, 1, 96);
             blur = new GaussianBlurEffect { BorderMode = EffectBorderMode.Hard };
             renderer = Draw;
             source.Register(renderer);
@@ -132,8 +127,13 @@ internal sealed class FrostedBackdrop : IDisposable
                 if (source == null || source.Failed || !WindowsDesktop.GetWindowRect(source.Root, out var rootBounds)) return false;
                 lock (source.Sync)
                 {
-                    if (swapChain == null || blur == null || renderer == null) return false;
-                    if (sampleWidth != width || sampleHeight != height) swapChain.ResizeBuffers(width, height, 96);
+                    if (renderTarget == null || blur == null || renderer == null) return false;
+                    if (sampleWidth != width || sampleHeight != height)
+                    {
+                        renderTarget.Dispose();
+                        renderTarget = new CanvasRenderTarget(source.Canvas, width, height, 96);
+                    }
+                    generation++; geometryReady = true;
                     sampleWidth = width; sampleHeight = height;
                     sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
                     // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
@@ -157,24 +157,52 @@ internal sealed class FrostedBackdrop : IDisposable
 
     private void Draw(CanvasBitmap bitmap)
     {
-        if (renderFailed || swapChain == null || blur == null) return;
+        if (renderFailed || !geometryReady || renderTarget == null || blur == null) return;
         try
         {
             blur.Source = bitmap;
-            using (var drawing = swapChain.CreateDrawingSession(default))
+            using (var drawing = renderTarget.CreateDrawingSession())
+            {
+                drawing.Clear(default(Windows.UI.Color));
                 drawing.DrawImage(blur, new Vector2(-sampleX, -sampleY));
-            swapChain.Present(0);
+            }
             blur.Source = null;
+            Publish(new PendingFrame(generation, new NativeBackdropFrame(sampleWidth, sampleHeight, renderTarget.GetPixelBytes())));
         }
         catch (Exception) { renderFailed = true; }
+    }
+
+    private void Publish(PendingFrame frame)
+    {
+        var destination = bridge;
+        if (destination == null) return;
+        if (destination.Dispatcher.CheckAccess())
+        {
+            lock (publication) pendingFrame = null;
+            if (destination.Active()) destination.RenderBackdrop(frame.Pixels);
+            return;
+        }
+        lock (publication)
+        {
+            pendingFrame = frame;
+            if (frameScheduled) return;
+            frameScheduled = true;
+        }
+        destination.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+        {
+            PendingFrame? latest;
+            lock (publication) { latest = pendingFrame; pendingFrame = null; frameScheduled = false; }
+            // 几何变化或释放后，旧裁剪帧不能覆盖新视口；队列只保留最新实时帧。
+            if (bridge != null && Handle != IntPtr.Zero && latest != null && latest.Generation == generation && bridge.Active())
+                bridge.RenderBackdrop(latest.Pixels);
+        }));
     }
 
     internal void Hide() { if (Handle != IntPtr.Zero) ShowWindow(Handle, 0); }
 
     private IntPtr WindowMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp)
     {
-        // 背景像素完全由 Composition 提供。默认 STATIC 擦底和文字绘制会在
-        // 几何变化时透出；确认更新区即可，不能再往该窗口的 GDI 表面绘制。
+        // 此窗口只负责透明输入；材质像素与前景共同呈现。不能另行绘制 GDI 底图。
         if (message == 0x14) return new IntPtr(1);
         if (message == 0xF) { ValidateRect(hwnd, IntPtr.Zero); return IntPtr.Zero; }
         if (message == 0x21) return new IntPtr(3);
@@ -193,12 +221,15 @@ internal sealed class FrostedBackdrop : IDisposable
 
     public void Dispose()
     {
+        var destination = bridge;
         bridge = null;
+        lock (publication) pendingFrame = null;
+        destination?.RenderBackdrop(null);
         if (source != null)
         {
             source.Release(renderer);
             blur?.Dispose(); blur = null;
-            swapChain?.Dispose(); swapChain = null;
+            renderTarget?.Dispose(); renderTarget = null;
             source = null; renderer = null;
         }
         if (target != null) { target.Root = null; target.Dispose(); target = null; }
@@ -208,13 +239,6 @@ internal sealed class FrostedBackdrop : IDisposable
         if (Handle != IntPtr.Zero) { DestroyWindow(Handle); Handle = IntPtr.Zero; }
         GC.KeepAlive(procedure);
     }
-
-    [ComImport, Guid("5F10688D-EA55-4D55-A3B0-4DDB55C0C20A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ICanvasResourceWrapperNative
-    { void GetNativeResource(IntPtr device, float dpi, in Guid iid, out IntPtr resource); }
-    [ComImport, Guid("25297D5C-3AD4-4C9C-B5CF-E36A38512330"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ICompositorInterop
-    { void CreateCompositionSurfaceForHandle(IntPtr handle, out IntPtr surface); void CreateCompositionSurfaceForSwapChain(IntPtr chain, out IntPtr surface); void CreateGraphicsDevice(IntPtr device, out IntPtr graphics); }
 
     [ComImport, Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ICompositorDesktopInterop

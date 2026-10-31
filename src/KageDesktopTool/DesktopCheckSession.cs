@@ -15,6 +15,7 @@ namespace Kage.Desktop;
 // 仅供检查入口使用：真实命中、物理像素和成对恢复共用同一套边界。
 internal sealed class DesktopCheckSession : IDisposable
 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     private readonly Stack<Func<Task>> restore = new();
     private bool desktopShown;
     internal string DirectoryPath { get; }
@@ -157,8 +158,12 @@ internal sealed class DesktopCheckSession : IDisposable
         bool Collect(IntPtr window, IntPtr parameter)
         {
             var title = new StringBuilder(256); GetWindowText(window, title, title.Capacity);
+            var owner = WindowsDesktop.GetParent(window);
+            var ownerClass = new StringBuilder(256); GetClassName(owner, ownerClass, ownerClass.Capacity);
+            // 稳定透明视口不占用整屏；跨进程放置读取其真实原生输入面的外框。
+            var footprint = ownerClass.ToString() == FrostedBackdrop.WindowClassName ? owner : window;
             if (title.ToString().StartsWith("Kage · ", StringComparison.Ordinal) && WindowsDesktop.IsWindowVisible(window)
-                && WindowsDesktop.GetWindowRect(window, out var bounds) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top)
+                && WindowsDesktop.GetWindowRect(footprint, out var bounds) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top)
                 occupied.Add(new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
             return true;
         }

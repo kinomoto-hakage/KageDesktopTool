@@ -63,8 +63,8 @@ internal static class SessionChecks
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(image));
                 using (var preview = File.Create(Path.Combine(evidence, "正式头部.png"))) encoder.Save(preview);
-                WindowsDesktop.GetWindowRect(headers[0].Handle, out var a);
-                WindowsDesktop.GetWindowRect(headers[1].Handle, out var b);
+                headers[0].TryGetVisibleBounds(out var a);
+                headers[1].TryGetVisibleBounds(out var b);
                 Check(a.Right <= b.Left || b.Right <= a.Left || a.Bottom <= b.Top || b.Bottom <= a.Top, "实际头部窗口不重叠");
                 File.WriteAllText(Path.Combine(fixture, "内容", "真实工作", "保留.txt"), "隔离真实内容");
                 runtime.ShowSettings();

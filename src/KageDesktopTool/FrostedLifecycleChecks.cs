@@ -144,7 +144,7 @@ internal static class FrostedLifecycleChecks
                     foreach (var snapshot in workspace.Snapshot.Folders)
                     {
                         var header = runtime.Headers[snapshot.Folder.Id]; var expected = FolderGeometry.For(header.Record, snapshot.DisplayScale);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var foreground);
+                        header.TryGetVisibleBounds(out var foreground);
                         WindowsDesktop.GetWindowRect(header.Host, out var backdrop);
                         Check(header.FrostedVisible && foreground.Left == expected.X && foreground.Top == expected.Y
                             && foreground.Right - foreground.Left == expected.Width && foreground.Bottom - foreground.Top == expected.Height

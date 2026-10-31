@@ -10,11 +10,13 @@
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
-| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-upgrade-01-backdrop` | 实现中；尚无本次通过结论 |
+| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 2026-10-31 从 8899d75 回退重做；当前会话独占实施，完整验收尚未闭合 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
 | 02–14、16 | 尚未开始 | 保持前置约束 |
 
 ## 会话与历史现场核对
+
+2026-10-31 用户要求回退并重新实施 01。旧实施树只保留历史现场，不作为当前执行入口；本轮规格、源码与证据沿[回退重做记录](backdrop-restart-20261031.md)继续。以下较早记录保留为历史，不代表重做版本已通过。
 
 - 本次使用已批准的 `IDesktopWorkspace` 业务边界及真实 Windows 检查，不新增另一套业务测试入口。
 - 完整 CI、真实输入、Shell 和系统检查串行调度；独立编译及业务隔离检查可并行。

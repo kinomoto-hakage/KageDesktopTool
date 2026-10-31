@@ -36,6 +36,9 @@ internal static class WindowsDesktop
     internal static bool DependsOn(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
         && (GetAncestor(window, 1) == host || GetWindow(window, 4) == host);
 
+    internal static NativeFolderViewport RenderingViewport() => new(GetSystemMetrics(76), GetSystemMetrics(77),
+        Math.Max(1, GetSystemMetrics(78)), Math.Max(1, GetSystemMetrics(79)));
+
     internal static void Detach(IntPtr window)
     {
         SetParent(window, IntPtr.Zero);
@@ -171,6 +174,7 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rectangle);
