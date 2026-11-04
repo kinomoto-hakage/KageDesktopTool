@@ -251,7 +251,7 @@ internal static class DesktopRecoveryChecks
             header.UpdateLayout();
             Check(WindowsDesktop.IsWindowVisible(header.Handle) && header.OwnsInputWindow(Hit(HeaderPoint(header))), stage + "：头部实际命中");
             Check(header.OwnsInputWindow(Hit(header.Contents.PointToScreen(new Point(25, 20)))), stage + "：展示部分实际命中");
-            var toggle = VisualChildren<Button>(header.HeaderInput).Single();
+            var toggle = header.ExpandButton;
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             var togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));

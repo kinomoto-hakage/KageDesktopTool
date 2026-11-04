@@ -397,7 +397,8 @@ internal static partial class ContentInputChecks
                 { await ClickMenu("显示更多选项"); await Task.Delay(400); }
                 await ClickMenu("重命名"); await Task.Delay(350);
                 var renameWindow = app.Windows.OfType<ContentRenameDialog>().Single(window => window.IsVisible);
-                var renameTarget = DesktopInputTarget.For(runtime, renameWindow, FindElements<TextBox>(renameWindow).Single());
+                // 改名模态窗口仍属于当前内容命令，不能等待该命令结束后才输入。
+                var renameTarget = DesktopInputTarget.For(null, renameWindow, FindElements<TextBox>(renameWindow).Single());
                 await session.Input.ClickAsync(renameTarget);
                 await TypeText("renamed.txt", renameTarget);
                 await Task.Delay(150);

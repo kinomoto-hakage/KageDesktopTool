@@ -178,10 +178,14 @@ internal static class FrostedLifecycleChecks
                             Check(start != null, "资源拖动场景真实命中名称前景");
                             start = await DesktopCheckSession.InputPointAsync(runtime, header, header.NameDisplay,
                                 header.NameDisplay.PointFromScreen(start!.Value));
-                            SetCursorPos((int)start.Value.X, (int)start.Value.Y); await Task.Delay(80);
                             var oldX = header.Record.X; var distance = i % 2 == 0 ? 50 : -50;
-                            await FileMoveChecks.PhysicalDrag(start!.Value, start.Value + new Vector(distance, 0));
-                            for (var wait = 0; wait < 30 && runtime.Interacting; wait++) await Task.Delay(50);
+                            var offset = header.NameDisplay.PointFromScreen(start.Value);
+                            await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.NameDisplay, () => offset), async hold =>
+                            {
+                                await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "资源场景真实按下未启动头部交互");
+                                for (var step = 1; step <= 15; step++) await hold.MoveAsync(hold.Start + new Vector(distance * step / 15.0, 0));
+                            });
+                            await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "资源场景头部交互尚未提交结束");
                             Check(!runtime.Interacting && header.Record.X == oldX + distance, $"资源拖动场景实际保存物理位移：{oldX}->{header.Record.X}，期望 {distance}，交互 {runtime.Interacting}");
                         }
                     }

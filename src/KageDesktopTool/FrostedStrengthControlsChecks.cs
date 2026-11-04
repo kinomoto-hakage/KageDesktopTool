@@ -47,7 +47,17 @@ internal static class FrostedStrengthControlsChecks
                 runtime = new Runtime(workspace); var id = records[0].Id; var header = runtime.Headers[id];
                 var jsonPath = Path.Combine(session.DirectoryPath, "状态", "workspace.json");
                 var original = workspace.Snapshot.Folders.First().Folder; var originalJson = File.ReadAllBytes(jsonPath);
-                var dialog = ShowStyle(); await Task.Delay(300);
+                // 从本进程的真实点击打开样式，使 Loaded 的默认焦点检查具有有效前台输入上下文。
+                StyleDialog? opened = null;
+                var launch = new Button { Content = "打开样式检查" };
+                var entry = new Window { Title = "键盘检查入口", Width = 200, Height = 100, ShowInTaskbar = false,
+                    Left = area.X / area.Scale + 20, Top = area.Y / area.Scale + 20, Content = launch };
+                session.Defer(() => entry.Close());
+                launch.Click += (_, _) => opened = ShowStyle();
+                entry.Show();
+                await session.Input.ClickAsync(DesktopInputTarget.For(null, entry, launch));
+                var dialog = opened ?? throw new IOException("真实点击未打开样式检查窗口。");
+                entry.Hide(); await Task.Delay(300);
                 Require(dialog.Hex.IsKeyboardFocused, "窗口打开时键盘焦点仍在颜色输入框");
                 await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.FrostedStrength));
                 await DesktopCheckSession.WaitAsync(() => PresentationSource.CurrentSources.Cast<PresentationSource>()

@@ -190,8 +190,14 @@ internal static class ContentLayoutChecks
         }
         void Render(FolderHeader window, string name)
         {
-            var image = new RenderTargetBitmap((int)window.Width, (int)window.Height, 96, 96, PixelFormats.Pbgra32);
-            image.Render(window.Surface);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(window.Surface.ActualWidth), (int)Math.Ceiling(window.Surface.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            var bounds = new Rect(window.Surface.RenderSize); var source = bounds;
+            var offset = VisualTreeHelper.GetOffset(window.Surface); source.Offset(offset.X, offset.Y);
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen())
+                drawing.DrawRectangle(new VisualBrush(window.Surface) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = source,
+                    ViewportUnits = BrushMappingMode.Absolute, Viewport = bounds, Stretch = Stretch.Fill }, null, bounds);
+            image.Render(visual);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(image));
             using var output = File.Create(Path.Combine(evidence, name));
@@ -202,9 +208,8 @@ internal static class ContentLayoutChecks
     private static Image Image(ListBoxItem item) => (Image)((Grid)item.Content).Children[0];
     private static void Arrange(FolderHeader window)
     {
-        window.Surface.Measure(new Size(window.Width, window.Height));
-        window.Surface.Arrange(new Rect(0, 0, window.Width, window.Height));
-        window.Surface.UpdateLayout();
+        // 正式 Canvas 负责稳定视口内的 Surface 尺寸和位置；检查不能用 HWND 尺寸覆盖布局。
+        window.UpdateLayout();
     }
     private static async Task WaitUntil(Func<bool> condition)
     {

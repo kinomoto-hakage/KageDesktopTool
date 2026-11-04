@@ -439,6 +439,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
 
     private IntPtr ObserveCapture(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
     {
+        if (message == 0x21)
+        {
+            // 顶层透明视口保留桌面点击不激活的语义，同时继续接收原始鼠标消息。
+            handled = true;
+            return new IntPtr(3); // WM_MOUSEACTIVATE / MA_NOACTIVATE
+        }
         if ((nativeThumb != null || nativeHeaderDrag) && message is >= 0x200 and <= 0x20E)
         {
             BackdropInput((uint)message, wp, hwnd);
