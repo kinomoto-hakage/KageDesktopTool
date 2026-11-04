@@ -25,7 +25,11 @@ internal static partial class ContentInputChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; StyleDialog? dialog = null;
         var result = 1; var desktopShown = false; var failures = 0;
-        WindowsDesktop.GetCursorPos(out var cursor);
+        // 逐项登记，让输入或光标恢复失败时仍能关闭场景并恢复桌面。
+        inputSession.Defer(() => { if (desktopShown) Desktop(); });
+        inputSession.Defer(() => runtime?.Dispose());
+        inputSession.Defer(() => dialog?.Close());
+        inputSession.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -193,8 +197,13 @@ internal static partial class ContentInputChecks
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); }
             finally
             {
-                mouse_event(4, 0, 0, 0, UIntPtr.Zero); await inputSession.RestoreAsync(); dialog?.Close(); runtime?.Dispose();
-                if (desktopShown) Desktop(); SetCursorPos(cursor.X, cursor.Y); app.Shutdown();
+                try { await inputSession.RestoreAsync(); }
+                catch (Exception error)
+                {
+                    result = 1;
+                    File.AppendAllText(log, "恢复失败：" + error + "\n");
+                }
+                finally { app.Shutdown(); }
             }
         };
         app.Run();
