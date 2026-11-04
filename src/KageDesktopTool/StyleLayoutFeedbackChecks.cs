@@ -24,9 +24,8 @@ internal static partial class ContentInputChecks
         File.WriteAllText(log, "样式与尺寸人工反馈回归\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; StyleDialog? dialog = null;
-        var result = 1; var desktopShown = false; var failures = 0;
+        var result = 1; var failures = 0;
         // 逐项登记，让输入或光标恢复失败时仍能关闭场景并恢复桌面。
-        inputSession.Defer(() => { if (desktopShown) Desktop(); });
         inputSession.Defer(() => runtime?.Dispose());
         inputSession.Defer(() => dialog?.Close());
         inputSession.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
@@ -45,7 +44,7 @@ internal static partial class ContentInputChecks
                 disk.Save(new WorkspaceState { Root = root, Folders = [target] });
                 IDesktopWorkspace workspace = new DesktopWorkspace(disk, new NoStartup());
                 if (!(await workspace.InitializeAsync(displays)).Succeeded) throw new IOException("隔离初始化失败。");
-                runtime = new Runtime(workspace); Desktop(); desktopShown = true; await Task.Delay(650);
+                runtime = new Runtime(workspace); inputSession.ShowDesktop(); await Task.Delay(650);
                 var header = runtime.Headers[target.Id];
                 FolderRecord Saved() => workspace.Snapshot.Folders.Single().Folder;
                 Point Center(FrameworkElement element) => element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
