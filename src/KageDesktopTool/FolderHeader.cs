@@ -512,7 +512,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         if (!application.RefreshContents) return;
         Title = "Kage · " + folder.Folder.Name;
         count.Text = folder.FileCount?.ToString() ?? "?";
-        ToolTip = folder.Notice ?? folder.ActualPath;
+        Surface.ToolTip = folder.Notice ?? folder.ActualPath;
         Contents.Update(folder, displayScale);
     }
 

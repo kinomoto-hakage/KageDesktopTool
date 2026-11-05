@@ -159,7 +159,12 @@ internal static class BackdropFrameChecks
                                 var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)actual.X, Y = (int)actual.Y });
                                 return new DesktopInputObservation(actual, hit, $"隔离背景HWND={bg}；可见={WindowsDesktop.IsWindowVisible(bg)}");
                             });
-                        await session.Input.HoverAsync(parkingTarget);
+                        async Task ParkPointer()
+                        {
+                            await session.Input.HoverAsync(parkingTarget);
+                            await DesktopCheckSession.WaitAsync(() => !header.Surface.IsMouseOver, "实际光标离开 Folder 后可见面板悬停状态未退出", 50, 20);
+                        }
+                        await ParkPointer();
                         await Task.Delay(200);
                         // 用真实后方白底测量当前着色后的白底颜色，而非将正常
                         // 轮廓的固定亮度当作异常。校准完成后恢复条纹再开始操作采样。
@@ -174,6 +179,8 @@ internal static class BackdropFrameChecks
                             .Where(c => c.R > 75 && c.G > 90 && c.B > 100).Distinct().ToArray();
                         SetPattern(Color.FromRgb(17, 51, 85), Color.FromRgb(35, 65, 95));
                         await Task.Delay(350);
+                        File.AppendAllText(log, $"采样前悬停：窗口={header.IsMouseOver}；面板={header.Surface.IsMouseOver}；目标={System.Windows.Input.Mouse.DirectlyOver?.GetType().Name}\n");
+                        Require(!header.Surface.IsMouseOver, "校准后真实光标仍在可见 Folder 面板外");
                         File.AppendAllText(log, "真实白底校准=" + JsonSerializer.Serialize(leakColors.Select(c => new { c.R, c.G, c.B })) + "\n");
                         var nameStart = header.NameDisplay.PointToScreen(new Point());
                         var nameEnd = header.NameDisplay.PointToScreen(new Point(header.NameDisplay.ActualWidth, header.NameDisplay.ActualHeight));
@@ -195,7 +202,7 @@ internal static class BackdropFrameChecks
                                     await session.Input.ClickAsync(DesktopInputTarget.For(runtime, header, header.ExpandButton));
                                     // 完成点击后移到本次夹具的留白，避免长时间停驻按钮
                                     // 产生正常 ToolTip，被亮条筛查误认为背景异常。
-                                    await session.Input.HoverAsync(parkingTarget);
+                                    await ParkPointer();
                                     await DesktopCheckSession.WaitAsync(() => header.Record.Expanded != expanded && !runtime.Interacting,
                                         "真实展开／折叠未发生", 30, 30);
                                     Trace($"toggle-{repetition}-{leg}");
@@ -241,6 +248,23 @@ internal static class BackdropFrameChecks
                         await Task.Delay(180); capture.Stop();
                         var summary = capture.Summary(); results.Add(summary);
                         File.AppendAllText(log, JsonSerializer.Serialize(summary) + "\n");
+                        if (args.Contains("--matrix=hover"))
+                        {
+                            var path = workspace.Snapshot.Folders.Single(f => f.Folder.Id == record.Id).ActualPath;
+                            bool VisiblePathTip() => PresentationSource.CurrentSources.Cast<PresentationSource>()
+                                .Any(source => source.RootVisual != null && HasVisiblePathToolTip(source.RootVisual, path));
+                            // 点击结束后仍停在同一提示所有者内时，WPF 不会重复显示；先真实移出再移入。
+                            await ParkPointer();
+                            await session.Input.HoverAsync(DesktopInputTarget.For(runtime, header, header.Contents.Viewport,
+                                () => new Point(header.Contents.Viewport.ActualWidth - 36, header.Contents.Viewport.ActualHeight - 12)));
+                            WindowsDesktop.GetCursorPos(out var tipCursor);
+                            File.AppendAllText(log, $"路径悬停：窗口={header.IsMouseOver}；面板={header.Surface.IsMouseOver}；目标={System.Windows.Input.Mouse.DirectlyOver?.GetType().Name}；命中={WindowsDesktop.WindowFromPoint(tipCursor)}；前景={header.Handle}；输入面={header.NativeHost.Background}；提示={header.Surface.ToolTip}；延迟={ToolTipService.GetInitialShowDelay(header.Surface)}ms\n");
+                            await DesktopCheckSession.WaitAsync(VisiblePathTip, "面板内真实悬停未显示原有路径提示", 60, 50);
+                            DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, key + "-path-tooltip.png"));
+                            await ParkPointer();
+                            await DesktopCheckSession.WaitAsync(() => !VisiblePathTip(), "真实移出面板后路径提示未消失", 60, 50);
+                            File.AppendAllText(log, "路径提示：真实面板内悬停显示，移出面板后关闭。\n");
+                        }
                     }
                     if (contentCase != 0) Require(File.ReadAllBytes(sampleFile).SequenceEqual(new byte[] { 0, 42, 255 })
                         && File.ReadAllBytes(sampleShortcut).SequenceEqual(sampleShortcutBytes), "画面操作保留真实文件及快捷方式字节");
@@ -257,7 +281,11 @@ internal static class BackdropFrameChecks
                     foreach (Border band in backdropPattern.Children) band.Background = new SolidColorBrush(stripe);
                 }
             }
-            catch (Exception error) { File.AppendAllText(log, "夹具失败：" + error + "\n"); exit = 2; }
+            catch (Exception error)
+            {
+                File.AppendAllText(log, "夹具失败：" + error + "\n"); exit = 2;
+                DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "failure.png"));
+            }
             finally
             {
                 try
@@ -279,6 +307,14 @@ internal static class BackdropFrameChecks
     }
 
     private sealed record FrameCase(string Name, bool Frosted, double Opacity, int Strength, HeaderPosition Direction, string Operation, int Cycles);
+
+    private static bool HasVisiblePathToolTip(DependencyObject root, string path)
+    {
+        if (root is ToolTip tip && tip.IsVisible && Equals(tip.Content, path)) return true;
+        for (var child = 0; child < VisualTreeHelper.GetChildrenCount(root); child++)
+            if (HasVisiblePathToolTip(VisualTreeHelper.GetChild(root, child), path)) return true;
+        return false;
+    }
 
     private static System.Drawing.Color SampleMedian(FrameworkElement element, Point offset)
     {
@@ -313,6 +349,12 @@ internal static class BackdropFrameChecks
                 yield return new($"calibration-{frosted}-{opacity}", frosted, opacity, 50, HeaderPosition.Left, "toggle", 4);
                 yield return new($"calibration-{frosted}-{opacity}", frosted, opacity, 50, HeaderPosition.Bottom, "resize", 4);
             }
+        }
+        else if (layer == "hover")
+        {
+            yield return new("hover", false, .5, 50, HeaderPosition.Top, "resize", 4);
+            yield return new("hover", false, .5, 50, HeaderPosition.Top, "divider", 4);
+            yield return new("hover", false, .5, 50, HeaderPosition.Right, "toggle", 4);
         }
         else if (layer == "core")
         {
