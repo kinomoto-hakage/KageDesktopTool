@@ -210,10 +210,24 @@ internal sealed class FrostedBackdrop : IDisposable
         if (message is 0x215 or 0x1F) bridge?.CaptureLost();
         // layered 前景在 alpha=0 的空白处让原生背景命中。将实际输入送回同一
         // WPF 输入入口，不能用额外颜色 alpha 换取命中，否则改变完全透明语义。
-        if (bridge != null && WindowsDesktop.IsWindow(bridge.Foreground()) && (message is >= 0x200 and <= 0x20E || message == 0x7B))
+            var destination = bridge;
+            if (destination != null && WindowsDesktop.IsWindow(destination.Foreground()) && (message is >= 0x200 and <= 0x20E || message == 0x7B))
         {
-            if (bridge.Pointer(message, wp, hwnd))
-                SendMessage(bridge.Foreground(), message, wp, lp);
+                var point = new WindowsDesktop.POINT { X = (short)(lp.ToInt64() & 0xffff), Y = (short)((lp.ToInt64() >> 16) & 0xffff) };
+                // 回调会同步更新 Folder 几何，先保存原消息对应的屏幕位置。
+                var mappedMove = message == 0x200 && ClientToScreen(hwnd, ref point);
+                if (destination.Pointer(message, wp, hwnd))
+                {
+                    var foreground = destination.Foreground();
+                    if (!destination.Active() || !WindowsDesktop.IsWindow(foreground)) return IntPtr.Zero;
+                    if (message == 0x200)
+                    {
+                        // 输入面随 Folder 移动，前景则是固定整屏视口；原始客户区坐标不能跨 HWND 原样使用。
+                        if (!mappedMove || !WindowsDesktop.ScreenToClient(foreground, ref point)) return IntPtr.Zero;
+                        lp = new IntPtr(unchecked((point.Y << 16) | (point.X & 0xffff)));
+                    }
+                    SendMessage(foreground, message, wp, lp);
+                }
             return IntPtr.Zero;
         }
         return CallWindowProc(previousProcedure, hwnd, message, wp, lp);
@@ -273,5 +287,6 @@ internal sealed class FrostedBackdrop : IDisposable
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CallWindowProc(IntPtr procedure, IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref WindowsDesktop.POINT point);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 }

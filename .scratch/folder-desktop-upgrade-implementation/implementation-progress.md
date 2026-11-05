@@ -10,7 +10,7 @@
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
-| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 2026-10-31 从 8899d75 回退重做；当前会话独占实施，完整验收尚未闭合 |
+| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 从 8899d75 回退重做；2026-11-05 已修正首按、键盘与跨 HWND 坐标，最终同包矩阵及用户验收尚未闭合 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
 | 02–14、16 | 尚未开始 | 保持前置约束 |
 

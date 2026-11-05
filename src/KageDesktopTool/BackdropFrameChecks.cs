@@ -117,12 +117,29 @@ internal static class BackdropFrameChecks
                     File.AppendAllText(log, $"场景={key}；内容={contentCase}；HWND={header.Handle}；背景={header.NativeHost.Background}；DPI={area.Scale * 96}\n");
                     await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, key + "-stable.png"), () => [header], () => { });
                     if (!record.Frosted && record.Opacity == 0)
+                    {
+                        var beforeInput = header.Record;
+                        void TraceProbe(string phase)
+                        {
+                            header.TryGetVisibleBounds(out var bounds);
+                            File.AppendAllText(log, $"透明预检={phase}；记录={header.Record.X},{header.Record.Y}；边界={bounds.Left},{bounds.Top},{bounds.Right-bounds.Left},{bounds.Bottom-bounds.Top}；交互={runtime.Interacting}；捕获={GetCapture()}；输入责任={session.Input.HasPendingInput}\n");
+                        }
+                        TraceProbe("按下前");
                         await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.HeaderInput, () => new Point(5, 5)), async hold =>
                         {
                             await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "普通全透明头部空白真实按下未启动移动");
+                            Require(header.OwnsInputWindow(GetCapture()), "透明头部预检取得本 Folder 的真实捕获");
+                            TraceProbe("按下后");
                             await hold.MoveAsync(hold.Start + new Vector(12, 0), 80);
+                            TraceProbe("向外12px");
+                            Require(header.Record.X == beforeInput.X + 12 && header.Record.Y == beforeInput.Y, "普通全透明头部空白按物理12px预览位移");
                             await hold.MoveAsync(hold.Start, 80);
+                            TraceProbe("返回原点");
                         });
+                        await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "透明头部往返预检尚未提交结束");
+                        TraceProbe("释放完成");
+                        Require(header.Record == beforeInput, "透明头部往返预检保持原始几何与样式");
+                    }
                     {
                         var operation = scenario.Operation;
                         var name = key;
@@ -197,6 +214,9 @@ internal static class BackdropFrameChecks
                                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
                                 {
                                     await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实按下未启动尺寸交互", 20, 20);
+                                    Require(header.OwnsInputWindow(GetCapture()), "尺寸按下取得本 Folder 的真实捕获");
+                                    var workArea = new Rect(area.X, area.Y, area.Width, area.Height);
+                                    Require(workArea.Contains(hold.Start) && workArea.Contains(hold.Start + delta), "完整缩放轨迹位于真实工作区内");
                                     const int steps = 10;
                                     for (var step = 1; step <= steps; step++)
                                     {
@@ -465,4 +485,5 @@ internal static class BackdropFrameChecks
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "闪烁隔离夹具不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetCapture();
 }
