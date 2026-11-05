@@ -98,6 +98,8 @@ internal sealed class ContentPointerInput : IDisposable
             }
             return true;
         }
+        // 非激活桌面视口的逻辑焦点不足以接收键盘；内容点击先取得所属窗口的真实前台。
+        Window.GetWindow(contents)?.Activate();
         items.Focus();
         initial = contents.SelectedPaths().ToHashSet(StringComparer.OrdinalIgnoreCase);
         modifiers = Keyboard.Modifiers;

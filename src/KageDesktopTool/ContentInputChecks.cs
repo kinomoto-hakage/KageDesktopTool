@@ -111,7 +111,7 @@ internal static partial class ContentInputChecks
                 var contents = header.Contents;
                 if (selectionOnly)
                 {
-                    await SelectionCoordination(workspace, runtime, header, fixture, evidence, Require,
+                    await SelectionCoordination(workspace, runtime, header, fixture, evidence, Require, session.Input,
                         Environment.GetCommandLineArgs().Contains("--selection-moves-only"));
                     exit = 0;
                     return;

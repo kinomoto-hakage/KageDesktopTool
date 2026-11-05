@@ -187,8 +187,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             var hit = e.OriginalSource as DependencyObject;
-            if (FindParent<Thumb>(hit) == null && (FindParent<Button>(hit) != null
-                || hit != header && !header.IsAncestorOf(hit))) return;
+            if (!NativeLayoutHit(hit)) return;
             // 可见材质不改变布局手势的捕获协议；真实按下仍进入原生布局入口。
             BackdropInput(0x201, IntPtr.Zero, Handle);
             e.Handled = true;
@@ -344,6 +343,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             nativeButton = FindParent<Button>(hit);
             if (nativeThumb != null && FindParent<ScrollBar>(nativeThumb) != null)
             {
+                runtime.Selection.Claim(Contents);
                 nativeScrollOffset = ContentPointerInput.Descendant<ScrollViewer>(Contents.Items)?.VerticalOffset ?? 0;
                 nativeScrollPoint = screen; NativeCapture(Handle); return;
             }
@@ -441,9 +441,24 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         if (message == 0x21)
         {
-            // 顶层透明视口保留桌面点击不激活的语义，同时继续接收原始鼠标消息。
-            handled = true;
-            return new IntPtr(3); // WM_MOUSEACTIVATE / MA_NOACTIVATE
+            WindowsDesktop.GetCursorPos(out var cursor);
+            var hit = InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) as DependencyObject;
+            if (FindParent<FolderContents>(hit) != Contents || FindParent<ScrollBar>(hit) != null)
+            {
+                // 头部和布局操作不抢前台；内容选择沿用 WPF 激活以接收真实键盘导航。
+                handled = true;
+                return new IntPtr(3); // WM_MOUSEACTIVATE / MA_NOACTIVATE
+            }
+        }
+        if (message is 0x201 or 0x203 && !closed && runtime.Owns(this) && NativeHost.Attached)
+        {
+            WindowsDesktop.GetCursorPos(out var cursor);
+            var hit = InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) as DependencyObject;
+            if (NativeLayoutHit(hit))
+            {
+                // 非活动视口在 Esc 后可能尚未重新建立 WPF 鼠标流；真实首按直接进入同一布局路径。
+                BackdropInput((uint)message, wp, hwnd); handled = true; return IntPtr.Zero;
+            }
         }
         if ((nativeThumb != null || nativeHeaderDrag) && message is >= 0x200 and <= 0x20E)
         {
@@ -460,6 +475,9 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         }
         return IntPtr.Zero;
     }
+
+    private bool NativeLayoutHit(DependencyObject? hit) => hit != null &&
+        (FindParent<Thumb>(hit) != null || FindParent<Button>(hit) == null && (hit == header || header.IsAncestorOf(hit)));
 
     private void QueueCaptureCompletion()
     {

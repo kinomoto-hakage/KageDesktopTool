@@ -6,6 +6,7 @@
     { "name": "backdrop-geometry", "arguments": ["--backdrop-frames-check", "--all-operations"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-transparent-input", "arguments": ["--backdrop-frames-check", "--all-operations", "--plain-transparent"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-plain-ole", "arguments": ["--file-move-check", "--transparent"], "suites": ["backdrop-input"], "interactive": true, "changesSystem": false },
+    { "name": "backdrop-scroll-selection", "arguments": ["--content-input-check", "--selection-only", "--selection-scrollbar-only"], "suites": ["backdrop-input"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-core", "arguments": ["--backdrop-frames-check", "--matrix=core"], "suites": ["backdrop-matrix"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-strength-matrix", "arguments": ["--backdrop-frames-check", "--matrix=strength"], "suites": ["backdrop-matrix"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-tint-matrix", "arguments": ["--backdrop-frames-check", "--matrix=tint"], "suites": ["backdrop-matrix"], "interactive": true, "changesSystem": false },
