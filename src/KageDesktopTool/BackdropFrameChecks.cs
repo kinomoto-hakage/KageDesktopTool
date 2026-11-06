@@ -260,6 +260,8 @@ internal static class BackdropFrameChecks
                             WindowsDesktop.GetCursorPos(out var tipCursor);
                             File.AppendAllText(log, $"路径悬停：窗口={header.IsMouseOver}；面板={header.Surface.IsMouseOver}；目标={System.Windows.Input.Mouse.DirectlyOver?.GetType().Name}；命中={WindowsDesktop.WindowFromPoint(tipCursor)}；前景={header.Handle}；输入面={header.NativeHost.Background}；提示={header.Surface.ToolTip}；延迟={ToolTipService.GetInitialShowDelay(header.Surface)}ms\n");
                             await DesktopCheckSession.WaitAsync(VisiblePathTip, "面板内真实悬停未显示原有路径提示", 60, 50);
+                            await Task.Delay(200);
+                            Require(VisiblePathTip(), "路径提示在物理截图前保持打开且原生窗口可见");
                             DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, key + "-path-tooltip.png"));
                             await ParkPointer();
                             await DesktopCheckSession.WaitAsync(() => !VisiblePathTip(), "真实移出面板后路径提示未消失", 60, 50);
@@ -310,7 +312,8 @@ internal static class BackdropFrameChecks
 
     private static bool HasVisiblePathToolTip(DependencyObject root, string path)
     {
-        if (root is ToolTip tip && tip.IsVisible && Equals(tip.Content, path)) return true;
+        if (root is ToolTip tip && tip.IsOpen && tip.IsVisible && Equals(tip.Content, path)
+            && PresentationSource.FromVisual(tip) is HwndSource source && WindowsDesktop.IsWindowVisible(source.Handle)) return true;
         for (var child = 0; child < VisualTreeHelper.GetChildrenCount(root); child++)
             if (HasVisiblePathToolTip(VisualTreeHelper.GetChild(root, child), path)) return true;
         return false;
