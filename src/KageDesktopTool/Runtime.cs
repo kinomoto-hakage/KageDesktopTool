@@ -65,6 +65,10 @@ internal sealed class Runtime : IDisposable
     private readonly DispatcherTimer layoutInput = new() { Interval = TimeSpan.FromMilliseconds(25) };
     private readonly DispatcherTimer frostedThemeRecovery = new(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromSeconds(1) };
     internal bool Interacting => activeInteraction != null;
+    // 共用业务准入状态，供真实检查在发送按下前等待；不改变原有拒绝规则。
+    internal string? LayoutInputBlockReason => Interacting ? "布局交互进行中" : Exiting ? "正在退出"
+        : Moving ? "文件操作进行中" : ChangingFolder ? "Folder 操作进行中" : appearance != null ? "样式草稿仍打开"
+        : refreshing ? "目录与显示刷新进行中" : displayRefreshPending ? "显示刷新待处理" : null;
     internal bool ContentInputActive => Headers.Values.Any(header => header.Contents.InputActive);
     internal bool DraggingFiles { get; set; }
     internal bool Moving => moveDialog != null || DraggingFiles || Migrating;
@@ -415,7 +419,7 @@ internal sealed class Runtime : IDisposable
 
     internal LayoutInteraction? BeginInteraction(Guid id)
     {
-        if (Interacting || Exiting || Moving || ChangingFolder || appearance != null || refreshing || displayRefreshPending) return null;
+        if (LayoutInputBlockReason != null) return null;
         activeInteraction = Workspace.BeginLayout(id);
         interactionOwner = Headers.GetValueOrDefault(id);
         if (activeInteraction != null) layoutInput.Start();

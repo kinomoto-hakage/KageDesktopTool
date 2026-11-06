@@ -44,13 +44,16 @@ internal interface IDesktopInputAdapter
 internal readonly record struct DesktopInputObservation(Point Point, IntPtr HitWindow, string Identity);
 
 internal sealed class DesktopInputTarget(Dispatcher dispatcher, string description, Func<Task<Point>> prepare, Func<Point> revalidate,
-    Action? verifyKeyboard = null, Func<Point?, DesktopInputObservation>? observe = null)
+    Action? verifyKeyboard = null, Func<Point?, DesktopInputObservation>? observe = null, Func<string?>? pointerBlockReason = null)
 {
     internal Dispatcher Dispatcher { get; } = dispatcher;
     internal string Description { get; } = description;
     internal Task<Point> PrepareAsync() => prepare();
     internal Point Revalidate() => revalidate();
     internal void VerifyKeyboard() => verifyKeyboard?.Invoke();
+    internal Task WaitForPointerReadyAsync() => pointerBlockReason == null ? Task.CompletedTask
+        : DesktopCheckSession.WaitAsync(() => pointerBlockReason() == null,
+            "真实布局按下入口未就绪：" + pointerBlockReason());
     internal DesktopInputObservation Observe(Point? point) => observe?.Invoke(point)
         ?? new(point ?? new Point(double.NaN, double.NaN), IntPtr.Zero, "协议目标未提供原生现场；零句柄不代表真实 Windows 命中");
 
@@ -78,6 +81,8 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
         var handle = new WindowInteropHelper(header).Handle;
         Point Offset() => offset?.Invoke() ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2);
         var source = PresentationSource.FromVisual(element);
+        var layoutTarget = element == header.HeaderInput || element == header.NameDisplay
+            || element == header.ResizeGrip || element == header.HeaderDivider;
         return new(element.Dispatcher, $"Folder={header.Record.Id}；窗口={handle}；控件={element.GetType().Name}/{element.Name}",
             () => DesktopCheckSession.InputPointAsync(runtime, header, element, Offset()), () =>
             {
@@ -87,7 +92,11 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
                 if (!DesktopCheckSession.OwnsPoint(header, point)) throw new InvalidOperationException($"Folder 输入目标被遮挡：落点={point}。");
                 VerifyControl(header, element, point);
                 return point;
-            }, () => VerifyKeyboardWindow(header, handle), point => ObserveWindow(header, element, handle, source, point));
+            }, () => VerifyKeyboardWindow(header, handle), point =>
+            {
+                var observation = ObserveWindow(header, element, handle, source, point);
+                return observation with { Identity = observation.Identity + "；布局入口=" + (runtime.LayoutInputBlockReason ?? "可开始") };
+            }, layoutTarget ? () => runtime.LayoutInputBlockReason : null);
     }
 
     // 只读现场；不重新准备、命中等待、激活或访问已脱离视觉源的控件坐标。
@@ -178,10 +187,12 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         {
             if (codes.Any(code => !code.Pointer)) target.VerifyKeyboard();
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("相关输入已由外部按住，拒绝接管或松开。");
+            if (codes.Any(code => code.Pointer)) await target.WaitForPointerReadyAsync();
             var point = await target.PrepareAsync();
             if (target.Revalidate() != point) throw new InvalidOperationException("准备后的真实输入落点已变化。");
             lastVerified = target.Observe(point);
             phase = "定位"; adapter.Move(point); await adapter.PauseAsync(80);
+            if (codes.Any(code => code.Pointer)) await target.WaitForPointerReadyAsync();
             if (target.Revalidate() != point) throw new InvalidOperationException("实际发送前的真实输入落点已变化。");
             lastVerified = target.Observe(point);
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("发送前相关输入被外部按住。");
