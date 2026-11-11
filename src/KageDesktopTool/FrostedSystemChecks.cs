@@ -312,14 +312,17 @@ internal static class FrostedSystemChecks
                         new PropertyCondition(AutomationElement.NameProperty, "Settings"))));
             }
             if (window == null) throw new InvalidOperationException("未找到实际 Windows 设置窗口");
+            ShowWindow(new IntPtr(window.Current.NativeWindowHandle), 9);
+            SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+            await Task.Delay(500);
             for (var attempt = 0; attempt < 30 && toggle == null; attempt++)
             {
                 toggle = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty,
                     "SystemSettings_PowerAndBattery_EnergySaverAlwaysOn_ToggleSwitch"));
                 if (toggle != null) break;
                 var group = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group))
-                    .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name.StartsWith("节能模式,", StringComparison.Ordinal)
-                        || element.Current.Name.StartsWith("Energy saver,", StringComparison.OrdinalIgnoreCase));
+                    .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name.StartsWith("节能模式", StringComparison.Ordinal)
+                        || element.Current.Name.StartsWith("Energy saver", StringComparison.OrdinalIgnoreCase));
                 if (group != null)
                 {
                     var button = group.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "EntityItemButton"));
@@ -327,7 +330,22 @@ internal static class FrostedSystemChecks
                 }
                 await Task.Delay(300);
             }
-            if (toggle == null) throw new InvalidOperationException("当前 Windows 电源页面没有可用的始终使用节能模式控件");
+            if (toggle == null)
+            {
+                DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "03-真实节能控件未找到.png"));
+                try
+                {
+                    var controls = window.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition)
+                        .Cast<AutomationElement>().Select(element => element.Current)
+                        .Where(element => element.Name.Contains("节能", StringComparison.Ordinal)
+                            || element.Name.Contains("Energy", StringComparison.OrdinalIgnoreCase)
+                            || element.AutomationId.Contains("Power", StringComparison.OrdinalIgnoreCase))
+                        .Select(element => $"{element.ControlType.ProgrammaticName}／{element.AutomationId}／{element.Name}／Offscreen={element.IsOffscreen}／{element.BoundingRectangle}");
+                    File.AppendAllText(log, "实际电源页面控件：\n" + string.Join("\n", controls) + "\n");
+                }
+                catch (Exception diagnostic) { File.AppendAllText(log, "页面诊断失败：" + diagnostic + "\n"); }
+                throw new InvalidOperationException("当前 Windows 电源页面没有可用的始终使用节能模式控件");
+            }
             original = ((TogglePattern)toggle.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState;
             File.AppendAllText(log, $"物理系统控件：{toggle.Current.Name}；原状态={original}；现代节能初值={runtime.FrostedEnvironment.EnergySaver}。\n");
             if (original != ToggleState.Off) throw new InvalidOperationException("原节能开关已开启，当前夹具要求从关闭演示；未修改");
@@ -413,6 +431,7 @@ internal static class FrostedSystemChecks
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
 
     private sealed class NoStartup : IStartupRegistration
     {

@@ -186,10 +186,10 @@ internal static partial class ContentInputChecks
                     }
                     var before = Saved(); var scale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).DisplayScale;
                     var dragPoint = Center(header.NameDisplay); CheckHit(header, dragPoint);
-                    await Drag(dragPoint, dragPoint + new Vector(15, 12));
+                    await Drag(dragPoint, dragPoint + new Vector(15, 12), target: DesktopInputTarget.For(runtime, header, header.NameDisplay));
                     Require(Saved().X == before.X + 15 && Saved().Y == before.Y + 12, $"四向真实头部拖动保存物理像素位移：{before.X},{before.Y}->{Saved().X},{Saved().Y}，交互 {runtime.Interacting}"); Bounds();
                     before = Saved(); dragPoint = Center(header.NameDisplay);
-                    await Drag(dragPoint, dragPoint + new Vector(23, 18), cancel: true);
+                    await Drag(dragPoint, dragPoint + new Vector(23, 18), cancel: true, target: DesktopInputTarget.For(runtime, header, header.NameDisplay));
                     Require(Saved() == before && header.Record == before, "四向真实 Esc 取消拖动恢复锚点");
                     var divider = Center(header.HeaderDivider); CheckHit(header, divider);
                     var delta = direction switch { HeaderPosition.Top => new Vector(0, 9 * scale), HeaderPosition.Bottom => new Vector(0, -9 * scale),

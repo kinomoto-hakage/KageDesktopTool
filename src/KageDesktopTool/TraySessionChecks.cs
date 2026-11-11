@@ -105,18 +105,19 @@ internal static class TraySessionChecks
                 }
             }
             return button != null;
-        });
+        }, "通知区域实际托盘按钮未在时限内就绪。");
         var rectangle = button!.Current.BoundingRectangle;
         var center = new Point(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
         Click(center, right: true);
         var menu = runtime.Tray.ContextMenuStrip!;
-        await WaitUntil(() => menu.Visible);
+        await WaitUntil(() => menu.Visible, "真实右键后托盘菜单未显示。");
         var choices = (Forms.ToolStripMenuItem)menu.Items[2];
-        Click(Center(menu, choices));
-        await WaitUntil(() => choices.DropDown.Visible);
+        await ClickReady(menu, choices);
+        await WaitUntil(() => choices.DropDown.Visible, "图标方案子菜单未实际展开。");
         var option = choices.DropDownItems.Cast<Forms.ToolStripMenuItem>().Single(item => item.Text == IconChoices.Options.Single(option => option.Key == key).Name);
-        Click(Center(choices.DropDown, option));
-        await WaitUntil(() => runtime.Workspace.Snapshot.IconChoice == key && !menu.Visible);
+        await ClickReady(choices.DropDown, option);
+        await WaitUntil(() => runtime.Workspace.Snapshot.IconChoice == key && !menu.Visible,
+            "真实菜单点击后方案尚未保存或菜单未关闭。");
         Verify(runtime, key);
         await Task.Delay(250);
         using var capture = new System.Drawing.Bitmap((int)Math.Ceiling(rectangle.Width), (int)Math.Ceiling(rectangle.Height));
@@ -144,6 +145,22 @@ internal static class TraySessionChecks
         return new Point(point.X, point.Y);
     }
 
+    private static async Task ClickReady(Forms.ToolStrip menu, Forms.ToolStripItem item)
+    {
+        await WaitUntil(() =>
+        {
+            if (!menu.Visible || !menu.IsHandleCreated || !WindowsDesktop.IsWindowVisible(menu.Handle)) return false;
+            var point = Center(menu, item);
+            var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+            return hit == menu.Handle || WindowsDesktop.IsChild(menu.Handle, hit);
+        }, "托盘菜单项目的真实窗口命中尚未就绪。");
+        await Task.Delay(120);
+        var target = Center(menu, item);
+        var current = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)target.X, Y = (int)target.Y });
+        if (current != menu.Handle && !WindowsDesktop.IsChild(menu.Handle, current)) throw new InvalidOperationException("发送托盘菜单点击前目标已被遮挡。");
+        Click(target);
+    }
+
     private static void Click(Point point, bool right = false)
     {
         SetCursorPos((int)point.X, (int)point.Y);
@@ -151,11 +168,11 @@ internal static class TraySessionChecks
         mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
     }
 
-    private static async Task WaitUntil(Func<bool> condition)
+    private static async Task WaitUntil(Func<bool> condition, string message = "真实托盘交互未在时限内完成。")
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < deadline) { if (condition()) return; await Task.Delay(100); }
-        throw new TimeoutException("真实托盘交互未在时限内完成。");
+        throw new TimeoutException(message);
     }
 
     private sealed class NoStartup : IStartupRegistration

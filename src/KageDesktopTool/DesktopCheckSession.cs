@@ -105,13 +105,20 @@ internal sealed class DesktopCheckSession : IDisposable
     {
         bool Visible() => headers().Any() && headers().All(h =>
         {
-            if (OwnsPoint(h, h.HeaderInput.PointToScreen(new Point(20, 20)))) return true;
-            // 系统暂停会撤掉背景 HWND；完全透明着色的空白像素应穿透。
-            // 改查实际名称的清晰前景像素，不能把正确的穿透当成窗口遮挡。
-            var name = h.NameDisplay;
-            for (var y = 2.0; y < name.ActualHeight; y += 3)
-            for (var x = 2.0; x < name.ActualWidth; x += 3)
-                if (OwnsPoint(h, name.PointToScreen(new Point(x, y)))) return true;
+            // 透明输入面即使仍能命中，也不能证明清晰前景已经呈现。
+            // 清晰字形必须命中 WPF 前景，不能接受背景 HWND。
+            // 最小宽度时名称可完全省略，仍检查可见操作按钮。
+            foreach (var name in new FrameworkElement[] { h.NameDisplay, h.ExpandButton, h.MenuButton })
+            {
+                if (!name.IsVisible) continue;
+                for (var y = 2.0; y < name.ActualHeight; y += 3)
+                for (var x = 2.0; x < name.ActualWidth; x += 3)
+                {
+                    var point = name.PointToScreen(new Point(x, y));
+                    var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+                    if (hit == h.Handle || WindowsDesktop.IsChild(h.Handle, hit)) return true;
+                }
+            }
             return false;
         });
         var stable = 0;
@@ -122,7 +129,7 @@ internal sealed class DesktopCheckSession : IDisposable
             else { stable = 0; expose(); }
             await Task.Delay(200);
         }
-        if (stable < 3 || !Visible()) throw new InvalidOperationException("截图前 Folder 实际前景未稳定或被遮挡：" + path);
+        if (stable < 3 || !Visible()) throw new InvalidOperationException("截图前 Folder 清晰前景的实际命中未稳定或被遮挡：" + path);
         SaveScreenshot(path);
     }
 
@@ -193,14 +200,33 @@ internal sealed class DesktopCheckSession : IDisposable
         var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
         using var bitmap = new System.Drawing.Bitmap(screen.Width, screen.Height);
         using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-        graphics.CopyFromScreen(screen.Left, screen.Top, 0, 0, screen.Size); bitmap.Save(path);
+        CopyScreen(graphics, screen.Left, screen.Top, screen.Size); bitmap.Save(path);
     }
 
     internal static System.Drawing.Color Pixel(Point point)
     {
         using var bitmap = new System.Drawing.Bitmap(1, 1);
         using var graphics = System.Drawing.Graphics.FromImage(bitmap);
-        graphics.CopyFromScreen((int)point.X, (int)point.Y, 0, 0, bitmap.Size); return bitmap.GetPixel(0, 0);
+        CopyScreen(graphics, (int)point.X, (int)point.Y, bitmap.Size); return bitmap.GetPixel(0, 0);
+    }
+
+    // 必须包含 layered 前景。Graphics.CopyFromScreen 拒绝 SRCCOPY 与
+    // CAPTUREBLT 的组合值，因此在同一屏幕 DC 上直接调用 BitBlt。
+    internal static void CopyScreen(System.Drawing.Graphics graphics, int x, int y, System.Drawing.Size size)
+    {
+        var screen = GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var destination = graphics.GetHdc();
+            try
+            {
+                if (!BitBlt(destination, 0, 0, size.Width, size.Height, screen, x, y, 0x40CC0020))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "物理屏幕采样失败。");
+            }
+            finally { graphics.ReleaseHdc(destination); }
+        }
+        finally { ReleaseDC(IntPtr.Zero, screen); }
     }
 
     internal static bool FollowsBlueToGreen(IReadOnlyList<System.Drawing.Color> blue, IReadOnlyList<System.Drawing.Color> green) =>
@@ -226,6 +252,9 @@ internal sealed class DesktopCheckSession : IDisposable
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern bool BitBlt(IntPtr destination, int dx, int dy, int width, int height, IntPtr source, int sx, int sy, uint operation);
     private delegate bool EnumProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr parameter);

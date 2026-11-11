@@ -38,6 +38,7 @@
     { "name": "layout-input", "arguments": ["--layout-input-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "appearance", "arguments": ["--appearance-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "settings-notification", "arguments": ["--settings-notification-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
+    { "name": "notification-click", "arguments": ["--settings-notification-check", "--notification-only"], "suites": ["notification-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "move-progress", "arguments": ["--move-progress-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "tray-session", "arguments": ["--tray-session-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "file-move", "arguments": ["--file-move-check"], "suites": ["release"], "interactive": true, "changesSystem": false },

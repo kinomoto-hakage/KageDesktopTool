@@ -1,7 +1,8 @@
 # 实施检查点
 
 开始日期：2026-10-24
-基点：`28d2fac`
+当前重做基点：`8899d757ac25c23274eca2f902273fbb17236a56`
+历史规划基点：`28d2fac`
 集成分支：`codex/folder-desktop-upgrade-integration`
 
 ## 当前任务图
@@ -10,11 +11,13 @@
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
-| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 从 8899d75 回退重做；2026-11-05 已修正首按、键盘与跨 HWND 坐标，最终同包矩阵及用户验收尚未闭合 |
+| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 144组及三次热点复核、58个入口通过记录保留；四个可见／模糊差别／玻璃实时跟随已获人工确认，待阶段整体使用确认 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
 | 02–14、16 | 尚未开始 | 保持前置约束 |
 
 ## 会话与历史现场核对
+
+2026-11-11 从中断继续。按用户最新指示，不重跑已通过项目；只补齐未执行检查和失败点。原包、提交、摘要与原失败分别保留。当前收尾差异仅为检查代码、清单和交接文档，详见[收尾记录](backdrop-acceptance-20261111.md)。
 
 2026-10-31 用户要求回退并重新实施 01。旧实施树只保留历史现场，不作为当前执行入口；本轮规格、源码与证据沿[回退重做记录](backdrop-restart-20261031.md)继续。以下较早记录保留为历史，不代表重做版本已通过。
 

@@ -27,7 +27,9 @@ internal static class FrostedCombinedChecks
         var journal = DesktopRecoveryChecks.CreateJournal(fixture, evidence);
         var log = Path.Combine(evidence, "03-combined.txt"); File.WriteAllText(log, "独立0/25/100/75%四向＋真实系统限制＋Explorer 生命周期组合\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var observeScreen = Environment.GetEnvironmentVariable("KAGE_CHECK_OBSERVE_SCREEN") == "1";
         Runtime? runtime = null; StyleDialog? dialog = null; Window? patternWindow = null; var exit = 1;
+        Canvas? observationPattern = null;
         NativeFolderFailures.Scope? detachFailure = null;
         session.Defer(() => patternWindow?.Close());
         session.Defer(() => runtime?.Dispose());
@@ -73,6 +75,7 @@ internal static class FrostedCombinedChecks
                 IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup());
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "真实四向组合状态加载");
                 session.ShowDesktop();
+                await Task.Delay(700);
                 runtime = new Runtime(workspace);
                 await Wait(() => runtime.Headers.Values.Count(h => h.FrostedVisible) == 3, "三个正式开启实例显示毛玻璃，正式关闭实例保持关闭");
                 var previewId = records[3].Id;
@@ -80,7 +83,7 @@ internal static class FrostedCombinedChecks
                 var originalJson = File.ReadAllBytes(statePath);
                 dialog = runtime.CreateAppearance(previewId)!; dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = (area.X + 1600) / scale; dialog.Top = (area.Y + 80) / scale;
-                dialog.Show(); await Task.Delay(250);
+                dialog.Show(); dialog.Activate(); await Task.Delay(250);
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, dialog.Frosted,
                     () => new Point(15, dialog.Frosted.ActualHeight / 2)));
                 await Wait(() => runtime.Headers.Values.All(h => h.FrostedVisible), "真实开关使第四个实例即时预览，四向同时显示");
@@ -128,11 +131,16 @@ internal static class FrostedCombinedChecks
                     runtime.Render();
                     var restoredHeader = runtime.Headers[previewId];
                     var sameWindow = ReferenceEquals(restoredHeader, retainedHeader);
+                    var restoredNative = restoredHeader.NativeHost;
+                    var currentInput = restoredNative.Background;
                     File.AppendAllText(log, $"Explorer恢复原生实查：旧前景={retainedForeground}，有效={WindowsDesktop.IsWindow(retainedForeground)}，旧背景={retainedBackground}，有效={WindowsDesktop.IsWindow(retainedBackground)}，同一WPF={sameWindow}，旧宿主终结={retainedNative.Finalized}，背景槽={retainedNative.Background}，当前前景={restoredHeader.Handle}，父={WindowsDesktop.GetParent(restoredHeader.Handle)}，Explorer={WindowsDesktop.Host()}\n");
-                    Require(!WindowsDesktop.IsWindow(retainedBackground) && retainedNative.Background == IntPtr.Zero
-                        && (sameWindow ? retainedNative.ForegroundValid && retainedNative.ActualParent == WindowsDesktop.Host()
-                            : retainedNative.Finalized && restoredHeader.NativeHost.ForegroundValid),
-                        "Explorer恢复后按真实HWND决定保留有效前景或重建失效窗口，旧背景均安全释放");
+                    Require(!WindowsDesktop.IsWindow(retainedBackground)
+                        && restoredNative.ForegroundValid && restoredNative.Attached && !restoredNative.FrostedAttached
+                        && currentInput != IntPtr.Zero && currentInput != retainedBackground
+                        && WindowsDesktop.Attached(restoredHeader.Handle, currentInput)
+                        && (sameWindow ? !retainedNative.Retained
+                            : retainedNative.Finalized && retainedNative.Background == IntPtr.Zero),
+                        "Explorer恢复后旧材质窗口安全释放，按真实HWND复用或重建前景，暂停期间保留新的透明输入面");
                     Require(runtime.Headers.Count == 4 && runtime.Headers.Values.All(h => !h.FrostedVisible && WindowsDesktop.IsWindowVisible(h.Handle))
                         && runtime.Headers[previewId].Record is { Frosted: true, FrostedStrength: 25 }
                         && workspace.Snapshot.Folders.Single(f => f.Folder.Id == previewId).Folder.FrostedStrength == 100,
@@ -148,6 +156,7 @@ internal static class FrostedCombinedChecks
                 Require(runtime.Headers[previewId].Record is { Frosted: true, FrostedStrength: 100 } && runtime.Headers[previewId].FrostedVisible
                     && runtime.Headers.Values.Count(h => h.FrostedVisible) == 4, "Explorer 重建后取消恢复正式100%，其他三个实例不受影响");
                 var pattern = new Canvas { Background = Brushes.DarkBlue };
+                observationPattern = pattern;
                 foreach (var record in records)
                 {
                     var bounds = FolderGeometry.For(record, scale);
@@ -195,11 +204,12 @@ internal static class FrostedCombinedChecks
                 var deviations = workspace.Snapshot.Folders.Select(f => FolderGeometry.For(f.Folder, f.DisplayScale))
                     .Select(b => Deviation(b.X + 20, b.Y + (int)(b.Height * .7), b.Width - 40)).ToArray();
                 File.AppendAllText(log, "恢复后0/25/100/100%实际宽边缘红通道标准差：" + string.Join(" / ", deviations.Select(d => d.ToString("F3"))) + "\n");
-                Require(deviations[0] > deviations[1] + 2 && deviations[1] > deviations[2] + 2,
-                    "恢复后的实际0/25/100%强度保留清晰到柔和方向与端点差别");
                 Require(workspace.Snapshot.Folders.Select(f => f.Folder).SequenceEqual(records.Select(f => f.Id == previewId ? f with { Frosted = true, FrostedStrength = 100 } : f))
                     && workspace.Snapshot.Folders.All(f => File.ReadAllBytes(Path.Combine(f.ActualPath, "原内容.bin")).SequenceEqual(new byte[] { 0, 42, 255 })),
                     "组合系统与宿主变化不改变布局、其他样式和真实内容字节");
+                if (observeScreen) throw new InvalidOperationException("人工观察运行已结束；原始像素指标保留，不作自动通过。");
+                Require(deviations[0] > deviations[1] + 2 && deviations[1] > deviations[2] + 2,
+                    "恢复后的实际0/25/100%强度保留清晰到柔和方向与端点差别");
                 exit = 0;
                 });
 
@@ -248,6 +258,19 @@ internal static class FrostedCombinedChecks
         { await DesktopCheckSession.WaitAsync(condition, message); Require(true, message); }
         async Task Screenshot(string name, bool requireVisible = true)
         {
+            if (observeScreen && name == "02-03-四向高对比稳定恢复.png" && observationPattern != null)
+            {
+                File.WriteAllText(Path.Combine(evidence, "observation-ready.txt"), $"解除高对比后动态背景观察\n{DateTimeOffset.UtcNow:O}");
+                File.WriteAllText(Path.Combine(evidence, "observation-background.csv"), "utc,color\n");
+                var deadline = DateTime.UtcNow.AddMinutes(10); var green = false;
+                while (DateTime.UtcNow < deadline && !File.Exists(Path.Combine(evidence, "observation-release.txt")))
+                {
+                    green = !green;
+                    observationPattern.Background = green ? Brushes.DarkGreen : Brushes.DarkBlue;
+                    File.AppendAllText(Path.Combine(evidence, "observation-background.csv"), $"{DateTimeOffset.UtcNow:O},{(green ? "green" : "blue")}\n");
+                    await Task.Delay(1000);
+                }
+            }
             if (requireVisible && runtime != null)
             {
                 await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, name), () => runtime.Headers.Values.Where(h => !h.NativeHost.Retained), () =>

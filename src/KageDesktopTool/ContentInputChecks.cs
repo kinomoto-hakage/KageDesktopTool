@@ -572,9 +572,12 @@ internal static partial class ContentInputChecks
         for (var i = 0; i < (twice ? 2 : 1); i++)
         { mouse_event(down, 0, 0, 0, UIntPtr.Zero); await Task.Delay(35); mouse_event(down * 2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(65); }
     }
-    private static async Task Drag(Point start, Point end, Action? started = null, int hold = 0, Action? beforeRelease = null, bool cancel = false, Func<Task>? duringDrag = null)
+    private static async Task Drag(Point start, Point end, Action? started = null, int hold = 0, Action? beforeRelease = null, bool cancel = false, Func<Task>? duringDrag = null, DesktopInputTarget? target = null)
     {
-        SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70); mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(80);
+        if (target != null) { await target.WaitForPointerReadyAsync(); if (await target.PrepareAsync() != start) throw new IOException("拖动准备后的落点已变化。"); }
+        SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70);
+        if (target != null) { await target.WaitForPointerReadyAsync(); if (target.Revalidate() != start) throw new IOException("发送拖动前的真实落点已变化。"); }
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(80);
         started?.Invoke();
         for (var i = 1; i <= 15; i++) { SetCursorPos((int)(start.X + (end.X - start.X) * i / 15), (int)(start.Y + (end.Y - start.Y) * i / 15)); await Task.Delay(25); }
         if (hold > 0) await Task.Delay(hold);

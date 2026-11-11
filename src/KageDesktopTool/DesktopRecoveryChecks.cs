@@ -114,7 +114,7 @@ internal static class DesktopRecoveryChecks
                 Check(runtime.HotkeyRegistered || !hotkeyProbe, "热键由控制器或现有应用占用，托盘创建入口继续有效");
                 var fixtureScale = WindowsDesktop.Displays().First().Scale;
                 covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
-                    Top = first.Record.Y / fixtureScale, Width = first.Width + 60, Height = first.Height + 60,
+                    Top = first.Record.Y / fixtureScale, Width = first.Surface.ActualWidth + 60, Height = first.Surface.ActualHeight + 60,
                     Background = Brushes.DarkBlue };
                 covering.Show();
                 covering.Activate();
@@ -124,9 +124,11 @@ internal static class DesktopRecoveryChecks
                 await Task.Delay(700);
                 await VerifyInput(first, "Win+D 进入");
                 Screenshot("11-WinD-进入.png");
+                File.AppendAllText(log, $"Win+D 退出前：前台={GetForegroundWindow()}；Folder={first.Handle}；覆盖窗口={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}\n");
                 WinD();
                 await Task.Delay(700);
-                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle, "Win+D 退出恢复普通应用的覆盖顺序");
+                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle,
+                    $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(HeaderPoint(first))}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
                 covering.Hide();
                 await VerifyInput(first, "Win+D 退出后显露");
                 runtime.ShowSettings();
@@ -264,6 +266,7 @@ internal static class DesktopRecoveryChecks
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
             Click(togglePoint);
             await WaitUntil(() => header.Record.Expanded);
+            File.AppendAllText(log, $"{stage} 按钮后：前台={GetForegroundWindow()}；Folder={header.Handle}\n");
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             Check(true, stage + "：真实点击展开／折叠");
             var startX = header.Record.X;
