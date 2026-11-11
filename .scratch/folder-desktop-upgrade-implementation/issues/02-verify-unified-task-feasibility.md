@@ -1,9 +1,9 @@
 # 02: 验证统一任务的真实 Windows 可行性
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: Codex（2026-11-11）
 Created: 2026-10-24
 
 **What to build:** 隔离真实原生窗口验证单一入口、空状态、对话框归属、现代任务视图预览和跨虚拟桌面，明确能否进入后续完整实现。
@@ -47,3 +47,5 @@ Created: 2026-10-24
 ## Comments
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
+
+2026-11-11 用户将 01 最后一项阶段用户检查勾选完成，并明确指定实施本票；据此认领 02。01 的旧 needs-info 文字尚未同步，本次不覆盖用户对 01 的未提交修改，不重跑其已通过项目。先核对现场、运行基线 CI，再使用隔离工作区和真实原生候选验证；候选失败保留原证据并回原决策，不解锁 03–14、16。

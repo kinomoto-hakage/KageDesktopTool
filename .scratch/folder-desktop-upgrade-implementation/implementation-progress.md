@@ -11,9 +11,10 @@
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
-| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 144组及三次热点复核、58个入口通过记录保留；四个可见／模糊差别／玻璃实时跟随已获人工确认，待阶段整体使用确认 |
+| [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 原通过记录保留；2026-11-11 用户已勾选最后一项阶段检查并指定实施 02，按此进入后续门槛；01 的原未提交勾选保留 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
-| 02–14、16 | 尚未开始 | 保持前置约束 |
+| [02 统一任务可行性](issues/02-verify-unified-task-feasibility.md) | `codex/folder-desktop-upgrade-integration` | 已认领、隔离原生实测中，尚未放行；见[检查点](unified-task-feasibility-20261111.md) |
+| 03–14、16 | 尚未开始 | 02 全部必需目标通过前保持阻塞 |
 
 ## 会话与历史现场核对
 

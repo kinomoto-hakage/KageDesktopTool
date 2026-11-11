@@ -12,6 +12,8 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--unified-task-restart-child-check") return UnifiedTaskProbeChecks.Run("restart-child", args[1]);
+        if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview");
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));

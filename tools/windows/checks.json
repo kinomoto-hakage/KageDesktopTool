@@ -1,7 +1,15 @@
 {
   "schemaVersion": 1,
-  "helpers": ["selection-target", "open-target", "instance", "instance-result"],
+  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child"],
   "checks": [
+    { "name": "unified-task-probe", "arguments": ["--unified-task-probe-check"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
+    { "name": "unified-task-dialog-probe", "arguments": ["--unified-task-probe-check", "--phase=dialogs"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-close-probe", "arguments": ["--unified-task-probe-check", "--phase=close"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-peek-probe", "arguments": ["--unified-task-probe-check", "--phase=peek"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-transparent-probe", "arguments": ["--unified-task-probe-check", "--phase=peek-transparent"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-minimized-probe", "arguments": ["--unified-task-probe-check", "--phase=peek-minimized"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-recovery-probe", "arguments": ["--unified-task-probe-check", "--phase=recovery"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
     { "name": "backdrop-frames", "arguments": ["--backdrop-frames-check"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-geometry", "arguments": ["--backdrop-frames-check", "--all-operations"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-transparent-input", "arguments": ["--backdrop-frames-check", "--all-operations", "--plain-transparent"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
