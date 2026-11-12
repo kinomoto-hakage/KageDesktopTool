@@ -4,6 +4,7 @@
   "checks": [
     { "name": "unified-task-probe", "arguments": ["--unified-task-probe-check"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
+    { "name": "unified-task-modal-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops-modal"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
     { "name": "unified-task-dialog-probe", "arguments": ["--unified-task-probe-check", "--phase=dialogs"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-close-probe", "arguments": ["--unified-task-probe-check", "--phase=close"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-peek-probe", "arguments": ["--unified-task-probe-check", "--phase=peek"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },

@@ -1,10 +1,12 @@
 #requires -Version 7.0
+param([switch]$RecoveryOnly)
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'ReleasePackage.ps1')
 . (Join-Path $PSScriptRoot 'RecoveryJournal.ps1')
 $fixture = Join-Path $repository ('.scratch/check-runs/tools-fixture-' + [Guid]::NewGuid().ToString('N'))
 $desktopFixture = Join-Path ([IO.Path]::GetTempPath()) ('Kage-desktop-recovery-' + [Guid]::NewGuid().ToString('N'))
+$unifiedFixture = Join-Path ([IO.Path]::GetTempPath()) ('Kage-unified-task-probe-' + [Guid]::NewGuid().ToString('N'))
 $child = $null
 function Expect-ToolFailure([scriptblock]$Action, [string]$Pattern) {
     try { & $Action | Out-Null } catch { if ($_.Exception.Message -notmatch $Pattern) { throw }; return }
@@ -29,6 +31,25 @@ try {
     Expect-ToolFailure { Get-DesktopRecoveryPlan $journalPath } '归属不符'
     [IO.File]::WriteAllBytes($ownerPath,$ownerBytes)
     Write-Output '恢复清单契约通过：异常退出、入口光标、Explorer 路径、只读核验及外来归属拒绝。'
+
+    New-Item -ItemType Directory -Path $unifiedFixture | Out-Null
+    $unifiedJournal = Join-Path $fixture 'unified-recovery.json'
+    $unifiedRecord = Get-Content -LiteralPath $journalPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $unifiedRecord.fixture = $unifiedFixture
+    Save-CheckJson $unifiedJournal $unifiedRecord
+    $unifiedOwner = Join-Path $unifiedFixture '.kage-check-owner.json'
+    Save-CheckJson $unifiedOwner ([pscustomobject]@{token=$unifiedRecord.token;manifest=$unifiedJournal})
+    $unifiedBefore = Read-PackageSha256 $unifiedJournal
+    $unifiedPlan = Get-DesktopRecoveryPlan $unifiedJournal
+    if (-not $unifiedPlan.readyForManualRecovery -or -not $unifiedPlan.fixtureExists -or $unifiedPlan.fixture -ne $unifiedFixture) { throw '统一任务恢复夹具未被既有只读入口正确核验。' }
+    if ((Read-PackageSha256 $unifiedJournal) -ne $unifiedBefore) { throw '统一任务恢复核验修改了原清单。' }
+    Save-CheckJson $unifiedOwner ([pscustomobject]@{token=[Guid]::NewGuid().ToString('N');manifest=$unifiedJournal})
+    Expect-ToolFailure { Get-DesktopRecoveryPlan $unifiedJournal } '归属不符'
+    $unifiedRecord.fixture = $unifiedFixture + '-other'
+    Save-CheckJson $unifiedJournal $unifiedRecord
+    Expect-ToolFailure { Get-DesktopRecoveryPlan $unifiedJournal } '非本检查夹具'
+    Write-Output '统一任务恢复契约通过：合法夹具只读核验，仍拒绝外来归属与近似名称。'
+    if ($RecoveryOnly) { return }
 
     $isolated = Join-Path $fixture '隔离仓库'
     New-Item -ItemType Directory -Path $isolated | Out-Null
@@ -135,6 +156,11 @@ try {
         $null = Assert-VerificationPath $desktopFixture ([IO.Path]::GetTempPath())
         $null = @(Get-VerificationFiles $desktopFixture)
         Remove-Item -LiteralPath $desktopFixture -Recurse -Force
+    }
+    if (Test-Path -LiteralPath $unifiedFixture) {
+        $null = Assert-VerificationPath $unifiedFixture ([IO.Path]::GetTempPath())
+        $null = @(Get-VerificationFiles $unifiedFixture)
+        Remove-Item -LiteralPath $unifiedFixture -Recurse -Force
     }
     $null = Assert-VerificationPath $fixture (Join-Path $repository '.scratch/check-runs')
     $null = @(Get-VerificationFiles $fixture)

@@ -378,7 +378,7 @@ internal static class DesktopRecoveryChecks
         }
     }
 
-    private static string[] ExplorerPaths()
+    internal static string[] ExplorerPaths()
     {
         var paths = new List<string>();
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;

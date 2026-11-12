@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace Kage.Desktop;
@@ -15,22 +16,38 @@ internal sealed class DesktopPinCandidate : IDisposable
     private readonly IVirtualDesktopPinnedApps pinned;
     private readonly IVirtualDesktopManager manager;
 
+    internal static async Task<DesktopPinCandidate> WaitReadyAsync(Action<int, Exception> waiting)
+    {
+        var attempt = 0;
+        while (true)
+        {
+            attempt++;
+            try { return new DesktopPinCandidate(); }
+            catch (Exception error) when (attempt < 40 && (error.HResult is unchecked((int)0x80004001)
+                or unchecked((int)0x800706BA) or unchecked((int)0x80010108)))
+            {
+                waiting(attempt, error);
+                await Task.Delay(250);
+            }
+        }
+    }
+
     internal DesktopPinCandidate()
     {
         shell = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239"))!)!;
         var acquired = new List<object> { shell };
         try
         {
-        var provider = (IShellServiceProvider)shell;
-        var viewService = typeof(IApplicationViewCollection).GUID;
-        var viewInterface = viewService;
-        views = (IApplicationViewCollection)provider.QueryService(ref viewService, ref viewInterface);
-        acquired.Add(views);
-        var pinService = new Guid("B5A399E7-1C87-46B8-88E9-FC5747B171BD");
-        var pinInterface = typeof(IVirtualDesktopPinnedApps).GUID;
-        pinned = (IVirtualDesktopPinnedApps)provider.QueryService(ref pinService, ref pinInterface);
-        acquired.Add(pinned);
-        manager = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))!)!;
+            var provider = (IShellServiceProvider)shell;
+            var viewService = typeof(IApplicationViewCollection).GUID;
+            var viewInterface = viewService;
+            views = (IApplicationViewCollection)provider.QueryService(ref viewService, ref viewInterface);
+            acquired.Add(views);
+            var pinService = new Guid("B5A399E7-1C87-46B8-88E9-FC5747B171BD");
+            var pinInterface = typeof(IVirtualDesktopPinnedApps).GUID;
+            pinned = (IVirtualDesktopPinnedApps)provider.QueryService(ref pinService, ref pinInterface);
+            acquired.Add(pinned);
+            manager = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))!)!;
         }
         catch
         {
@@ -43,6 +60,17 @@ internal sealed class DesktopPinCandidate : IDisposable
     internal void Unpin(IntPtr hwnd) => WithView(hwnd, view => { pinned.UnpinView(view); return true; });
     internal bool IsPinned(IntPtr hwnd) => WithView(hwnd, pinned.IsViewPinned);
     internal bool OnCurrent(IntPtr hwnd) => manager.IsWindowOnCurrentVirtualDesktop(hwnd);
+    internal void MoveToDesktop(IntPtr hwnd, Guid desktop) => manager.MoveWindowToDesktop(hwnd, ref desktop);
+
+    internal void SwitchFixtureDesktop(Guid desktop)
+    {
+        if (!DesktopIds().Contains(desktop)) throw new InvalidOperationException("拒绝切换到未核验的桌面");
+        var service = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B"); var iid = typeof(IDesktopManagerInternal).GUID;
+        var desktops = (IDesktopManagerInternal)((IShellServiceProvider)shell).QueryService(ref service, ref iid);
+        object? target = null;
+        try { target = desktops.FindDesktop(ref desktop); desktops.SwitchDesktop(target); }
+        finally { if (target != null) Marshal.ReleaseComObject(target); Marshal.ReleaseComObject(desktops); }
+    }
 
     internal Guid CurrentDesktop()
     {
@@ -144,7 +172,7 @@ internal sealed class DesktopPinCandidate : IDisposable
         IntPtr GetCurrentDesktop();
         IntPtr GetDesktops();
         [PreserveSig] int GetAdjacentDesktop(IntPtr from, int direction, out IntPtr desktop);
-        void SwitchDesktop(IntPtr desktop);
+        void SwitchDesktop([MarshalAs(UnmanagedType.IUnknown)] object desktop);
         void SwitchDesktopAndMoveForegroundView(IntPtr desktop);
         IntPtr CreateDesktop();
         void MoveDesktop(IntPtr desktop, int index);
