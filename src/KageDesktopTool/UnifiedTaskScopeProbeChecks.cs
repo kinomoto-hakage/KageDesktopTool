@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -17,6 +18,10 @@ internal sealed class DesktopScopeProbeSettings
     internal sealed record Saved(string Name, bool Present, object? Value, RegistryValueKind Kind);
     internal Saved[] Original { get; } = Read();
     internal Action<string[]>? BeforeFirstUiMutation { get; set; }
+    internal Action? BeforeWindowMutation { get; set; }
+    private readonly List<object> windows = new();
+    internal object[] Windows => windows.ToArray();
+    internal string[]? OriginalUi => originalUi;
     private Saved[]? expected;
     private string[]? originalUi;
     private bool touched;
@@ -81,17 +86,27 @@ internal sealed class DesktopScopeProbeSettings
 
     private static bool Same(Saved[] left, Saved[] right) => left.Zip(right).All(pair => pair.First == pair.Second);
 
-    private static void WithSettings(Action<AutomationElement> action)
+    private void WithSettings(Action<AutomationElement> action)
     {
-        Process.Start(new ProcessStartInfo("ms-settings:multitasking") { UseShellExecute = true });
-        AutomationElement? window = null;
+        AutomationElement? window = SettingsWindow();
+        var existed = window != null;
+        var previousState = existed ? ((WindowPattern)window!.GetCurrentPattern(WindowPattern.Pattern)).Current.WindowVisualState : WindowVisualState.Normal;
+        windows.Add(new { existedBefore = existed, handle = window?.Current.NativeWindowHandle,
+            processId = window?.Current.ProcessId, visualState = previousState.ToString() });
+        BeforeWindowMutation?.Invoke();
+        if (!existed) Process.Start(new ProcessStartInfo("ms-settings:multitasking") { UseShellExecute = true });
         for (var attempt = 0; attempt < 50 && window == null; attempt++)
         {
-            window = AutomationElement.RootElement.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition)
-                .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name == "设置" && element.Current.ClassName == "ApplicationFrameWindow");
+            window = SettingsWindow();
             if (window == null) Thread.Sleep(100);
         }
         if (window == null) throw new InvalidOperationException("系统多任务处理设置窗口未出现");
+        if (!existed)
+        {
+            windows.Add(new { createdByProbe = true, handle = window.Current.NativeWindowHandle, processId = window.Current.ProcessId,
+                visualState = ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Current.WindowVisualState.ToString() });
+            BeforeWindowMutation?.Invoke();
+        }
         var state = (WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern);
         state.SetWindowVisualState(WindowVisualState.Normal);
         try
@@ -110,8 +125,15 @@ internal sealed class DesktopScopeProbeSettings
             if (first == null) throw new InvalidOperationException("真实桌面范围控件未出现");
             action(window);
         }
-        finally { state.SetWindowVisualState(WindowVisualState.Minimized); }
+        finally
+        {
+            if (existed) state.SetWindowVisualState(previousState);
+            else state.Close();
+        }
     }
+
+    private static AutomationElement? SettingsWindow() => AutomationElement.RootElement.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition)
+        .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name == "设置" && element.Current.ClassName == "ApplicationFrameWindow");
 
     private static AutomationElement Combo(AutomationElement window, string id) => window.FindFirst(TreeScope.Descendants,
         new PropertyCondition(AutomationElement.AutomationIdProperty, id)) ?? throw new InvalidOperationException("范围控件缺失：" + id);

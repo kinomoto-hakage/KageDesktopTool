@@ -44,6 +44,7 @@ internal static class UnifiedTaskProbeChecks
         var originalForeground = GetForegroundWindow();
         Runtime? runtime = null;
         Representative? representative = null;
+        Process? restartChild = null;
         var exit = 1;
         var shellOpen = false;
         Func<Task>? desktopRecovery = null;
@@ -55,6 +56,27 @@ internal static class UnifiedTaskProbeChecks
         session.Defer(() => { if (WindowsDesktop.IsWindow(originalForeground)) SetForegroundWindow(originalForeground); });
         session.Defer(() => runtime?.Dispose());
         session.Defer(() => representative?.Dispose());
+        session.Defer(async () =>
+        {
+            if (restartChild == null) return;
+            var reported = false;
+            while (true)
+            {
+                try { await restartChild.WaitForExitAsync(); break; }
+                catch (Exception error)
+                {
+                    if (!reported)
+                    {
+                        trace.Add(new { operation = "RestartChildStateUnknown", error = error.ToString() });
+                        try { Write("restart-wait-needs-attention.json", new { status = "NeedsAttention", error = error.ToString() }); }
+                        catch { /* 证据写入失败仍保留父检查，不能释放串行边界。 */ }
+                        reported = true;
+                    }
+                    await Task.Delay(1000);
+                }
+            }
+            restartChild.Dispose();
+        });
         app.Startup += async (_, _) =>
         {
             try
@@ -180,11 +202,6 @@ internal static class UnifiedTaskProbeChecks
                 if (shellOpen)
                 {
                     try { await session.Input.KeyAsync(globalKeys, 0x1B); shellOpen = false; }
-                    catch (Exception error) { restoreErrors.Add(error.ToString()); }
-                }
-                if (desktopRecovery != null)
-                {
-                    try { await desktopRecovery(); }
                     catch (Exception error) { restoreErrors.Add(error.ToString()); }
                 }
                 try { await session.RestoreAsync(); }
@@ -375,10 +392,11 @@ internal static class UnifiedTaskProbeChecks
                 ArgumentList = { "--unified-task-restart-child-check", workspaceFixture } };
             start.Environment["KAGE_CHECK_EVIDENCE_DIRECTORY"] = Path.Combine(evidence, "restart-child");
             start.Environment["KAGE_UNIFIED_RESTART_TOKEN"] = token;
-            using var child = Process.Start(start)!;
+            var child = restartChild = Process.Start(start)!;
             Write("restart-process.json", new { processId = child.Id, processStarted = child.StartTime.ToUniversalTime(), executable = Environment.ProcessPath,
                 command = new[] { Environment.ProcessPath, "--unified-task-restart-child-check", workspaceFixture } });
-            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
+            // 子进程存活时保留父检查；外层执行器超时后仍由父身份阻断后续输入。
+            await child.WaitForExitAsync();
             Write("restart-exit.json", new { processId = child.Id, child.ExitCode, processExited = child.HasExited });
             Require(child.ExitCode == 2, "真实重启子进程未完整采集并恢复");
             Write("recovery-result.json", new { status = "NeedsReview", gatePassed = false, restartChild = child.Id,
@@ -438,6 +456,7 @@ internal static class UnifiedTaskProbeChecks
                 Write("desktop-restored.json", new { original, current = desktops.CurrentDesktop(), ids = desktops.DesktopIds() });
                 created = null;
             };
+            session.Defer(desktopRecovery);
             Write("desktop-checkpoint.json", new { phase = "BeforeCreate", original, before });
             await session.Input.KeyAsync(globalKeys, 0x44, 0x5B, 0x11);
             await Task.Delay(1200);
@@ -469,7 +488,8 @@ internal static class UnifiedTaskProbeChecks
             var journal = new DesktopRecoveryJournal(Path.Combine(evidence, "scope-recovery.json"), session.DirectoryPath, (int)cursor.X, (int)cursor.Y, []);
             var scopes = new DesktopScopeProbeSettings();
             journal.CaptureSystemState(new { original, before, scope = scopes.Original });
-            scopes.BeforeFirstUiMutation = uiOriginal => journal.CaptureSystemState(new { original, before, created, scope = scopes.Original, uiOriginal });
+            scopes.BeforeFirstUiMutation = uiOriginal => journal.CaptureSystemState(new { original, before, created, scope = scopes.Original, uiOriginal, settingsWindows = scopes.Windows });
+            scopes.BeforeWindowMutation = () => journal.CaptureSystemState(new { original, before, created, scope = scopes.Original, uiOriginal = scopes.OriginalUi, settingsWindows = scopes.Windows });
             session.Defer(async () =>
             {
                 await scopes.RestoreAsync();
@@ -486,6 +506,7 @@ internal static class UnifiedTaskProbeChecks
                 Require(desktops.DesktopIds().Order().SequenceEqual(before.Order()), "模态夹具桌面未完整恢复");
                 Write("modal-desktops-restored.json", new { current = desktops.CurrentDesktop(), ids = desktops.DesktopIds() });
             };
+            session.Defer(desktopRecovery);
             var style = runtime.CreateAppearance(workspace.Snapshot.Folders.Single().Folder.Id)!;
             style.Owner = representative.Window; style.ShowInTaskbar = false;
             await ObserveWpfModal(style, async () =>

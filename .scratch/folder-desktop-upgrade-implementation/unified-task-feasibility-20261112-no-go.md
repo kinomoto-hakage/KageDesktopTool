@@ -67,4 +67,13 @@
 
 ## 工程收尾
 
-恢复工具针对新夹具前缀的契约已有红→绿记录，仍拒绝外来归属和近似名称。完整 CI、双轴审查与最终提交记录将在收尾后补入；工程通过不能消除上述产品合同阻断。
+恢复工具针对新夹具前缀的契约已有[红色记录](../check-runs/unified-task-start-20261111/recovery-tools-red.log)与[绿色记录](../check-runs/unified-task-start-20261111/recovery-tools-green.log)，仍拒绝外来归属和近似名称。
+
+- [完整 CI](../check-runs/unified-task-start-20261111/final-ci.log)通过：隔离业务、仓库约束、Windows 重建（0 警告／0 错误）、执行器、恢复及归档工具契约。CI 对应审查修复后的源码，不追认旧 Windows 场景。
+- [双轴审查](unified-task-code-review-20261112.md)：规范轴初始 2 项、规格轴初始 1 项，均已修复并静态复核；剩余发现各 0。未重跑受已确认合同阻断影响的系统矩阵，修复不改判旧失败或补写不存在的通过。
+- [最终进程审计](../check-runs/unified-task-start-20261111/final-process-audit.json)：本票 24 次检查身份均为 Exited，Alive／Unknown 均为 0。[整包再核验](../check-runs/unified-task-start-20261111/final-package-audit.json)确认 candidate20 字节未变。
+- [正式实例恢复记录](../check-runs/unified-task-start-20261111/formal-session-20261112.json)：准备正常退出时原实例已在退出命令前结束，原因未观测，没有强制结束；收尾按原 EXE／DLL 摘要核对后恢复 v1.1.3，PID `32172`、启动 `2026-11-12T15:41:40.5325882Z`，原六个 Folder 窗口均已核对。
+
+candidate20 未记录 Settings 窗口原视觉状态；其 `Restored` 只可支持已独立核对的范围值、桌面集合、输入与候选窗口，不能据此追认该窗口已原状恢复。审查后代码已保存存在性／身份／视觉状态：已有窗口恢复原状态，新开窗口正常关闭，已有其他页面不主动导航；这些改动只完成编译与静态复核，不追补旧运行证据。任务首次打开系统设置前未见可见 Settings 窗口，收尾窗口处于最小化；没有宣称还原未记录的页面历史。
+
+源码候选快照见 `d12aa9a`，其中包含 candidate20 的相关源码；构建包元信息仍保留实际构建时的 `7e1d9cf` 与工作区修改。审查修复及本收尾另行提交，原包、原失败和依赖阻塞均保留。工程通过不能消除产品合同阻断。
