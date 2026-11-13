@@ -37,7 +37,29 @@ internal static class GeometryRestartChecks
         }));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; var exit = 1;
+        Process? restartChild = null;
         session.Defer(() => runtime?.Dispose());
+        session.Defer(async () =>
+        {
+            if (restartChild == null) return;
+            var reported = false;
+            while (true)
+            {
+                try { await restartChild.WaitForExitAsync(); break; }
+                catch (Exception error)
+                {
+                    if (!reported)
+                    {
+                        try { File.WriteAllText(Path.Combine(evidence, "restart-needs-attention.json"), JsonSerializer.Serialize(new
+                        { status = "NeedsAttention", processId = restartChild.Id, error = error.ToString() })); }
+                        catch { /* 身份证据写入失败仍保留父检查、夹具及会话互斥。 */ }
+                        reported = true;
+                    }
+                    await Task.Delay(1000);
+                }
+            }
+            restartChild.Dispose();
+        });
         app.Startup += async (_, _) =>
         {
             try
@@ -95,7 +117,7 @@ internal static class GeometryRestartChecks
                     runtime.Dispose(); runtime = null;
                     var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
                     start.ArgumentList.Add("--geometry-restart-child-check"); start.ArgumentList.Add(fixture);
-                    using var process = Process.Start(start) ?? throw new IOException("重启子进程未启动。");
+                    var process = restartChild = Process.Start(start) ?? throw new IOException("重启子进程未启动。");
                     File.WriteAllText(Path.Combine(evidence, "child-start.json"), JsonSerializer.Serialize(new
                     { processId = process.Id, processStarted = process.StartTime.ToUniversalTime(), executable = exe }));
                     await process.WaitForExitAsync();
