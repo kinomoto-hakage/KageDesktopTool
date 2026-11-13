@@ -149,8 +149,12 @@ internal static partial class ContentInputChecks
                     var after = Center(header.HeaderDivider);
                     Check(Math.Abs((side ? after.X - divider.X : after.Y - divider.Y) - (side ? delta.X : delta.Y)) <= 2,
                         $"分隔线实际位置跟随鼠标方向和位移：{direction}，变化={after - divider}，鼠标={delta}");
-                    Check(FolderGeometry.For(Saved(), scale) == FolderGeometry.For(before, scale),
-                        $"分隔线保持整个外框：{direction}");
+                    var previousBounds = FolderGeometry.For(before, scale); var currentBounds = FolderGeometry.For(Saved(), scale);
+                    Check((previousBounds.X, previousBounds.Y, previousBounds.Width, previousBounds.Height)
+                        == (currentBounds.X, currentBounds.Y, currentBounds.Width, currentBounds.Height)
+                        && Math.Abs(previousBounds.DipWidth - currentBounds.DipWidth) < 1e-9
+                        && Math.Abs(previousBounds.DipHeight - currentBounds.DipHeight) < 1e-9,
+                        $"分隔线保持整个物理外框及逻辑总尺寸：{direction}；原={previousBounds}；新={currentBounds}");
                 }
                 var style = workspace.BeginAppearance(target.Id)!; style.SetHeaderPosition(HeaderPosition.Top);
                 if (!(await workspace.ApplyAppearanceAsync(style)).Succeeded) throw new IOException("屏幕边界夹具方向准备失败。");
