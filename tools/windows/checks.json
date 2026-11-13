@@ -11,6 +11,7 @@
     { "name": "unified-task-transparent-probe", "arguments": ["--unified-task-probe-check", "--phase=peek-transparent"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-minimized-probe", "arguments": ["--unified-task-probe-check", "--phase=peek-minimized"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-recovery-probe", "arguments": ["--unified-task-probe-check", "--phase=recovery"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
+    { "name": "unified-task-lock-probe", "arguments": ["--unified-task-probe-check", "--phase=lock"], "suites": ["unified-task-lock"], "interactive": true, "changesSystem": true },
     { "name": "backdrop-frames", "arguments": ["--backdrop-frames-check"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-geometry", "arguments": ["--backdrop-frames-check", "--all-operations"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-transparent-input", "arguments": ["--backdrop-frames-check", "--all-operations", "--plain-transparent"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },

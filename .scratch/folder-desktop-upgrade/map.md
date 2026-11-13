@@ -42,7 +42,7 @@ Created: 2026-10-23
 
 - [确定便签图片存储、容量与清理边界](issues/15-decide-note-storage-capacity.md#answer)：已确认图片／动画与容量、保存及清理合同，新增容量可视化和目录入口；系统剪贴板同时提供完整动图与静态兼容表示，完整边界及后续迁移／验收衔接见票据。
 - [确定便签数据迁移、备份与版本兼容](issues/16-decide-note-migration-backup.md#answer)：已确认整体根迁移、失败恢复、内部格式升级保护及兼容合同；便签区数据导入／导出与手动备份恢复已排除，完整边界及实施衔接见票据。
-- [确定任务视图中 Folder 与便签区的单一任务合同](issues/17-decide-task-view-grouping.md#answer)：已确认 Win+Tab／Alt+Tab 单一入口及预览、激活、退出和虚拟桌面合同；真实可行性为后续实施先行门槛，失败回到决策，完整规则见票据。
+- [确定任务视图中 Folder 与便签区的单一任务合同](issues/17-decide-task-view-grouping.md#answer)：已确认 Win+Tab／Alt+Tab 单一入口及预览、激活、退出和虚拟桌面合同；真实可行性为后续实施先行门槛，失败回到决策；2026-11-13 用户确认仅显式选择已移动远端任务时允许 Shell 原生切换，其他保护不放宽，完整规则见票据。
 - [确定跨功能验收门槛与实施交接顺序](issues/13-decide-integration-handoff.md#answer)：已确认背景与统一任务先行门槛、按功能分阶段交付和统一发布、组合验收及环境缺口、确切包证据和失败处理；全部规划决策收束，后续进入实现规格与实施票据编排。
 
 ## Not yet specified
