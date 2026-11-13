@@ -147,11 +147,13 @@ internal static class DisplayDpiChecks
                 var before = target.Record;
                 target.BeginHeaderDrag(new Point(0, 0));
                 target.DragHeaderTo(new Point(-10000, 0));
-                var edge = target.Record.X;
                 target.DragHeaderTo(new Point(-20000, 0));
+                var edge = target.Record.X;
                 target.DragHeaderTo(new Point(-19999, 8));
-                Check(target.Record.X == edge + 1, "通知恢复后受阻立即反向一物理像素");
+                Check(target.Record.X == edge + 1 && runtime.CurrentLayoutForDisplay is { PlacementValid: false },
+                    "通知恢复后越界自由预览可立即反向一物理像素并保留警示");
                 await target.EndInteractionAsync();
+                Check(target.Record == before, "屏幕外释放回退完整原布局");
                 var grip = target.ResizeGrip;
                 var gripPoint = grip.PointToScreen(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2));
                 Check(Hit(gripPoint) == target.Handle, "调尺寸把手物理命中正确");
