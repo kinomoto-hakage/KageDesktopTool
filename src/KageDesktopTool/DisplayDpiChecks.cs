@@ -103,8 +103,8 @@ internal static class DisplayDpiChecks
                 }
                 // 在实际宿主中注入两个逻辑工作区，只核对跨 DPI 预览路径，不改变系统配置。
                 var actualArea = displays[0];
-                DisplayArea[] previewAreas = [actualArea with { Width = actualArea.Width / 2, Scale = 1.25 },
-                    actualArea with { X = actualArea.X + actualArea.Width / 2, Width = actualArea.Width - actualArea.Width / 2, Scale = 2 }];
+                DisplayArea[] previewAreas = [actualArea with { Width = actualArea.Width / 2, Scale = 1.25, MonitorBounds = null },
+                    actualArea with { X = actualArea.X + actualArea.Width / 2, Width = actualArea.Width - actualArea.Width / 2, Scale = 2, MonitorBounds = null }];
                 Check((await workspace.RefreshAsync(previewAreas)).Succeeded, "跨 DPI 预览夹具初始化");
                 runtime.Render();
                 var sourceScale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.FolderId).DisplayScale;

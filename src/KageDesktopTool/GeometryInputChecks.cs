@@ -11,7 +11,7 @@ namespace Kage.Desktop;
 
 internal static class GeometryInputChecks
 {
-    internal static int Run()
+    internal static int Run(bool styleTransitionOnly = false)
     {
         using var session = new DesktopCheckSession("geometry-input");
         var evidence = DesktopCheckSession.EvidenceFor("geometry-input");
@@ -29,6 +29,18 @@ internal static class GeometryInputChecks
                 var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
                 var root = Path.Combine(session.DirectoryPath, "内容");
                 var record = new FolderRecord(Guid.NewGuid(), "几何隔离", area.X + area.Width / 2, area.Y + area.Height / 2);
+                var envelope = Rect.Empty;
+                foreach (var direction in Enum.GetValues<HeaderPosition>())
+                {
+                    var bounds = FolderGeometry.For(record with { X = 0, Y = 0, HeaderPosition = direction, Expanded = true }, area.Scale);
+                    envelope.Union(new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+                }
+                envelope.Inflate(30, 30);
+                var reserved = record with { X = 0, Y = 0, HeaderWidth = envelope.Width / area.Scale,
+                    HeaderHeight = 0, BodyHeight = envelope.Height / area.Scale, Expanded = true };
+                var placed = DesktopCheckSession.PlaceRecords([reserved], area, Rect.Empty).Single();
+                record = record with { X = placed.X - (int)envelope.X, Y = placed.Y - (int)envelope.Y };
+                File.AppendAllText(log, $"四向及缩放余量避让后锚点：{record.X},{record.Y}；包络={envelope}\n");
                 Directory.CreateDirectory(Path.Combine(root, record.Name));
                 File.WriteAllBytes(Path.Combine(root, record.Name, "保留.bin"), [0, 42, 255]);
                 var disk = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
@@ -38,12 +50,13 @@ internal static class GeometryInputChecks
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "隔离初始化");
                 runtime = new Runtime(workspace); session.ShowDesktop(); await Task.Delay(500);
                 var header = runtime.Headers[record.Id];
-                FolderRecord Saved() => workspace.Snapshot.Folders.Single().Folder;
+                FolderRecord Saved() => workspace.Snapshot.Folders.Single(f => f.Folder.Id == record.Id).Folder;
                 async Task Seed(FolderRecord next)
                 {
                     disk.Save(new WorkspaceState { Root = root, Folders = [next] });
                     Require((await workspace.InitializeAsync(displays)).Succeeded && Saved() == next, "夹具原位且无需恢复");
-                    runtime.Render(); await Task.Delay(60); header.Surface.UpdateLayout();
+                    runtime.Render();
+                    await Task.Delay(60); header.Surface.UpdateLayout();
                 }
                 void Bounds(FolderRecord expected)
                 {
@@ -52,15 +65,18 @@ internal static class GeometryInputChecks
                     Require(actual.Left == bounds.X && actual.Top == bounds.Y && actual.Right == bounds.X + bounds.Width
                         && actual.Bottom == bounds.Y + bounds.Height, "实际绘制与业务物理边界一致");
                 }
-                foreach (var mode in new[] { "普通", "普通透明", "毛玻璃透明" })
-                foreach (var direction in Enum.GetValues<HeaderPosition>())
-                foreach (var expanded in new[] { false, true })
+                foreach (var mode in styleTransitionOnly ? new[] { "毛玻璃透明" } : new[] { "普通", "普通透明", "毛玻璃透明" })
+                foreach (var direction in styleTransitionOnly ? new[] { HeaderPosition.Top } : Enum.GetValues<HeaderPosition>())
+                foreach (var expanded in styleTransitionOnly ? new[] { true } : new[] { false, true })
                 {
-                    foreach (var edge in header.ResizeHandles.Keys)
+                    foreach (var edge in header.ResizeHandles.Keys.Where(edge => !styleTransitionOnly || edge == (ResizeEdges.Right | ResizeEdges.Bottom)))
                     {
                         var initial = record with { HeaderPosition = direction, Expanded = expanded,
                             Frosted = mode == "毛玻璃透明", Opacity = mode == "普通" ? .68 : 0 };
                         await Seed(initial);
+                        if (initial.Frosted) await DesktopCheckSession.WaitAsync(() => header.FrostedVisible, "毛玻璃真实接入未就绪");
+                        if (styleTransitionOnly)
+                            await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "缩放前.png"), () => [header], () => { });
                         var thumb = header.ResizeHandles[edge];
                         var point = thumb.PointToScreen(new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2));
                         Require(header.InputHitTest(header.PointFromScreen(point)) is DependencyObject hit
@@ -88,10 +104,69 @@ internal static class GeometryInputChecks
                     }
                     await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, $"{mode}-{direction}-{expanded}.png"),
                         () => [header], session.ShowDesktop);
+                    var start = header.NameDisplay.PointToScreen(new Point());
+                    var end = header.NameDisplay.PointToScreen(new Point(header.NameDisplay.ActualWidth, header.NameDisplay.ActualHeight));
+                    var white = 0;
+                    using (var bitmap = new System.Drawing.Bitmap(Math.Max(1, (int)(end.X - start.X)), Math.Max(1, (int)(end.Y - start.Y))))
+                    {
+                        using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+                        DesktopCheckSession.CopyScreen(graphics, (int)start.X, (int)start.Y, bitmap.Size);
+                        for (var y = 0; y < bitmap.Height; y++)
+                        for (var x = 0; x < bitmap.Width; x++)
+                        {
+                            var pixel = bitmap.GetPixel(x, y);
+                            if (pixel.R >= 220 && pixel.G >= 220 && pixel.B >= 220) white++;
+                        }
+                    }
+                    Require(white >= 10, $"屏幕标题可见：{mode} {direction} {expanded}；白色像素={white}；区域={start}→{end}");
                 }
+                if (styleTransitionOnly) { exit = 0; return; }
+                var neighbor = new FolderRecord(Guid.NewGuid(), "零间距邻居", record.X, record.Y + 150);
+                Directory.CreateDirectory(Path.Combine(root, neighbor.Name));
+                disk.Save(new WorkspaceState { Root = root, Folders = [record, neighbor] });
+                Require((await workspace.InitializeAsync(displays)).Succeeded, "移动与碰撞隔离夹具初始化");
+                runtime.Render(); await Task.Delay(100);
+                await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.NameDisplay), async hold =>
+                {
+                    await hold.MoveAsync(hold.Start + new Vector(0, 150));
+                    await DesktopCheckSession.WaitAsync(() => header.Record.Y == neighbor.Y, "移动预览未自由进入邻居");
+                    Require(runtime.CurrentLayoutForDisplay is { PlacementValid: false }, "占用落点标为非法");
+                    var bounds = header.VisibleBounds;
+                    var warning = DesktopCheckSession.Pixel(new Point(bounds.Left + 25, bounds.Top + 1));
+                    Require(warning.R > 220 && warning.G < 120 && warning.B < 80, "非法移动轮廓在真实屏幕呈橙红色");
+                    await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "非法移动警示.png"), () => [header], () => { });
+                });
+                await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "移动未结束");
+                var touching = Saved();
+                Require(touching.X == neighbor.X && touching.Y + FolderGeometry.For(touching, area.Scale).Height == neighbor.Y,
+                    "非法移动释放按最近上方落点零间距接触");
+                Require(workspace.Snapshot.Folders.Last().Folder == neighbor, "不移动邻居");
+                var fixedBounds = FolderGeometry.For(touching, area.Scale);
+                await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.ResizeHandles[ResizeEdges.Right | ResizeEdges.Bottom]), async hold =>
+                {
+                    await hold.MoveAsync(hold.Start + new Vector(30, 250));
+                    await DesktopCheckSession.WaitAsync(() => header.Record.HeaderWidth > touching.HeaderWidth, "角部未受阻轴没有继续");
+                    var preview = FolderGeometry.For(header.Record, area.Scale);
+                    Require(preview.Y + preview.Height == fixedBounds.Y + fixedBounds.Height && preview.Width == fixedBounds.Width + 30,
+                        "真实角部缩放停在首次接触，另一轴继续");
+                });
+                await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "碰撞缩放未结束");
+                await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "像素紧贴与首次接触.png"), () => [header], () => { });
                 await Seed(record with { Expanded = true, Opacity = 0 });
                 var original = Saved();
                 var handle = header.ResizeHandles[ResizeEdges.Left | ResizeEdges.Top];
+                await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, handle), async hold =>
+                {
+                    await hold.MoveAsync(hold.Start - new Vector(24, 18));
+                    await DesktopCheckSession.WaitAsync(() => header.Record != original, "刷新前未产生预览");
+                    var preview = header.Record;
+                    File.WriteAllText(Path.Combine(root, record.Name, "刷新.txt"), "普通目录刷新");
+                    var refreshed = await runtime.RefreshDisplayEnvironmentAsync();
+                    Require(refreshed?.Succeeded == true && runtime.Interacting && header.Record == preview
+                        && header.Contents.Items.Items.Count == 2, "真实缩放期间目录刷新继续且不改变几何或视图");
+                    ReleaseCapture();
+                    await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "刷新后捕获丢失未取消");
+                });
                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, handle), async hold =>
                 {
                     await hold.MoveAsync(hold.Start - new Vector(24, 18));

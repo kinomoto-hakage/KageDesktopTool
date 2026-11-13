@@ -138,7 +138,9 @@ internal static class WindowsDesktop
             var area = info.Work;
             var scale = GetDpiForMonitor(monitor, 0, out var x, out _) == 0 && x > 0 ? x / 96.0 : 1;
             if (area.Right > area.Left && area.Bottom > area.Top)
-                areas.Add(new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, scale));
+                areas.Add(new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, scale)
+                { MonitorBounds = new(info.Monitor.Left, info.Monitor.Top,
+                    info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top) });
             return true;
         }, IntPtr.Zero);
         return areas.ToArray();

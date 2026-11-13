@@ -99,12 +99,21 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
     private void Attach(bool needsWindow, bool frosted, bool preserveFailure = false)
     {
         var previous = host;
-        if (!ReleaseBackdrop(preferDetach: needsWindow) || disposed) return;
+        FrostedBackdrop? prepared = null;
+        // 首次授权尚未完成时保留已有普通透明输入面，避免先降为 Explorer
+        // 子窗口再升为 owned layered 前景，丢失 WPF 的实际呈现。
+        if (needsWindow && frosted && backdrop is { Frosted: false } && !preserveFailure)
+        {
+            prepared = NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null
+                : FrostedBackdrop.TryCreate(WindowsDesktop.Host(), bridge, this, true);
+            if (prepared == null) return;
+        }
+        if (!ReleaseBackdrop(preferDetach: needsWindow) || disposed) { prepared?.Dispose(); return; }
         host = needsWindow ? WindowsDesktop.Host() : AttachExplorer();
         backdropFailed = preserveFailure;
         if (needsWindow && !backdropFailed && host != IntPtr.Zero)
         {
-            backdrop = NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null : FrostedBackdrop.TryCreate(host, bridge, this, frosted);
+            backdrop = prepared ?? (NativeFolderFailures.Reject(this, NativeFolderFailure.BeforeCreate) ? null : FrostedBackdrop.TryCreate(host, bridge, this, frosted));
             if (backdrop != null && AttachBackdrop()) host = backdrop.Handle;
             else
             {

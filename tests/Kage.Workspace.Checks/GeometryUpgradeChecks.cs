@@ -131,6 +131,43 @@ internal static class GeometryUpgradeChecks
             && restored.Snapshot.Folders.Single().Folder == large, "配置与重启均去掉旧 760／720 固定封顶");
     }
 
+    internal static async Task MonitorTargetAndOversizedConfiguration()
+    {
+        using var fixture = new Fixture();
+        var original = new FolderRecord(Guid.NewGuid(), "目标屏与大尺寸", 100, 100);
+        Directory.CreateDirectory(Path.Combine(fixture.Content, original.Name));
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [original] });
+        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        DisplayArea[] displays = [new(0, 0, 1000, 700) { MonitorBounds = new(0, 0, 1000, 800) }];
+        await workspace.InitializeAsync(displays);
+        var edit = workspace.BeginLayout(original.Id)!;
+        edit.BeginDrag(150, 120); edit.DragTo(150, 750);
+        Require((await workspace.CommitLayoutAsync(edit)).Succeeded && workspace.Snapshot.Folders.Single().Folder.Y == 652,
+            "任务栏上松手仍属原屏，外框完整留在工作区");
+        var large = original with { HeaderWidth = 3000000000, Expanded = true };
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [large] });
+        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        Require((await workspace.InitializeAsync(displays)).Succeeded && !workspace.Snapshot.Folders.Single().Visible
+            && workspace.Snapshot.Folders.Single().Folder.HeaderWidth == 3000000000,
+            "有限超大配置保留数据且不因整数溢出成为可见窗口");
+    }
+
+    internal static async Task FractionalHeaderMaximum()
+    {
+        using var fixture = new Fixture();
+        var original = new FolderRecord(Guid.NewGuid(), "厚度最大像素", 300, 200);
+        Directory.CreateDirectory(Path.Combine(fixture.Content, original.Name));
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [original] });
+        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        await workspace.InitializeAsync([new(0, 0, 1600, 1000, 1.25)]);
+        var edit = workspace.BeginLayout(original.Id)!;
+        Require(edit.ResizeEdgesBy(ResizeEdges.Bottom, 0, 100) && edit.Folders.Single().Folder.HeaderHeight == 82
+            && FolderGeometry.For(edit.Folders.Single().Folder, 1.25).Height == 103, "125% 可到达 82 DIP 对应的最后合法物理像素");
+        edit.ResizeEdgesBy(ResizeEdges.Bottom, 0, -.8);
+        edit.ResizeEdgesBy(ResizeEdges.Bottom, 0, .8);
+        Require(edit.Folders.Single().Folder.HeaderHeight == 82, "厚度边界反向一个物理像素再返回保持可达");
+    }
+
     private static void Require(bool condition, string message)
     { if (!condition) throw new Exception(message); }
 }

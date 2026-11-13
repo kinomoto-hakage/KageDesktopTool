@@ -46,6 +46,7 @@
     { "name": "shell-image", "arguments": ["--shell-image-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "content-layout", "arguments": ["--content-layout-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "geometry-input", "arguments": ["--geometry-input-check"], "suites": ["geometry", "release"], "interactive": true, "changesSystem": false },
+    { "name": "geometry-style-transition", "arguments": ["--geometry-input-check", "--style-transition-only"], "suites": ["geometry", "release"], "interactive": true, "changesSystem": false },
     { "name": "layout-input", "arguments": ["--layout-input-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "appearance", "arguments": ["--appearance-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "settings-notification", "arguments": ["--settings-notification-check"], "suites": ["release"], "interactive": true, "changesSystem": false },

@@ -593,7 +593,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private HeaderPosition? arrangedDirection;
     private void PrepareDisplay(NativeFolderDisplay display, NativeFolderViewport viewport)
     {
-        if (closed) return;
+        if (closed || !display.Visible) return;
         var sourceScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         Surface.Width = display.Width / display.Scale;
         Surface.Height = display.Height / display.Scale;

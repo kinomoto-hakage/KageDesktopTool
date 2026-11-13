@@ -19,7 +19,7 @@ internal static class HeaderLayout
     internal static bool Fits(FolderRecord folder, DisplayArea area, IReadOnlyList<DisplayArea> displays, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)
     {
         var bounds = FolderGeometry.For(folder, area.Scale);
-        return bounds.X >= area.X && bounds.Y >= area.Y
+        return bounds.Width > 0 && bounds.Height > 0 && bounds.X >= area.X && bounds.Y >= area.Y
             && (long)bounds.X + bounds.Width <= (long)area.X + area.Width
             && (long)bounds.Y + bounds.Height <= (long)area.Y + area.Height && occupied.All(other =>
         {

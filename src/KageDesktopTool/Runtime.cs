@@ -216,8 +216,7 @@ internal sealed class Runtime : IDisposable
         var changed = displayRefreshPending || !displayEnvironment.SequenceEqual(displays);
         if (Interacting)
         {
-            if (!changed) return null;
-            CancelLayoutPreview();
+            if (changed) CancelLayoutPreview();
         }
         refreshing = true;
         var hidden = Workspace.Snapshot.Folders.Count(f => !f.Visible);
@@ -227,7 +226,9 @@ internal sealed class Runtime : IDisposable
             var result = await Workspace.RefreshAsync(displays);
             displayEnvironment = displays;
             displayRefreshPending = false;
-            Render();
+            if (Interacting)
+                foreach (var header in Headers.Values) header.Display.Refresh();
+            else Render();
             if (report || !result.Succeeded) Complete("刷新展示", result);
             else if (Workspace.Snapshot.Folders.Count(f => !f.Visible) > hidden)
                 ReportStatus("当前显示区域容纳不下部分 Folder，内容和记录保留；可在设置打开内容文件夹，释放空间后刷新展示。");

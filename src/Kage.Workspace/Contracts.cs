@@ -18,7 +18,17 @@ public sealed record OperationResult(Outcome Outcome, string Message, string? Ac
 }
 
 // 位置使用屏幕物理像素，尺寸使用 DIP；布局按显示器 Scale 换算边界。
-public sealed record DisplayArea(int X, int Y, int Width, int Height, double Scale = 1);
+public sealed record DisplayBounds(int X, int Y, int Width, int Height);
+public sealed record DisplayArea(int X, int Y, int Width, int Height, double Scale = 1)
+{
+    // 工作区决定合法落点；包含任务栏的完整监视器范围决定鼠标的目标屏。
+    public DisplayBounds? MonitorBounds { get; init; }
+    internal bool ContainsPointer(int x, int y)
+    {
+        var bounds = MonitorBounds ?? new(X, Y, Width, Height);
+        return x >= bounds.X && y >= bounds.Y && x < (long)bounds.X + bounds.Width && y < (long)bounds.Y + bounds.Height;
+    }
+}
 public sealed record FolderRecord([property: JsonRequired] Guid Id, [property: JsonRequired] string Name,
     [property: JsonRequired] int X = 0, [property: JsonRequired] int Y = 0,
     [property: JsonRequired] double HeaderWidth = 300, [property: JsonRequired] double HeaderHeight = 48, [property: JsonRequired] double BodyHeight = 260,

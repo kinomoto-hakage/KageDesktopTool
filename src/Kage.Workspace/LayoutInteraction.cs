@@ -36,8 +36,7 @@ public sealed class LayoutInteraction
         anchor = (screenX, screenY);
         Dragged = true;
         var current = folders.Single(folder => folder.Folder.Id == target).Folder;
-        DropDisplay = displays.FirstOrDefault(d => screenX >= d.X && screenY >= d.Y
-            && screenX < (long)d.X + d.Width && screenY < (long)d.Y + d.Height);
+        DropDisplay = displays.FirstOrDefault(d => d.ContainsPointer(screenX, screenY));
         var changed = current with { X = (int)Math.Clamp((long)current.X + screenX - previous.X, int.MinValue, int.MaxValue),
             Y = (int)Math.Clamp((long)current.Y + screenY - previous.Y, int.MinValue, int.MaxValue) };
         PlacementValid = DropDisplay != null && HeaderLayout.Fits(changed, DropDisplay, [DropDisplay], HeaderLayout.Occupied(folders, target, displays));
@@ -80,13 +79,13 @@ public sealed class LayoutInteraction
             if (x != 0)
             {
                 var next = ResizeAxis(current, edges, x, 0, area.Scale);
-                if (ValidSize(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
+                if (FolderSizeLimits.Valid(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
                 else stopX = true;
             }
             if (y != 0)
             {
                 var next = ResizeAxis(current, edges, 0, y, area.Scale);
-                if (ValidSize(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
+                if (FolderSizeLimits.Valid(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
                 else stopY = true;
             }
             if (stopX && stopY) break;
@@ -108,7 +107,8 @@ public sealed class LayoutInteraction
         {
             if (dx != 0) changed = current.Expanded
                 ? changed with { HeaderWidth = (width - FolderGeometry.Pixels(current.SideHeaderWidth, scale)) / scale }
-                : changed with { SideHeaderWidth = width / scale };
+                : changed with { SideHeaderWidth = width <= FolderGeometry.Pixels(FolderSizeLimits.SideMaximum, scale)
+                    ? Math.Min(width / scale, FolderSizeLimits.SideMaximum) : width / scale };
             if (dy != 0) changed = changed with { BodyHeight = height / scale };
         }
         else
@@ -116,7 +116,8 @@ public sealed class LayoutInteraction
             if (dx != 0) changed = changed with { HeaderWidth = width / scale };
             if (dy != 0) changed = current.Expanded
                 ? changed with { BodyHeight = (height - FolderGeometry.Pixels(current.HeaderHeight, scale)) / scale }
-                : changed with { HeaderHeight = height / scale };
+                : changed with { HeaderHeight = height <= FolderGeometry.Pixels(FolderSizeLimits.HeaderMaximum, scale)
+                    ? Math.Min(height / scale, FolderSizeLimits.HeaderMaximum) : height / scale };
         }
         return changed with
         {
@@ -124,9 +125,6 @@ public sealed class LayoutInteraction
             Y = y + (current.Expanded && current.HeaderPosition == HeaderPosition.Bottom ? FolderGeometry.Pixels(changed.BodyHeight, scale) : 0)
         };
     }
-
-    private static bool ValidSize(FolderRecord folder) => folder.HeaderWidth >= 240 && folder.BodyHeight >= 160
-        && folder.HeaderHeight is >= 42 and <= 82 && folder.SideHeaderWidth is >= 64 and <= 360;
 
     public bool ResizeHeaderBy(double delta)
     {
@@ -139,18 +137,19 @@ public sealed class LayoutInteraction
         var side = FolderGeometry.Side(current);
         var bounds = FolderGeometry.For(current, scale);
         var old = side ? current.SideHeaderWidth : current.HeaderHeight;
-        var maximum = Math.Min(side ? 360 : 82, (side ? bounds.Width : bounds.Height) / scale - (side ? 240 : 160));
-        var thickness = Math.Clamp(old + delta, side ? 64 : 42, maximum);
+        var maximum = Math.Min(side ? FolderSizeLimits.SideMaximum : FolderSizeLimits.HeaderMaximum,
+            (side ? bounds.Width : bounds.Height) / scale - (side ? FolderSizeLimits.ContentWidth : FolderSizeLimits.ContentHeight));
+        var thickness = Math.Clamp(old + delta, side ? FolderSizeLimits.SideMinimum : FolderSizeLimits.HeaderMinimum, maximum);
         // 在像素边界分配，避免两个独立取整的区域相加后导致外框漂移。
         var pixels = FolderGeometry.Pixels(thickness, scale);
-        var changed = side ? current with { SideHeaderWidth = pixels / scale, HeaderWidth = (bounds.Width - pixels) / scale }
-            : current with { HeaderHeight = pixels / scale, BodyHeight = (bounds.Height - pixels) / scale };
+        var changed = side ? current with { SideHeaderWidth = Math.Min(maximum, pixels / scale), HeaderWidth = (bounds.Width - pixels) / scale }
+            : current with { HeaderHeight = Math.Min(maximum, pixels / scale), BodyHeight = (bounds.Height - pixels) / scale };
         changed = changed with
         {
             X = bounds.X + (current.HeaderPosition == HeaderPosition.Right ? FolderGeometry.Pixels(changed.HeaderWidth, scale) : 0),
             Y = bounds.Y + (current.HeaderPosition == HeaderPosition.Bottom ? FolderGeometry.Pixels(changed.BodyHeight, scale) : 0)
         };
-        return ValidSize(changed) && Replace(changed, HeaderLayout.Occupied(folders, target, displays));
+        return FolderSizeLimits.Valid(changed) && Replace(changed, HeaderLayout.Occupied(folders, target, displays));
     }
 
     private bool Replace(FolderRecord changed, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)

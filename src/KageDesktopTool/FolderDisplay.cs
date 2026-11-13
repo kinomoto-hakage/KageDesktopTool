@@ -52,6 +52,8 @@ internal sealed class FolderDisplay(IDesktopWorkspace workspace, Guid folderId,
         var edit = appearance();
         var preview = edit is { Closed: false } && edit.FolderId == folderId;
         var moving = layout?.Invoke()?.Folders.FirstOrDefault(folder => folder.Folder.Id == folderId);
+        if (moving != null) moving = moving with { Entries = current.Entries, FileCount = current.FileCount,
+            ActualPath = current.ActualPath, Notice = current.Notice };
         // Error 表示当前文本不合法；Preview 仍由工作区返回最后有效草稿或过期回退。
         var application = new FolderDisplayApplication(preview ? edit!.Preview : moving ?? current,
             preview ? FolderDisplaySource.Appearance : moving != null ? FolderDisplaySource.Layout : FolderDisplaySource.Formal, purpose)

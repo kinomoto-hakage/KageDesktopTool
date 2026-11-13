@@ -88,10 +88,8 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
                     if (!contentNames.Add(item.Name) || WindowsPaths.IsIdentityFile(item.Name)) throw new InvalidDataException("自定义顺序重复或包含内部标识。");
                 }
             }
-            if (!double.IsFinite(folder.HeaderWidth) || !double.IsFinite(folder.HeaderHeight) || !double.IsFinite(folder.BodyHeight)
+            if (!FolderSizeLimits.Valid(folder)
                 || !Enum.IsDefined(folder.HeaderPosition) || !Enum.IsDefined(folder.NameOrientation)
-                || !double.IsFinite(folder.SideHeaderWidth) || folder.SideHeaderWidth is < 64 or > 360
-                || folder.HeaderWidth < 240 || folder.HeaderHeight is < 42 or > 82 || folder.BodyHeight < 160
                 || !double.IsFinite(folder.Opacity) || folder.Opacity is < 0 or > 1
                 || folder.FrostedStrength is < 0 or > 100
                 || folder.Color == null || !System.Text.RegularExpressions.Regex.IsMatch(folder.Color, "^#[0-9a-fA-F]{6}$"))
