@@ -77,6 +77,7 @@ internal static class NativeFolderRetentionChecks
                 }
                 var retainedPoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var retainedFeedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
+                var retainedOriginal = workspace.Snapshot.Folders.First().Folder;
                 SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "单纯保留未获得真实背景捕获");
                 SetCursorPos((int)retainedPoint.X, (int)retainedPoint.Y + 12); await Task.Delay(120);
@@ -88,8 +89,9 @@ internal static class NativeFolderRetentionChecks
                     "单纯隐藏保留后立即释放本Folder原生捕获，不等待销毁或鼠标松开");
                 mouse_event(4, 0, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "单纯保留后的布局交互未结束");
-                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == retainedFeedback + 1,
-                    "隐藏保留与实际ReleaseCapture的同步重入只完成一次布局");
+                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == retainedFeedback
+                    && workspace.Snapshot.Folders.First().Folder == retainedOriginal,
+                    "隐藏保留与实际ReleaseCapture取消整个预览，不提交布局");
                 var otherExpanded = other.Record.Expanded;
                 var otherPoint = await DesktopCheckSession.InputPointAsync(runtime, other, other.ExpandButton,
                     new Point(other.ExpandButton.ActualWidth / 2, other.ExpandButton.ActualHeight / 2));
@@ -116,17 +118,19 @@ internal static class NativeFolderRetentionChecks
                 Require(native.FrostedAttached && !WindowsDesktop.IsWindow(retainedCaptureWindow), "原Folder恢复后释放保留背景并重新可捕获");
                 var capturePoint = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var beforeClose = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
+                var beforeCloseRecord = workspace.Snapshot.Folders.First().Folder;
                 SetCursorPos((int)capturePoint.X, (int)capturePoint.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "关闭交错未获得真实透明分隔线捕获");
                 SetCursorPos((int)capturePoint.X, (int)capturePoint.Y + 12); await Task.Delay(120);
                 failure = NativeFolderFailures.Inject(native, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground);
                 native.Display(intent with { EffectsAllowed = false });
-                // 同一STA消息栈内关闭，排队的捕获提交尚未执行。
+                // 同一 STA 消息栈内关闭，排队的捕获取消尚未执行。
                 header.Close(); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
                 failure.Dispose(); failure = null;
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "捕获已排队后同栈关闭，旧active交互仍残留");
-                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == beforeClose + 1,
-                    "真实捕获结束排队后同栈关闭仍按原规则只提交一次");
+                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == beforeClose
+                    && workspace.Snapshot.Folders.First().Folder == beforeCloseRecord,
+                    "真实捕获结束排队后同栈关闭仍取消整个预览，不提交布局");
                 runtime.Render(); header = runtime.Headers[records[0].Id]; native = header.NativeHost; foreground = header.Handle;
                 item = workspace.Snapshot.Folders.First(); bounds = FolderGeometry.For(item.Folder, item.DisplayScale);
                 intent = intent with { X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height };

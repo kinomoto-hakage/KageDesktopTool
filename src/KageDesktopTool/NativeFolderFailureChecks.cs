@@ -162,6 +162,7 @@ internal static class NativeFolderFailureChecks
 
                 var start = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
                 var feedback = runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局");
+                var capturedOriginal = workspace.Snapshot.Folders.First().Folder;
                 SetCursorPos((int)start.X, (int)start.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => runtime.Interacting && native.OwnsInputWindow(GetCapture()), "真实按下未取得背景捕获");
                 SetCursorPos((int)start.X, (int)start.Y + 12); await Task.Delay(150);
@@ -170,8 +171,9 @@ internal static class NativeFolderFailureChecks
                 mouse_event(4, 0, 0, 0, UIntPtr.Zero);
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "故障回退后捕获未结束");
                 await Task.Delay(200);
-                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == feedback + 1,
-                    "定位失败释放实际捕获背景与丢捕获重入至多提交一次");
+                Require(runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == feedback
+                    && workspace.Snapshot.Folders.First().Folder == capturedOriginal,
+                    "定位失败释放实际捕获背景并取消整个预览，不提交几何");
                 runtime.RefreshFrostedEnvironment();
                 var beforeEscape = workspace.Snapshot.Folders.First().Folder;
                 start = await DesktopCheckSession.InputPointAsync(runtime, header, header.HeaderDivider, new Point(20, 1));
