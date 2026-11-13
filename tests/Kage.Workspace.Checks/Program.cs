@@ -45,6 +45,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("几何升级小数尺寸往返不保存", GeometryUpgradeChecks.FractionalReturnDoesNotSave),
     ("几何升级任务栏目标屏和超大配置保护", GeometryUpgradeChecks.MonitorTargetAndOversizedConfiguration),
     ("几何升级小数像素头部厚度上限", GeometryUpgradeChecks.FractionalHeaderMaximum),
+    ("几何升级小数分隔线逻辑尺寸不漂移", GeometryUpgradeChecks.FractionalDividerKeepsLogicalSize),
     ("升级日志开发正式缺失身份与离线历史", ReleaseHistoryChecks.IdentityAndHistory),
     ("有效显示窗口代际与迟到请求", FolderDisplayChecks.WindowLifetime),
     ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),

@@ -137,13 +137,14 @@ public sealed class LayoutInteraction
         var side = FolderGeometry.Side(current);
         var bounds = FolderGeometry.For(current, scale);
         var old = side ? current.SideHeaderWidth : current.HeaderHeight;
+        var total = side ? current.SideHeaderWidth + current.HeaderWidth : current.HeaderHeight + current.BodyHeight;
         var maximum = Math.Min(side ? FolderSizeLimits.SideMaximum : FolderSizeLimits.HeaderMaximum,
-            (side ? bounds.Width : bounds.Height) / scale - (side ? FolderSizeLimits.ContentWidth : FolderSizeLimits.ContentHeight));
+            total - (side ? FolderSizeLimits.ContentWidth : FolderSizeLimits.ContentHeight));
         var thickness = Math.Clamp(old + delta, side ? FolderSizeLimits.SideMinimum : FolderSizeLimits.HeaderMinimum, maximum);
-        // 在像素边界分配，避免两个独立取整的区域相加后导致外框漂移。
-        var pixels = FolderGeometry.Pixels(thickness, scale);
-        var changed = side ? current with { SideHeaderWidth = Math.Min(maximum, pixels / scale), HeaderWidth = (bounds.Width - pixels) / scale }
-            : current with { HeaderHeight = Math.Min(maximum, pixels / scale), BodyHeight = (bounds.Height - pixels) / scale };
+        // 头部与正文等量增减，保留逻辑总尺寸；下／右头部的物理锚点单独
+        // 按共享像素边界换算，避免小数厚度累积尺寸漂移。
+        var changed = side ? current with { SideHeaderWidth = thickness, HeaderWidth = total - thickness }
+            : current with { HeaderHeight = thickness, BodyHeight = total - thickness };
         changed = changed with
         {
             X = bounds.X + (current.HeaderPosition == HeaderPosition.Right ? FolderGeometry.Pixels(changed.HeaderWidth, scale) : 0),

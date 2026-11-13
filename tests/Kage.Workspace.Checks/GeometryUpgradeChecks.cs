@@ -168,6 +168,28 @@ internal static class GeometryUpgradeChecks
         Require(edit.Folders.Single().Folder.HeaderHeight == 82, "厚度边界反向一个物理像素再返回保持可达");
     }
 
+    internal static async Task FractionalDividerKeepsLogicalSize()
+    {
+        using var fixture = new Fixture();
+        var original = new FolderRecord(Guid.NewGuid(), "小数分隔线", 500, 400, HeaderHeight: 53.77, BodyHeight: 200, Expanded: true);
+        Directory.CreateDirectory(Path.Combine(fixture.Content, original.Name));
+        foreach (var direction in Enum.GetValues<HeaderPosition>())
+        {
+            var initial = original with { HeaderPosition = direction, SideHeaderWidth = 96.37 };
+            fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [initial] });
+            IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+            await workspace.InitializeAsync([new(0, 0, 2000, 1400, 1.5)]);
+            var edit = workspace.BeginLayout(initial.Id)!;
+            Require(edit.ResizeHeaderBy(6), "小数厚度分隔线可调整");
+            var changed = edit.Folders.Single().Folder;
+            Require(FolderGeometry.Side(initial) ? Math.Abs(changed.HeaderWidth + changed.SideHeaderWidth - 396.37) < 1e-9
+                : Math.Abs(changed.HeaderHeight + changed.BodyHeight - 253.77) < 1e-9, "头部与正文等量增减，逻辑总尺寸不漂移");
+            var before = FolderGeometry.For(initial, 1.5); var after = FolderGeometry.For(changed, 1.5);
+            Require((before.X, before.Y, before.Width, before.Height) == (after.X, after.Y, after.Width, after.Height),
+                "分隔线同时保持物理外框与位置");
+        }
+    }
+
     private static void Require(bool condition, string message)
     { if (!condition) throw new Exception(message); }
 }
