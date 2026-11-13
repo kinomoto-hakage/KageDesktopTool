@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 原通过记录保留；2026-11-11 用户已勾选最后一项阶段检查并指定实施 02，按此进入后续门槛；01 的原未提交勾选保留 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
-| [02 统一任务可行性](issues/02-verify-unified-task-feasibility.md) | `codex/folder-desktop-upgrade-integration` | 2026-11-13 用户确认显式远端选择例外，恢复剩余实测；当前仍未放行，见[继续记录](unified-task-feasibility-20261113.md) |
+| [02 统一任务可行性](issues/02-verify-unified-task-feasibility.md) | `codex/folder-desktop-upgrade-integration` | 例外已确认；同包六项非锁屏、CI及审查完成，needs-info 等待用户在场解锁以完成锁屏与总审计；未放行，见[继续记录](unified-task-feasibility-20261113.md) |
 | 03–14、16 | 尚未开始 | 02 全部必需目标通过前保持阻塞 |
 
 ## 会话与历史现场核对

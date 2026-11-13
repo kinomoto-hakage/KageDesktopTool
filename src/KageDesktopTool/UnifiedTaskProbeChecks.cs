@@ -472,20 +472,33 @@ internal static class UnifiedTaskProbeChecks
             var cursor = await Cursor();
             var journal = new DesktopRecoveryJournal(Path.Combine(evidence, "lock-recovery.json"), session.DirectoryPath, (int)cursor.X, (int)cursor.Y, []);
             var locked = false; var unlocked = false;
+            var eventErrors = new List<Exception>();
+            using var currentProcess = Process.GetCurrentProcess();
+            var targetSession = currentProcess.SessionId;
             Require(WTSRegisterSessionNotification(root, 0), "锁屏会话通知注册失败");
             session.Defer(() => { representative.SessionChanged = null; if (!WTSUnRegisterSessionNotification(root)) throw new InvalidOperationException("会话通知注销失败"); });
             representative.SessionChanged = (change, sessionId) =>
             {
-                if (sessionId != Process.GetCurrentProcess().SessionId) return;
-                if (change == 7) { locked = true; journal.Checkpoint("Locked"); }
-                if (change == 8 && locked) { unlocked = true; journal.Checkpoint("Unlocked"); }
-                trace.Add(new { operation = "WtsSessionChange", change, sessionId, time = DateTimeOffset.Now });
+                if (sessionId != targetSession) return;
+                // 先保存会话事实；证据 IO 错误交主流程处理，不能逃出原生窗口消息。
+                if (change == 7) locked = true;
+                if (change == 8) unlocked = true;
+                try
+                {
+                    if (change == 7) journal.Checkpoint("Locked");
+                    if (change == 8) journal.Checkpoint("Unlocked");
+                    trace.Add(new { operation = "WtsSessionChange", change, sessionId, time = DateTimeOffset.Now });
+                }
+                catch (Exception error) { eventErrors.Add(error); }
             };
             representative.Update(runtime.Headers.Values, "真实锁屏前的组合");
             await Snapshot("32-before-lock");
             journal.Checkpoint("LockRequested");
-            Require(LockWorkStation(), "系统拒绝锁屏请求");
-            await DesktopCheckSession.WaitAsync(() => locked, "未收到真实锁屏通知");
+            if (!LockWorkStation())
+            {
+                systemRecoveryVerified = true;
+                throw new InvalidOperationException("系统拒绝锁屏请求");
+            }
             // 只能由用户解锁；等待期间保留父进程与执行器边界，不向安全桌面发送输入。
             while (!unlocked) await Task.Delay(250);
             await Task.Delay(1200);
@@ -496,6 +509,8 @@ internal static class UnifiedTaskProbeChecks
             await ObserveTray();
             systemRecoveryVerified = true;
             journal.Checkpoint("Restored");
+            Require(locked, "已收到解锁，但缺少真实锁屏通知，本次不能判为通过");
+            if (eventErrors.Count != 0) throw new AggregateException("锁屏证据回调发生错误，已等解锁并恢复后保留失败", eventErrors);
             Write("lock-result.json", new { status = "NeedsReview", gatePassed = false, locked, unlocked, recordsUnchanged = true });
         }
 
