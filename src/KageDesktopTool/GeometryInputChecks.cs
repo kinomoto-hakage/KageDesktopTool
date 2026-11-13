@@ -11,7 +11,7 @@ namespace Kage.Desktop;
 
 internal static class GeometryInputChecks
 {
-    internal static int Run(bool styleTransitionOnly = false)
+    internal static int Run(bool styleTransitionOnly = false, bool transactionsOnly = false)
     {
         using var session = new DesktopCheckSession("geometry-input");
         var evidence = DesktopCheckSession.EvidenceFor("geometry-input");
@@ -65,7 +65,7 @@ internal static class GeometryInputChecks
                     Require(actual.Left == bounds.X && actual.Top == bounds.Y && actual.Right == bounds.X + bounds.Width
                         && actual.Bottom == bounds.Y + bounds.Height, "实际绘制与业务物理边界一致");
                 }
-                foreach (var mode in styleTransitionOnly ? new[] { "毛玻璃透明" } : new[] { "普通", "普通透明", "毛玻璃透明" })
+                foreach (var mode in transactionsOnly ? Array.Empty<string>() : styleTransitionOnly ? new[] { "毛玻璃透明" } : new[] { "普通", "普通透明", "毛玻璃透明" })
                 foreach (var direction in styleTransitionOnly ? new[] { HeaderPosition.Top } : Enum.GetValues<HeaderPosition>())
                 foreach (var expanded in styleTransitionOnly ? new[] { true } : new[] { false, true })
                 {
@@ -78,12 +78,16 @@ internal static class GeometryInputChecks
                         if (styleTransitionOnly)
                             await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "缩放前.png"), () => [header], () => { });
                         var thumb = header.ResizeHandles[edge];
-                        var point = thumb.PointToScreen(new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2));
+                        var corner = (edge & (ResizeEdges.Left | ResizeEdges.Right)) != 0 && (edge & (ResizeEdges.Top | ResizeEdges.Bottom)) != 0;
+                        Point Offset() => corner ? new Point(edge.HasFlag(ResizeEdges.Left) ? 1 / area.Scale : thumb.ActualWidth - 1 / area.Scale,
+                            edge.HasFlag(ResizeEdges.Top) ? 1 / area.Scale : thumb.ActualHeight - 1 / area.Scale)
+                            : new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2);
+                        var point = thumb.PointToScreen(Offset());
                         Require(header.InputHitTest(header.PointFromScreen(point)) is DependencyObject hit
                             && FolderHeader.FindParent<Thumb>(hit) == thumb, "边角命中属于自身，不落到按钮或邻居");
                         var before = FolderGeometry.For(initial, area.Scale);
                         var saves = store.Saves;
-                        await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
+                        await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb, Offset), async hold =>
                         {
                             await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实边缘按下未启动缩放");
                             var dx = edge.HasFlag(ResizeEdges.Left) ? -12 : edge.HasFlag(ResizeEdges.Right) ? 12 : 0;
@@ -126,14 +130,23 @@ internal static class GeometryInputChecks
                 disk.Save(new WorkspaceState { Root = root, Folders = [record, neighbor] });
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "移动与碰撞隔离夹具初始化");
                 runtime.Render(); await Task.Delay(100);
+                var foreground = GetForegroundWindow();
                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.NameDisplay), async hold =>
                 {
                     await hold.MoveAsync(hold.Start + new Vector(0, 150));
                     await DesktopCheckSession.WaitAsync(() => header.Record.Y == neighbor.Y, "移动预览未自由进入邻居");
                     Require(runtime.CurrentLayoutForDisplay is { PlacementValid: false }, "占用落点标为非法");
                     var bounds = header.VisibleBounds;
+                    await DesktopCheckSession.WaitAsync(() =>
+                    {
+                        var pixel = DesktopCheckSession.Pixel(new Point(bounds.Left + 25, bounds.Top + 1));
+                        return pixel.R > 220 && pixel.G < 120 && pixel.B < 80;
+                    }, "非法移动轮廓未呈橙红色", 20, 50);
                     var warning = DesktopCheckSession.Pixel(new Point(bounds.Left + 25, bounds.Top + 1));
                     Require(warning.R > 220 && warning.G < 120 && warning.B < 80, "非法移动轮廓在真实屏幕呈橙红色");
+                    Require(GetForegroundWindow() == foreground && (WindowsDesktop.GetWindowLongPtr(header.Handle, -20).ToInt64() & 8) == 0
+                        && (WindowsDesktop.GetWindowLongPtr(header.NativeHost.Background, -20).ToInt64() & 8) == 0,
+                        "移动预览不抢前台、不进入 topmost 层级");
                     await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "非法移动警示.png"), () => [header], () => { });
                 });
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "移动未结束");
@@ -221,4 +234,5 @@ internal static class GeometryInputChecks
         public void RestoreBackup() => inner.RestoreBackup();
     }
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 }

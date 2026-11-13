@@ -9,7 +9,7 @@ internal enum NativeFolderRefresh { Geometry, Retry, Recreate }
 
 // 所有几何均为屏幕物理像素；宿主不读取工作区、样式事务或可视树。
 internal sealed record NativeFolderDisplay(int X, int Y, int Width, int Height, double Scale,
-    bool Visible, bool Frosted, int Strength, bool EffectsAllowed, bool CaptureTransparentInput = false);
+    bool Visible, bool Frosted, int Strength, bool EffectsAllowed, bool CaptureTransparentInput = false, bool Moving = false);
 
 internal sealed record NativeFolderBridge(Dispatcher Dispatcher, Func<IntPtr> Foreground,
     Action<bool> SetVisible, Action RefreshOle, Func<uint, IntPtr, IntPtr, bool> Pointer, Action CaptureLost, Func<bool> Active,
@@ -94,7 +94,44 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
                 || !WindowsDesktop.Position(Foreground, host, viewport.X, viewport.Y, viewport.Width, viewport.Height))
             { host = IntPtr.Zero; bridge.SetVisible(false); }
         }
+        if (display.Moving && backdrop != null) RaiseWithinFolders();
     }
+
+    private void RaiseWithinFolders()
+    {
+        IntPtr first = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var process);
+            if (process != Environment.ProcessId || !WindowsDesktop.IsWindowVisible(window)) return true;
+            bool Background(IntPtr candidate)
+            {
+                var name = new System.Text.StringBuilder(128);
+                GetClassName(candidate, name, name.Capacity);
+                return name.ToString() == FrostedBackdrop.WindowClassName;
+            }
+            if (!Background(window) && !Background(GetWindow(window, 4))) return true;
+            first = window; return false;
+        }, IntPtr.Zero);
+        if (first == IntPtr.Zero || first == Foreground) return;
+        var previous = GetWindow(first, 3);
+        // 不跟随 topmost 窗口进入置顶层级。
+        if (previous != IntPtr.Zero && (WindowsDesktop.GetWindowLongPtr(previous, -20).ToInt64() & 8) != 0) previous = IntPtr.Zero;
+        if (first == backdrop!.Handle)
+        {
+            WindowsDesktop.SetWindowPos(Foreground, previous, 0, 0, 0, 0, 0x213);
+            return;
+        }
+        // 只提升到同进程 Folder 的最前端，保留前方普通应用和 topmost 窗口的层级。
+        WindowsDesktop.SetWindowPos(backdrop.Handle, previous, 0, 0, 0, 0, 0x213);
+        WindowsDesktop.SetWindowPos(Foreground, previous, 0, 0, 0, 0, 0x213);
+    }
+
+    private delegate bool EnumerateWindow(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumerateWindow callback, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
 
     private void Attach(bool needsWindow, bool frosted, bool preserveFailure = false)
     {

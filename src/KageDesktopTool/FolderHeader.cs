@@ -583,7 +583,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         {
             NativeHost.Display(new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted,
-                CaptureTransparentInput: true), refresh);
+                CaptureTransparentInput: true, Moving: interaction != null && resizePoint == null), refresh);
         }
         finally { positioning = false; }
         // 预览复用已有内容和图标，只补偿窗口变换；完整刷新再读取目标 DPI 图标。

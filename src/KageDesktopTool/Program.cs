@@ -51,7 +51,9 @@ public static class Program
         if (args.Contains("--desktop-recovery-check")) return DesktopRecoveryChecks.Run();
         if (args.Contains("--manual-desktop-check")) return ManualDesktopChecks.Run();
         if (args.Contains("--content-layout-check")) return ContentLayoutChecks.Run();
-        if (args.Contains("--geometry-input-check")) return GeometryInputChecks.Run(args.Contains("--style-transition-only"));
+        if (args.Length == 2 && args[0] == "--geometry-restart-child-check") return GeometryRestartChecks.Run(args[1]);
+        if (args.Contains("--geometry-restart-check")) return GeometryRestartChecks.Run();
+        if (args.Contains("--geometry-input-check")) return GeometryInputChecks.Run(args.Contains("--style-transition-only"), args.Contains("--transactions-only"));
         if (args.Contains("--layout-input-check")) return LayoutInputChecks.Run();
         if (args.Contains("--four-way-input-check")) return ContentInputChecks.RunFourWay();
         if (args.Contains("--style-layout-feedback-check")) return ContentInputChecks.RunStyleLayoutFeedback();

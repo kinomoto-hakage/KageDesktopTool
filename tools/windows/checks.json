@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child"],
+  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child"],
   "checks": [
     { "name": "unified-task-probe", "arguments": ["--unified-task-probe-check"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
@@ -47,6 +47,8 @@
     { "name": "content-layout", "arguments": ["--content-layout-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "geometry-input", "arguments": ["--geometry-input-check"], "suites": ["geometry", "release"], "interactive": true, "changesSystem": false },
     { "name": "geometry-style-transition", "arguments": ["--geometry-input-check", "--style-transition-only"], "suites": ["geometry", "release"], "interactive": true, "changesSystem": false },
+    { "name": "geometry-restart", "arguments": ["--geometry-restart-check"], "suites": ["geometry", "release"], "interactive": true, "changesSystem": false },
+    { "name": "geometry-transactions", "arguments": ["--geometry-input-check", "--transactions-only"], "suites": ["geometry-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "layout-input", "arguments": ["--layout-input-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "appearance", "arguments": ["--appearance-check"], "suites": ["native-host", "release"], "interactive": true, "changesSystem": false },
     { "name": "settings-notification", "arguments": ["--settings-notification-check"], "suites": ["release"], "interactive": true, "changesSystem": false },

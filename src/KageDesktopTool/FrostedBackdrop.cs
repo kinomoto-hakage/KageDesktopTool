@@ -147,8 +147,9 @@ internal sealed class FrostedBackdrop : IDisposable
         }
         catch (Exception) { renderFailed = true; return false; }
         visual.Size = new Vector2(width, height);
-        var diameter = Math.Max(1, (int)Math.Round(FolderVisualStyle.CornerRadius * 2 * scale));
-        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+        // 材质仍由 WPF 按圆角绘制；透明输入面保留完整矩形，使角部最外侧
+        // 的透明像素也能启动向内的缩放区，且不伸入紧贴邻居。
+        var region = CreateRectRgn(0, 0, width, height);
         if (region == IntPtr.Zero) return false;
         // 成功时窗口取得 HRGN 所有权；失败时由本适配器释放。
         if (SetWindowRgn(Handle, region, true) == 0) { DeleteObject(region); return false; }
@@ -283,7 +284,7 @@ internal sealed class FrostedBackdrop : IDisposable
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CallWindowProc(IntPtr procedure, IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wp, IntPtr lp);
