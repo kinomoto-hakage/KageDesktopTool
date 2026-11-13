@@ -51,10 +51,10 @@ internal static class FrostedCaptureChecks
                 });
                 Require(GetCapture() == controller, "手势局部松开不解除转移给场景窗口的捕获");
                 ReleaseCapture(); await Task.Delay(150);
-                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == transferred.Height
+                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == original.HeaderHeight
                     && header.Record == workspace.Snapshot.Folders.Single().Folder
-                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == transferred.Feedback + 1,
-                    "丢捕获沿用既有结束语义保存当前预览并且只完成一次");
+                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == transferred.Feedback,
+                    "丢捕获取消整个预览且不提交");
                 var dialog = runtime.CreateAppearance(id); Require(dialog != null, "捕获丢失后正式样式入口继续可用"); dialog!.Close();
                 var suspended = await Resize(async preview =>
                 {
@@ -62,9 +62,9 @@ internal static class FrostedCaptureChecks
                     Require(!WindowsDesktop.IsWindow(preview.Background) && !header.FrostedVisible, "暂停实际销毁正在捕获的旧背景 HWND");
                     await Wait(() => !runtime.Interacting, "暂停释放背景后布局会话结束，不残留 activeInteraction");
                 });
-                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == suspended.Height
-                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == suspended.Feedback + 1,
-                    "背景释放与系统丢捕获重入只提交一次，保留当前预览");
+                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == original.HeaderHeight
+                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == suspended.Feedback,
+                    "背景释放与系统丢捕获重入均取消，保留原布局");
                 dialog = runtime.CreateAppearance(id); Require(dialog != null && dialog.FrostedStatus.Text.Contains("省电模式"), "暂停后正式样式入口和系统原因继续可用"); dialog!.Close();
                 environment = new FrostedEnvironment(); runtime.RefreshFrostedEnvironment();
                 Require(header.FrostedVisible && header.Record.Frosted, "解除暂停后重建已保存的开启效果");
@@ -76,8 +76,8 @@ internal static class FrostedCaptureChecks
                     await Wait(() => !runtime.Interacting, "系统取消模式结束原生缩放交互");
                     EnableWindow(preview.Capture, true);
                 });
-                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == cancelled.Height
-                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == cancelled.Feedback + 1, "取消模式与丢捕获组合只提交一次");
+                Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == original.HeaderHeight
+                    && runtime.Feedback.Entries.Count(e => e.Title == "Folder 布局") == cancelled.Feedback, "取消模式与丢捕获组合不提交");
                 var released = await Resize(_ => Task.CompletedTask);
                 await Wait(() => !runtime.Interacting, "普通鼠标松开结束原生缩放"); await Task.Delay(150);
                 Require(workspace.Snapshot.Folders.Single().Folder.HeaderHeight == released.Height

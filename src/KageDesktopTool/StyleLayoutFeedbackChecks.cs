@@ -149,14 +149,14 @@ internal static partial class ContentInputChecks
                     var after = Center(header.HeaderDivider);
                     Check(Math.Abs((side ? after.X - divider.X : after.Y - divider.Y) - (side ? delta.X : delta.Y)) <= 2,
                         $"分隔线实际位置跟随鼠标方向和位移：{direction}，变化={after - divider}，鼠标={delta}");
-                    Check(Saved().HeaderWidth == before.HeaderWidth && Saved().BodyHeight == before.BodyHeight,
-                        $"分隔线保持展示宽高：{direction}");
+                    Check(FolderGeometry.For(Saved(), scale) == FolderGeometry.For(before, scale),
+                        $"分隔线保持整个外框：{direction}");
                 }
                 var style = workspace.BeginAppearance(target.Id)!; style.SetHeaderPosition(HeaderPosition.Top);
                 if (!(await workspace.ApplyAppearanceAsync(style)).Succeeded) throw new IOException("屏幕边界夹具方向准备失败。");
                 var current = Saved(); var geometry = FolderGeometry.For(current, area.Scale);
-                var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0);
-                layout.DragTo(area.X + area.Width - geometry.Width - current.X, area.Y + 80 - current.Y);
+                var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(current.X, current.Y);
+                layout.DragTo(area.X + area.Width - geometry.Width, area.Y + 80);
                 if (!(await workspace.CommitLayoutAsync(layout)).Succeeded) throw new IOException("屏幕边界夹具位置准备失败。");
                 runtime.Render(); await Task.Delay(150); header.UpdateLayout();
                 var blocked = Saved(); var gripPoint = Center(header.ResizeGrip); CheckHit(header, gripPoint);
@@ -171,8 +171,8 @@ internal static partial class ContentInputChecks
                     && header.Record == blocked && dialog.Error.Text.Length > 0, "真实方向切换受阻保留有效草稿、原点并提示");
                 dialog.Close(); dialog = null;
                 current = Saved(); geometry = FolderGeometry.For(current, area.Scale);
-                layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0);
-                layout.DragTo(0, area.Y + area.Height - geometry.Height - current.Y);
+                layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(current.X, current.Y);
+                layout.DragTo(current.X, area.Y + area.Height - geometry.Height);
                 if (!(await workspace.CommitLayoutAsync(layout)).Succeeded) throw new IOException("底部滑块边界夹具准备失败。");
                 runtime.Render(); await Task.Delay(150); blocked = Saved();
                 await OpenStyle();
@@ -183,10 +183,10 @@ internal static partial class ContentInputChecks
                     "真实厚度滑块越界保留最后有效尺寸及原点并提示");
                 dialog.Close(); dialog = null;
                 if (!(await workspace.ToggleFolderAsync(target.Id)).Succeeded) throw new IOException("底部折叠夹具准备失败。");
-                current = Saved(); layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0);
+                current = Saved(); layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(current.X, current.Y);
                 // 此场景只验证底边限制；避开前一场景遗留的右下角与系统悬浮窗。
                 var bottomX = area.X + (area.Width - (int)Math.Ceiling(current.HeaderWidth * area.Scale)) / 2;
-                layout.DragTo(bottomX - current.X, area.Y + area.Height - (int)Math.Ceiling(current.HeaderHeight * area.Scale) - current.Y);
+                layout.DragTo(bottomX, area.Y + area.Height - (int)Math.Ceiling(current.HeaderHeight * area.Scale));
                 if (!(await workspace.CommitLayoutAsync(layout)).Succeeded) throw new IOException("底部展开受阻夹具准备失败。");
                 runtime.Render(); await Task.Delay(150); header.UpdateLayout(); blocked = Saved();
                 var expandPoint = Center(header.ExpandButton); CheckHit(header, expandPoint); await MouseAt(expandPoint, false); await Task.Delay(150);

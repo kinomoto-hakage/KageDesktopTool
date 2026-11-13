@@ -82,7 +82,7 @@ internal sealed class DesktopInputTarget(Dispatcher dispatcher, string descripti
         Point Offset() => offset?.Invoke() ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2);
         var source = PresentationSource.FromVisual(element);
         var layoutTarget = element == header.HeaderInput || element == header.NameDisplay
-            || element == header.ResizeGrip || element == header.HeaderDivider;
+            || header.ResizeHandles.Values.Contains(element) || element == header.HeaderDivider;
         return new(element.Dispatcher, $"Folder={header.Record.Id}；窗口={handle}；控件={element.GetType().Name}/{element.Name}",
             () => DesktopCheckSession.InputPointAsync(runtime, header, element, Offset()), () =>
             {

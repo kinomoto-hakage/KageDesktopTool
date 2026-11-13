@@ -62,17 +62,17 @@ internal static class FourWayChecks
             var resize = workspace.BeginLayout(id)!;
             Require(resize.ResizeHeaderBy(10), "四向分隔线调厚度");
             var preview = resize.Folders.Single().Folder;
-            Require(preview.HeaderWidth == original.HeaderWidth && preview.BodyHeight == original.BodyHeight
-                && preview.X == original.X - (direction == HeaderPosition.Right ? 15 : 0)
-                && preview.Y == original.Y - (direction == HeaderPosition.Bottom ? 15 : 0), $"分隔线保留展示宽高及外缘：{direction}，原 {original}，新 {preview}");
+            Require(FolderGeometry.For(preview, 1.5) == FolderGeometry.For(original, 1.5)
+                && (FolderGeometry.Side(original) ? preview.HeaderWidth == original.HeaderWidth - 10
+                    : preview.BodyHeight == original.BodyHeight - 10), "分隔线固定整个外框并重新分配头部与正文");
             Require(FolderGeometry.Side(preview) ? preview.SideHeaderWidth == original.SideHeaderWidth + 10
                 : preview.HeaderHeight == original.HeaderHeight + 10, "侧栏宽度独立于顶部厚度");
             Require((await workspace.CommitLayoutAsync(resize)).Succeeded, "保存分隔线");
             original = workspace.Snapshot.Folders.Single().Folder;
             resize = workspace.BeginLayout(id)!;
-            Require(resize.ResizeBy(20, 15), "四向远端外角调整展示尺寸");
+            Require(resize.ResizeBy(20, 16), "四向远端外角调整展示尺寸");
             preview = resize.Folders.Single().Folder;
-            Require(preview.HeaderWidth == original.HeaderWidth + 20 && preview.BodyHeight == original.BodyHeight + 15
+            Require(preview.HeaderWidth == original.HeaderWidth + 20 && preview.BodyHeight == original.BodyHeight + 16
                 && preview.HeaderHeight == original.HeaderHeight && preview.SideHeaderWidth == original.SideHeaderWidth,
                 "外角只调整展示宽高");
             await workspace.CommitLayoutAsync(resize); await workspace.ToggleFolderAsync(id);
@@ -219,17 +219,17 @@ internal static class FourWayChecks
                 fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [folder] });
                 IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
                 await workspace.InitializeAsync([new(-1800, -600, 1800, 2000, scales.Item1), new(0, -600, 1800, 2000, scales.Item2)]);
-                var edit = workspace.BeginLayout(folder.Id)!; edit.BeginDrag(0, 0); edit.DragTo(1400, 0);
+                var edit = workspace.BeginLayout(folder.Id)!; edit.BeginDrag(folder.X, folder.Y); edit.DragTo(folder.X + 1400, folder.Y);
                 Require(edit.Folders.Single().Folder.X == 700 && edit.Folders.Single().DisplayScale == scales.Item2, "四向混合 DPI 向右跨屏");
-                edit.DragTo(0, 0);
+                edit.DragTo(folder.X, folder.Y);
                 Require(edit.Folders.Single().Folder.X == -700 && edit.Folders.Single().DisplayScale == scales.Item1, "四向混合 DPI 向左跨屏并保留负坐标");
                 folder = folder with { X = 100, Y = -700 };
                 fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [folder] });
                 workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
                 await workspace.InitializeAsync([new(-600, -1800, 2200, 1800, scales.Item1), new(-600, 0, 2200, 1800, scales.Item2)]);
-                edit = workspace.BeginLayout(folder.Id)!; edit.BeginDrag(0, 0); edit.DragTo(0, 1400);
+                edit = workspace.BeginLayout(folder.Id)!; edit.BeginDrag(folder.X, folder.Y); edit.DragTo(folder.X, folder.Y + 1400);
                 Require(edit.Folders.Single().Folder.Y == 700 && edit.Folders.Single().DisplayScale == scales.Item2, "四向混合 DPI 向下跨屏");
-                edit.DragTo(0, 0);
+                edit.DragTo(folder.X, folder.Y);
                 Require(edit.Folders.Single().Folder.Y == -700 && edit.Folders.Single().DisplayScale == scales.Item1, "四向混合 DPI 向上反向跨屏");
             }
             var gapFolder = target with { X = 100, Y = 100, HeaderPosition = direction };
@@ -239,7 +239,7 @@ internal static class FourWayChecks
             var start = gaps.Snapshot.Folders.Single().Folder;
             var drag = gaps.BeginLayout(gapFolder.Id)!; drag.BeginDrag(0, 0); drag.DragTo(1500, 0);
             var bounds = FolderGeometry.For(drag.Folders.Single().Folder, 1);
-            Require(bounds.X + bounds.Width <= 800, "四向整个可见边界受屏幕空洞阻挡");
+            Require(drag.Folders.Single().Folder.X == start.X + 1500, "四向预览允许经过屏幕空洞");
             var stopped = drag.Folders.Single().Folder.X; drag.DragTo(1499, 0);
             Require(drag.Folders.Single().Folder.X == stopped - 1, "四向受阻后一物理像素立即反向");
             Require(gaps.Snapshot.Folders.Single().Folder == start, "跨屏输入预览不提交");
@@ -265,8 +265,8 @@ internal static class FourWayChecks
                 let candidate = proposal with { X = x, Y = y }
                 let b = FolderGeometry.For(candidate, 1)
                 where b.X >= 0 && b.Y >= 0 && b.X + b.Width <= 600 && b.Y + b.Height <= 470
-                    && (b.X + b.Width + 12 <= obstacleBounds.X || b.X >= obstacleBounds.X + obstacleBounds.Width + 12
-                        || b.Y + b.Height + 12 <= obstacleBounds.Y || b.Y >= obstacleBounds.Y + obstacleBounds.Height + 12)
+                    && (b.X + b.Width <= obstacleBounds.X || b.X >= obstacleBounds.X + obstacleBounds.Width
+                        || b.Y + b.Height <= obstacleBounds.Y || b.Y >= obstacleBounds.Y + obstacleBounds.Height)
                 orderby (long)(x - proposal.X) * (x - proposal.X) + (long)(y - proposal.Y) * (y - proposal.Y), y, x
                 select candidate).FirstOrDefault();
             var legal = Nearest(proposed);
@@ -277,8 +277,8 @@ internal static class FourWayChecks
             }
             fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [legal, other] });
             workspace = new DesktopWorkspace(fixture.Store, new TestStartup()); await workspace.InitializeAsync(displays);
-            var drag = workspace.BeginLayout(target.Id)!; drag.BeginDrag(0, 0);
-            drag.DragTo(original.X - legal.X, original.Y - legal.Y);
+            var drag = workspace.BeginLayout(target.Id)!; drag.BeginDrag(legal.X, legal.Y);
+            drag.DragTo(original.X, original.Y);
             var expected = Nearest(drag.Folders.Single(f => f.Folder.Id == target.Id).Folder);
             var result = await workspace.CommitLayoutAsync(drag);
             Require(result.Succeeded && workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).Folder == expected,

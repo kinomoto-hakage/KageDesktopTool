@@ -29,8 +29,7 @@ internal sealed class FolderSurface : Border
     internal FolderSurface()
     {
         CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius);
-        SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize),
-            FolderVisualStyle.CornerRadius, FolderVisualStyle.CornerRadius);
+        SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize));
     }
 
     internal void Apply(FolderRecord folder)

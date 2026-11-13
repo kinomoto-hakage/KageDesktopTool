@@ -3,6 +3,7 @@ namespace Kage.Workspace;
 // 一个输入会话只处理不可变快照的几何信息。每次鼠标输入不访问目录、图标或状态文件。
 public sealed class LayoutInteraction
 {
+    internal DesktopWorkspace Owner { get; }
     internal FolderRecord[] Original { get; }
     internal IReadOnlyList<DisplayArea> Displays => displays;
     private readonly Guid target;
@@ -10,119 +11,160 @@ public sealed class LayoutInteraction
     private FolderSnapshot[] folders;
     private (int X, int Y)? anchor;
     internal bool Dragged { get; private set; }
+    internal DisplayArea? DropDisplay { get; private set; }
+    public bool PlacementValid { get; private set; } = true;
+    public bool Closed { get; private set; }
     internal Guid Target => target;
     public IReadOnlyList<FolderSnapshot> Folders => Array.AsReadOnly(folders);
 
-    internal LayoutInteraction(Guid id, WorkspaceSnapshot snapshot, DisplayArea[] areas)
+    internal LayoutInteraction(DesktopWorkspace owner, Guid id, WorkspaceSnapshot snapshot, DisplayArea[] areas)
     {
+        Owner = owner;
         target = id;
         folders = snapshot.Folders.ToArray();
         Original = folders.Select(folder => folder.Folder).ToArray();
         displays = areas.ToArray();
     }
 
-    public void BeginDrag(int screenX, int screenY) => anchor = (screenX, screenY);
+    public void BeginDrag(int screenX, int screenY) { if (!Closed) anchor = (screenX, screenY); }
     public void EndDrag() => anchor = null;
+    public void Cancel() { Closed = true; anchor = null; }
 
     public bool DragTo(int screenX, int screenY)
     {
-        if (anchor is not { } previous) return false;
+        if (Closed || anchor is not { } previous) return false;
         anchor = (screenX, screenY);
         Dragged = true;
         var current = folders.Single(folder => folder.Folder.Id == target).Folder;
-        var area = HeaderLayout.Available(current, displays, []);
-        if (area == null) return false;
-        var width = HeaderLayout.Width(current, area);
-        var height = HeaderLayout.Height(current, area);
-        var bounds = FolderGeometry.For(current, area.Scale);
-        var offsetX = current.X - bounds.X;
-        var offsetY = current.Y - bounds.Y;
-        // 拖动只受工作区限制；Folder 间隙在释放时统一计算。
-        var dx = (double)screenX - previous.X;
-        var dy = (double)screenY - previous.Y;
-        var point = displays.Length == 1
-            ? (X: (int)Math.Clamp(current.X + dx, area.X + offsetX, (long)area.X + area.Width - width + offsetX),
-                Y: (int)Math.Clamp(current.Y + dy, area.Y + offsetY, (long)area.Y + area.Height - height + offsetY))
-            : SweepDisplays(current, dx, dy);
-        return Replace(current with { X = point.X, Y = point.Y }, []);
+        DropDisplay = displays.FirstOrDefault(d => screenX >= d.X && screenY >= d.Y
+            && screenX < (long)d.X + d.Width && screenY < (long)d.Y + d.Height);
+        var changed = current with { X = (int)Math.Clamp((long)current.X + screenX - previous.X, int.MinValue, int.MaxValue),
+            Y = (int)Math.Clamp((long)current.Y + screenY - previous.Y, int.MinValue, int.MaxValue) };
+        PlacementValid = DropDisplay != null && HeaderLayout.Fits(changed, DropDisplay, [DropDisplay], HeaderLayout.Occupied(folders, target, displays));
+        var index = Array.FindIndex(folders, f => f.Folder.Id == target);
+        folders[index] = folders[index] with { Folder = changed, DisplayScale = DropDisplay?.Scale ?? folders[index].DisplayScale };
+        return changed != current;
     }
 
-    private (int X, int Y) SweepDisplays(FolderRecord current, double dx, double dy)
-    {
-        // 多屏路径逐物理像素核对真实工作区并重新选择 DPI；不能跳过屏幕空洞。
-        // 超大输入限制在整个桌面跨度，防止无效位移拖慢鼠标处理。
-        var span = Math.Max(displays.Max(d => (long)d.X + d.Width) - displays.Min(d => d.X),
-            displays.Max(d => (long)d.Y + d.Height) - displays.Min(d => d.Y));
-        var distance = Math.Max(Math.Abs(dx), Math.Abs(dy));
-        if (distance > span * 2) { dx *= span * 2 / distance; dy *= span * 2 / distance; }
-        var steps = (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)));
-        var x = current.X;
-        var y = current.Y;
-        bool stopX = false, stopY = false;
-        for (var step = 1; step <= steps; step++)
-        {
-            var nextX = x + (stopX ? 0 : (int)Math.Round(dx * step / steps) - (int)Math.Round(dx * (step - 1) / steps));
-            var nextY = y + (stopY ? 0 : (int)Math.Round(dy * step / steps) - (int)Math.Round(dy * (step - 1) / steps));
-            var candidate = current with { X = nextX, Y = nextY };
-            if (HeaderLayout.Available(candidate, displays, []) != null) { x = nextX; y = nextY; continue; }
-            // 接触后保持切向位移；锚点始终由 DragTo 更新，下一次反向立即响应。
-            var horizontal = candidate with { Y = y };
-            var vertical = candidate with { X = x };
-            if (nextX != x && HeaderLayout.Available(horizontal, displays, []) != null) { x = nextX; stopY = true; }
-            else if (nextY != y && HeaderLayout.Available(vertical, displays, []) != null) { y = nextY; stopX = true; }
-            else { stopX = true; stopY = true; }
-            if (stopX && stopY) break;
-        }
-        return (x, y);
-    }
-
+    // 兼容业务调用的展示部分远端角；真实外框输入显式传入命中的边。
     public bool ResizeBy(double widthDelta, double heightDelta)
     {
-        if (!double.IsFinite(widthDelta) || !double.IsFinite(heightDelta)) return false;
-        var current = folders.Single(folder => folder.Folder.Id == target).Folder;
-        var changed = current with
-        {
-            HeaderWidth = Math.Clamp(current.HeaderWidth + widthDelta, 240, 760),
-            HeaderHeight = current.Expanded ? current.HeaderHeight : Math.Clamp(current.HeaderHeight + heightDelta, 42, 82),
-            BodyHeight = current.Expanded ? Math.Clamp(current.BodyHeight + heightDelta, 160, 720) : current.BodyHeight
-        };
-        if (FolderGeometry.Side(current))
-            changed = current with { HeaderWidth = current.Expanded ? Math.Clamp(current.HeaderWidth + widthDelta, 240, 760) : current.HeaderWidth,
-                SideHeaderWidth = current.Expanded ? current.SideHeaderWidth : Math.Clamp(current.SideHeaderWidth + widthDelta, 64, 360),
-                BodyHeight = Math.Clamp(current.BodyHeight + heightDelta, 160, 720) };
-        return Resize(changed);
+        var current = folders.Single(f => f.Folder.Id == target).Folder;
+        var left = current.Expanded && current.HeaderPosition == HeaderPosition.Right;
+        var top = current.Expanded && current.HeaderPosition == HeaderPosition.Bottom;
+        return ResizeEdgesBy((left ? ResizeEdges.Left : ResizeEdges.Right) | (top ? ResizeEdges.Top : ResizeEdges.Bottom),
+            left ? -widthDelta : widthDelta, top ? -heightDelta : heightDelta);
     }
 
-    public bool ResizeHeaderBy(double heightDelta)
+    public bool ResizeEdgesBy(ResizeEdges edges, double horizontal, double vertical)
     {
-        if (!double.IsFinite(heightDelta)) return false;
-        var current = folders.Single(folder => folder.Folder.Id == target).Folder;
-        var changed = FolderGeometry.Side(current)
-            ? current with { SideHeaderWidth = Math.Clamp(current.SideHeaderWidth + heightDelta, 64, 360) }
-            : current with { HeaderHeight = Math.Clamp(current.HeaderHeight + heightDelta, 42, 82) };
-        // 下／右头部固定外缘，移动头部原点，让内侧分隔线跟随鼠标而非向反方向生长。
+        if (Closed || !double.IsFinite(horizontal) || !double.IsFinite(vertical) || edges == ResizeEdges.None
+            || (edges & (ResizeEdges.Left | ResizeEdges.Right)) == (ResizeEdges.Left | ResizeEdges.Right)
+            || (edges & (ResizeEdges.Top | ResizeEdges.Bottom)) == (ResizeEdges.Top | ResizeEdges.Bottom)) return false;
+        var current = folders.Single(f => f.Folder.Id == target).Folder;
         var area = HeaderLayout.DisplayFor(current, displays);
         if (area == null) return false;
-        var before = FolderGeometry.For(current, area.Scale);
-        var after = FolderGeometry.For(changed, area.Scale);
-        if (current.HeaderPosition == HeaderPosition.Bottom)
-            changed = changed with { Y = current.Y + before.Y + before.Height - after.Y - after.Height };
-        if (current.HeaderPosition == HeaderPosition.Right)
-            changed = changed with { X = current.X + before.X + before.Width - after.X - after.Width };
-        return Resize(changed);
+        var occupied = HeaderLayout.Occupied(folders, target, displays);
+        var dx = (edges & (ResizeEdges.Left | ResizeEdges.Right)) == 0 ? 0
+            : (int)Math.Round(Math.Clamp(horizontal * area.Scale, -area.Width * 2.0, area.Width * 2.0));
+        var dy = (edges & (ResizeEdges.Top | ResizeEdges.Bottom)) == 0 ? 0
+            : (int)Math.Round(Math.Clamp(vertical * area.Scale, -area.Height * 2.0, area.Height * 2.0));
+        var steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        bool stopX = false, stopY = false;
+        var original = current;
+        for (var step = 1; step <= steps; step++)
+        {
+            var x = stopX ? 0 : (int)Math.Round((double)dx * step / steps) - (int)Math.Round((double)dx * (step - 1) / steps);
+            var y = stopY ? 0 : (int)Math.Round((double)dy * step / steps) - (int)Math.Round((double)dy * (step - 1) / steps);
+            // 逐物理像素扫过路径，不允许大步输入越过障碍。每轴只保留本次输入的首次阻挡。
+            if (x != 0)
+            {
+                var next = ResizeAxis(current, edges, x, 0, area.Scale);
+                if (ValidSize(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
+                else stopX = true;
+            }
+            if (y != 0)
+            {
+                var next = ResizeAxis(current, edges, 0, y, area.Scale);
+                if (ValidSize(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
+                else stopY = true;
+            }
+            if (stopX && stopY) break;
+        }
+        return current != original && Replace(current, occupied);
     }
 
-    private bool Resize(FolderRecord changed)
+    private static FolderRecord ResizeAxis(FolderRecord current, ResizeEdges edges, int dx, int dy, double scale)
     {
-        var occupied = HeaderLayout.Occupied(folders, target, displays);
-        // 尺寸受阻时保留最后有效几何；最近空位仅由位置拖动的提交路径处理。
-        return Replace(changed, occupied);
+        var bounds = FolderGeometry.For(current, scale);
+        var left = (edges & ResizeEdges.Left) != 0;
+        var top = (edges & ResizeEdges.Top) != 0;
+        var x = bounds.X + (left ? dx : 0);
+        var y = bounds.Y + (top ? dy : 0);
+        var width = bounds.Width + (left ? -dx : dx);
+        var height = bounds.Height + (top ? -dy : dy);
+        var changed = current;
+        if (FolderGeometry.Side(current))
+        {
+            if (dx != 0) changed = current.Expanded
+                ? changed with { HeaderWidth = (width - FolderGeometry.Pixels(current.SideHeaderWidth, scale)) / scale }
+                : changed with { SideHeaderWidth = width / scale };
+            if (dy != 0) changed = changed with { BodyHeight = height / scale };
+        }
+        else
+        {
+            if (dx != 0) changed = changed with { HeaderWidth = width / scale };
+            if (dy != 0) changed = current.Expanded
+                ? changed with { BodyHeight = (height - FolderGeometry.Pixels(current.HeaderHeight, scale)) / scale }
+                : changed with { HeaderHeight = height / scale };
+        }
+        return changed with
+        {
+            X = x + (current.Expanded && current.HeaderPosition == HeaderPosition.Right ? FolderGeometry.Pixels(changed.HeaderWidth, scale) : 0),
+            Y = y + (current.Expanded && current.HeaderPosition == HeaderPosition.Bottom ? FolderGeometry.Pixels(changed.BodyHeight, scale) : 0)
+        };
+    }
+
+    private static bool ValidSize(FolderRecord folder) => folder.HeaderWidth >= 240 && folder.BodyHeight >= 160
+        && folder.HeaderHeight is >= 42 and <= 82 && folder.SideHeaderWidth is >= 64 and <= 360;
+
+    public bool ResizeHeaderBy(double delta)
+    {
+        if (Closed || !double.IsFinite(delta)) return false;
+        var current = folders.Single(folder => folder.Folder.Id == target).Folder;
+        if (!current.Expanded) return false;
+        var area = HeaderLayout.DisplayFor(current, displays);
+        if (area == null) return false;
+        var scale = area.Scale;
+        var side = FolderGeometry.Side(current);
+        var bounds = FolderGeometry.For(current, scale);
+        var old = side ? current.SideHeaderWidth : current.HeaderHeight;
+        var maximum = Math.Min(side ? 360 : 82, (side ? bounds.Width : bounds.Height) / scale - (side ? 240 : 160));
+        var thickness = Math.Clamp(old + delta, side ? 64 : 42, maximum);
+        // 在像素边界分配，避免两个独立取整的区域相加后导致外框漂移。
+        var pixels = FolderGeometry.Pixels(thickness, scale);
+        var changed = side ? current with { SideHeaderWidth = pixels / scale, HeaderWidth = (bounds.Width - pixels) / scale }
+            : current with { HeaderHeight = pixels / scale, BodyHeight = (bounds.Height - pixels) / scale };
+        changed = changed with
+        {
+            X = bounds.X + (current.HeaderPosition == HeaderPosition.Right ? FolderGeometry.Pixels(changed.HeaderWidth, scale) : 0),
+            Y = bounds.Y + (current.HeaderPosition == HeaderPosition.Bottom ? FolderGeometry.Pixels(changed.BodyHeight, scale) : 0)
+        };
+        return ValidSize(changed) && Replace(changed, HeaderLayout.Occupied(folders, target, displays));
     }
 
     private bool Replace(FolderRecord changed, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)
     {
         var area = HeaderLayout.Available(changed, displays, occupied);
         if (area == null) return false;
+        var original = Original.Single(f => f.Id == target);
+        var before = FolderGeometry.For(original, area.Scale);
+        var after = FolderGeometry.For(changed, area.Scale);
+        var thicknessUnchanged = FolderGeometry.Side(original)
+            ? FolderGeometry.Pixels(original.SideHeaderWidth, area.Scale) == FolderGeometry.Pixels(changed.SideHeaderWidth, area.Scale)
+            : FolderGeometry.Pixels(original.HeaderHeight, area.Scale) == FolderGeometry.Pixels(changed.HeaderHeight, area.Scale);
+        if (before.X == after.X && before.Y == after.Y && before.Width == after.Width && before.Height == after.Height
+            && thicknessUnchanged) changed = original;
         var index = Array.FindIndex(folders, folder => folder.Folder.Id == target);
         if (folders[index].Folder == changed) return false;
         folders = folders.Select(folder => folder.Folder.Id == target ? folder with { Folder = changed, DisplayScale = area.Scale } : folder).ToArray();

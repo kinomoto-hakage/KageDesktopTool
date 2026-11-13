@@ -1,9 +1,9 @@
 # 03: 实现零间距、八向缩放与布局恢复
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: Codex（2026-11-13）
 Created: 2026-10-24
 
 **What to build:** Folder 可零间距紧贴、合法移动和原位展开，四边四角及厚度分隔线按固定边工作，取消、保存失败及显示变化可恢复。
@@ -49,5 +49,7 @@ Created: 2026-10-24
 - [Windows 验证与交接](../../../docs/retro/windows-verification.md)
 
 ## Comments
+
+2026-11-13 用户指定实施本票。前置 02 已 resolved，起始提交 `7198173`，当前集成分支工作区干净。按规格已确认的 `IDesktopWorkspace` 与真实 Windows 两层边界实施；保留既有失败证据，真实输入、Shell、完整 CI 串行。审查固定点为起始提交。
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。

@@ -7,6 +7,8 @@ public enum Outcome { Success, Conflict, Skipped, Cancelled, Failed, RecoveryReq
 public enum FolderDeleteChoice { KeepContents, Recycle, Cancel }
 public enum ContentSortKey { Name, Modified, Size, Custom }
 public enum ContentIconSize { Small = 16, Medium = 32, Large = 48, ExtraLarge = 96 }
+[Flags]
+public enum ResizeEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
 public enum HeaderPosition { Top, Bottom, Left, Right }
 public enum NameOrientation { Horizontal, Vertical }
 public sealed record ContentOrderItem(string Name, string? Identity = null);

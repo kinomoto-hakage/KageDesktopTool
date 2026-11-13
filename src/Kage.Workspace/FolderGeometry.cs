@@ -14,5 +14,5 @@ public sealed record FolderGeometry(int X, int Y, int Width, int Height, double 
             Pixels(width, scale), Pixels(height, scale), width, height);
     }
 
-    private static int Pixels(double value, double scale) => (int)Math.Ceiling(value * scale);
+    internal static int Pixels(double value, double scale) => (int)Math.Ceiling(value * scale - 1e-9);
 }

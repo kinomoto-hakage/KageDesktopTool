@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -24,7 +25,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal FolderContents Contents { get; }
     internal Grid HeaderInput => header;
     internal Thumb HeaderDivider { get; }
-    internal Thumb ResizeGrip { get; }
+    internal Thumb ResizeGrip => resizeEdges[Record.Expanded && Record.HeaderPosition == HeaderPosition.Right
+        ? ResizeEdges.Left | ResizeEdges.Bottom : Record.Expanded && Record.HeaderPosition == HeaderPosition.Bottom
+        ? ResizeEdges.Right | ResizeEdges.Top : ResizeEdges.Right | ResizeEdges.Bottom];
+    internal IReadOnlyDictionary<ResizeEdges, Thumb> ResizeHandles => resizeEdges;
+    private readonly Dictionary<ResizeEdges, Thumb> resizeEdges = new();
+    private Border placementWarning = null!;
+    private ResizeEdges resizingEdges;
     internal FolderRecord Record { get; private set; }
     internal bool FrostedVisible => NativeHost.FrostedAttached;
     internal bool OwnsInputWindow(IntPtr window) => NativeHost.OwnsInputWindow(window);
@@ -54,6 +61,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private double nativeScrollOffset;
     private Point nativeScrollPoint;
     private bool nativeNameHover;
+    private bool releasingInput;
 
     internal FolderHeader(FolderSnapshot folder)
     {
@@ -121,20 +129,12 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             DragHeaderTo(PointToScreen(e.GetPosition(this)));
         };
         header.MouseLeftButtonUp += async (_, _) => await EndInteractionAsync();
-        header.LostMouseCapture += async (_, e) => { if (e.OriginalSource == header) await EndInteractionAsync(); };
+        header.LostMouseCapture += (_, e) => { if (e.OriginalSource == header && interaction != null) runtime.CancelLayoutPreview(); };
         layout.Children.Add(header);
         Contents = new FolderContents(FolderId);
         FileDrag.Receive(this);
         Grid.SetRow(Contents, 1);
         layout.Children.Add(Contents);
-        var grip = new Thumb { Width = 14, Height = 14, Cursor = Cursors.SizeNWSE, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 3, 3), Opacity = .6 };
-        ResizeGrip = grip;
-        var factory = new FrameworkElementFactory(typeof(TextBlock));
-        factory.SetValue(TextBlock.TextProperty, "◢");
-        factory.SetValue(TextBlock.ForegroundProperty, Brushes.White);
-        grip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = factory };
-        Grid.SetRowSpan(grip, 2);
-        layout.Children.Add(grip);
         HeaderDivider = new Thumb { Height = 8, Cursor = Cursors.SizeNS, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(8, 0, 8, -4), ToolTip = "拖动调整头部高度" };
         var divider = new FrameworkElementFactory(typeof(Border));
@@ -146,12 +146,36 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         divider.AppendChild(line);
         HeaderDivider.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = divider };
         layout.Children.Add(HeaderDivider);
-        ConfigureResize(grip, false);
+
         ConfigureResize(HeaderDivider, true);
         // 装饰描边叠在几何上，避免下／右头部的锚点受边框占用尺寸影响。
         var surfaceLayout = new Grid(); surfaceLayout.Children.Add(layout);
         surfaceLayout.Children.Add(new Border { CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius), BorderThickness = new Thickness(1),
             BorderBrush = FolderVisualStyle.Outline, IsHitTestVisible = false });
+        placementWarning = new Border { BorderBrush = Brushes.OrangeRed, BorderThickness = new Thickness(2), IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed };
+        surfaceLayout.Children.Add(placementWarning);
+        foreach (var edges in new[] { ResizeEdges.Left, ResizeEdges.Top, ResizeEdges.Right, ResizeEdges.Bottom,
+            ResizeEdges.Left | ResizeEdges.Top, ResizeEdges.Right | ResizeEdges.Top,
+            ResizeEdges.Left | ResizeEdges.Bottom, ResizeEdges.Right | ResizeEdges.Bottom })
+        {
+            var horizontal = (edges & (ResizeEdges.Left | ResizeEdges.Right)) != 0;
+            var vertical = (edges & (ResizeEdges.Top | ResizeEdges.Bottom)) != 0;
+            var corner = horizontal && vertical;
+            var handle = new Thumb { Width = horizontal ? corner ? 12 : 6 : double.NaN,
+                Height = vertical ? corner ? 12 : 6 : double.NaN,
+                HorizontalAlignment = horizontal ? (edges & ResizeEdges.Left) != 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right : HorizontalAlignment.Stretch,
+                VerticalAlignment = vertical ? (edges & ResizeEdges.Top) != 0 ? VerticalAlignment.Top : VerticalAlignment.Bottom : VerticalAlignment.Stretch,
+                Margin = corner ? new Thickness(0) : horizontal ? new Thickness(0, 12, 0, 12) : new Thickness(12, 0, 12, 0),
+                Cursor = corner ? edges is (ResizeEdges.Left | ResizeEdges.Top) or (ResizeEdges.Right | ResizeEdges.Bottom)
+                    ? Cursors.SizeNWSE : Cursors.SizeNESW : horizontal ? Cursors.SizeWE : Cursors.SizeNS,
+                Tag = edges };
+            var transparent = new FrameworkElementFactory(typeof(Border));
+            transparent.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            handle.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = transparent };
+            resizeEdges.Add(edges, handle); surfaceLayout.Children.Add(handle);
+            ConfigureResize(handle, false);
+        }
         Surface.Child = surfaceLayout;
         viewportCanvas = new Canvas { ClipToBounds = true };
         viewportCanvas.Children.Add(Surface);
@@ -219,7 +243,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             closed = true;
             runtime.RetainForFinalization(NativeHost);
             Contents.Dispose();
-            await EndInteractionAsync();
+            runtime.CancelLayoutPreview();
+            await Task.CompletedTask;
         };
         Display = new FolderDisplay(runtime.Workspace, FolderId, () => runtime.CurrentAppearance,
             this, Dispatcher.VerifyAccess, () => runtime.CurrentLayoutForDisplay, () => DisplayCurrent);
@@ -251,7 +276,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
 
     internal async Task ToggleAsync()
     {
-        if (runtime.Interacting || runtime.ChangingFolder || runtime.Migrating) return;
+        runtime.CancelLayoutPreview();
+        if (runtime.ChangingFolder || runtime.Migrating) return;
         var result = await runtime.Workspace.ToggleFolderAsync(FolderId);
         runtime.Render();
         runtime.Complete("展开／折叠 Folder", result);
@@ -297,19 +323,21 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         thumb.DragStarted += (_, _) =>
         {
-            BeginResize();
+            BeginResize(thumb);
         };
         thumb.DragDelta += (_, _) =>
         {
             ResizeFromCursor(headerOnly);
         };
-        thumb.DragCompleted += async (_, _) => await EndInteractionAsync();
+        thumb.DragCompleted += async (_, e) =>
+        { if (e.Canceled) runtime.CancelLayoutPreview(); else await EndInteractionAsync(); };
     }
 
-    private void BeginResize()
+    private void BeginResize(Thumb thumb)
     {
         if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         interaction = runtime.BeginInteraction(FolderId);
+        resizingEdges = thumb.Tag is ResizeEdges edges ? edges : ResizeEdges.None;
         WindowsDesktop.GetCursorPos(out var cursor);
         resizePoint = new Point(cursor.X, cursor.Y);
     }
@@ -324,8 +352,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             var dy = (cursor.Y - previous.Y) / displayScale;
             if (headerOnly) interaction.ResizeHeaderBy(Record.HeaderPosition switch
             { HeaderPosition.Top => dy, HeaderPosition.Bottom => -dy, HeaderPosition.Left => dx, _ => -dx });
-            else interaction.ResizeBy(Record.Expanded && Record.HeaderPosition == HeaderPosition.Right ? -dx : dx,
-                Record.Expanded && Record.HeaderPosition == HeaderPosition.Bottom ? -dy : dy);
+            else interaction.ResizeEdgesBy(resizingEdges, dx, dy);
             runtime.Preview(interaction);
     }
 
@@ -337,6 +364,14 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         WindowsDesktop.GetCursorPos(out var cursor);
         var screen = new Point(cursor.X, cursor.Y);
         var hit = InputHitTest(PointFromScreen(screen)) as DependencyObject;
+        if (message == 0x200)
+        {
+            var cursorThumb = nativeThumb ?? FindParent<Thumb>(hit);
+            var direction = cursorThumb?.Cursor;
+            var id = direction == Cursors.SizeNWSE ? 32642 : direction == Cursors.SizeNESW ? 32643
+                : direction == Cursors.SizeWE ? 32644 : direction == Cursors.SizeNS ? 32645 : 32512;
+            SetNativeCursor(LoadNativeCursor(IntPtr.Zero, new IntPtr(id)));
+        }
         if (message is 0x201 or 0x203)
         {
             nativeThumb = FindParent<Thumb>(hit);
@@ -349,7 +384,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             }
             if (nativeThumb != null)
             {
-                runtime.Selection.Clear(); BeginResize();
+                runtime.Selection.Clear(); BeginResize(nativeThumb);
                 if (interaction != null) NativeCapture(Handle); else nativeThumb = null;
                 return;
             }
@@ -429,6 +464,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
 
     internal void BackdropCaptureLost()
     {
+        if (releasingInput) return;
         var resizing = nativeThumb != null || nativeHeaderDrag;
         nativeThumb = null; nativeHeaderDrag = false; nativeButton = null; nativeRightItem = false;
         // DestroyWindow／ReleaseCapture 会同步重入 WindowProc。先清理原生状态，
@@ -468,7 +504,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         }
         // 材质和前景共同呈现后，真实捕获也可能属于 WPF HWND。只观察系统
         // 捕获通知，不合成输入，也不释放已转移给其他窗口的捕获。
-        if (message == 0x1F || message == 0x215 && !OwnsInputWindow(lp))
+        if (!releasingInput && (message == 0x1F || message == 0x215 && !OwnsInputWindow(lp)))
         {
             if (nativeThumb != null || nativeHeaderDrag) BackdropCaptureLost();
             else QueueCaptureCompletion();
@@ -482,17 +518,22 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     private void QueueCaptureCompletion()
     {
         if (closed || interaction == null) return;
-        var completed = interaction;
+        var cancelled = interaction;
         interaction = null; resizePoint = null;
-        completed.EndDrag();
-        Dispatcher.BeginInvoke(async () =>
-        { if (runtime.OwnsInteraction(this, completed)) await runtime.CommitInteractionAsync(completed); });
+        cancelled.EndDrag();
+        Dispatcher.BeginInvoke(() =>
+        { if (runtime.OwnsInteraction(this, cancelled)) runtime.CancelLayoutPreview(); });
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "LoadCursorW")] private static extern IntPtr LoadNativeCursor(IntPtr instance, IntPtr cursor);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCursor")] private static extern IntPtr SetNativeCursor(IntPtr cursor);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCapture")] private static extern IntPtr NativeCapture(IntPtr hwnd);
     private void NativeRelease()
     {
-        if (NativeHost.OwnsInputWindow(CurrentCapture())) ReleaseNativeCapture();
+        if (!NativeHost.OwnsInputWindow(CurrentCapture())) return;
+        releasingInput = true;
+        try { ReleaseNativeCapture(); }
+        finally { releasingInput = false; }
     }
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetCapture")] private static extern IntPtr CurrentCapture();
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "ReleaseCapture")] private static extern bool ReleaseNativeCapture();
@@ -502,6 +543,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         if (closed) return;
         var folder = application.State;
         Surface.Apply(folder.Folder);
+        placementWarning.Visibility = runtime.CurrentLayoutForDisplay is { PlacementValid: false }
+            && interaction != null ? Visibility.Visible : Visibility.Collapsed;
         var refresh = application.Purpose switch
         {
             FolderDisplayPurpose.EnvironmentRetry => NativeFolderRefresh.Retry,
@@ -607,20 +650,10 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         foreach (var element in new FrameworkElement[] { header, HeaderDivider })
         { Grid.SetRow(element, side ? 0 : headIndex); Grid.SetColumn(element, side ? headIndex : 0); }
         Grid.SetRow(Contents, side ? 0 : 1 - headIndex); Grid.SetColumn(Contents, side ? 1 - headIndex : 0);
-        Grid.SetRow(ResizeGrip, 0); Grid.SetColumn(ResizeGrip, 0);
-        Grid.SetRowSpan(ResizeGrip, layout.RowDefinitions.Count); Grid.SetColumnSpan(ResizeGrip, layout.ColumnDefinitions.Count);
-        ResizeGrip.HorizontalAlignment = Record.Expanded && Record.HeaderPosition == HeaderPosition.Right ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        ResizeGrip.VerticalAlignment = Record.Expanded && Record.HeaderPosition == HeaderPosition.Bottom ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        ResizeGrip.Cursor = Record.Expanded && reverse ? Cursors.SizeNESW : Cursors.SizeNWSE;
         if (arrangedDirection == Record.HeaderPosition) return;
         arrangedDirection = Record.HeaderPosition;
-        var grip = new FrameworkElementFactory(typeof(TextBlock));
-        grip.SetValue(TextBlock.TextProperty, Record.HeaderPosition switch
-        { HeaderPosition.Bottom => "◥", HeaderPosition.Right => "◣", _ => "◢" });
-        grip.SetValue(TextBlock.ForegroundProperty, Brushes.White);
-        ResizeGrip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = grip };
         header.RowDefinitions.Clear(); header.ColumnDefinitions.Clear();
-        header.Margin = side ? new Thickness(8, 8, 8, 6) : new Thickness(13, 0, 8, 0);
+        header.Margin = side ? new Thickness(8, 12, 8, 12) : new Thickness(13, 6, 12, 6);
         if (side)
         {
             header.ColumnDefinitions.Add(new ColumnDefinition());
@@ -648,8 +681,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         HeaderDivider.ToolTip = side ? "拖动调整侧栏宽度" : "拖动调整头部高度";
         HeaderDivider.HorizontalAlignment = side ? reverse ? HorizontalAlignment.Left : HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         HeaderDivider.VerticalAlignment = side ? VerticalAlignment.Stretch : reverse ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        HeaderDivider.Margin = side ? reverse ? new Thickness(-4, 0, 0, 0) : new Thickness(0, 0, -4, 0)
-            : reverse ? new Thickness(0, -4, 0, 0) : new Thickness(0, 0, 0, -4);
+        HeaderDivider.Margin = side ? reverse ? new Thickness(-4, 12, 0, 12) : new Thickness(0, 12, -4, 12)
+            : reverse ? new Thickness(12, -4, 12, 0) : new Thickness(12, 0, 12, -4);
         var divider = new FrameworkElementFactory(typeof(Border)); divider.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var line = new FrameworkElementFactory(typeof(Border));
         line.SetValue(side ? Border.WidthProperty : Border.HeightProperty, 1.0);

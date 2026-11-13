@@ -195,9 +195,9 @@ internal static partial class ContentInputChecks
                     var delta = direction switch { HeaderPosition.Top => new Vector(0, 9 * scale), HeaderPosition.Bottom => new Vector(0, -9 * scale),
                         HeaderPosition.Left => new Vector(12 * scale, 0), _ => new Vector(-12 * scale, 0) };
                     await Resize(header.HeaderDivider, delta);
-                    Require(Saved().HeaderWidth == before.HeaderWidth && Saved().BodyHeight == before.BodyHeight
+                    Require(FolderGeometry.For(Saved(), scale) == FolderGeometry.For(before, scale)
                         && (FolderGeometry.Side(before) ? Saved().SideHeaderWidth > before.SideHeaderWidth : Saved().HeaderHeight > before.HeaderHeight),
-                        $"四向真实分隔线只调头部厚度：{direction}；之前={before}；之后={Saved()}"); Bounds();
+                        $"四向真实分隔线此消彼长并保持外框：{direction}；之前={before}；之后={Saved()}"); Bounds();
                     before = Saved(); var grip = Center(header.ResizeGrip); CheckHit(header, grip);
                     var corner = new Vector(direction == HeaderPosition.Right ? -12 * scale : 12 * scale,
                         direction == HeaderPosition.Bottom ? -10 * scale : 10 * scale);

@@ -38,6 +38,11 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("几何升级零间距单屏目标与跨缝预览", GeometryUpgradeChecks.TouchingAndSingleScreen),
+    ("几何升级首次接触反向与分隔线固定外框", GeometryUpgradeChecks.FirstContactAndDivider),
+    ("几何升级取消命令刷新与无变化保存", GeometryUpgradeChecks.CancelRefreshAndNoChange),
+    ("几何升级四向展开折叠八向物理固定边与去封顶", GeometryUpgradeChecks.EightEdgesAndLargeSize),
+    ("几何升级小数尺寸往返不保存", GeometryUpgradeChecks.FractionalReturnDoesNotSave),
     ("升级日志开发正式缺失身份与离线历史", ReleaseHistoryChecks.IdentityAndHistory),
     ("有效显示窗口代际与迟到请求", FolderDisplayChecks.WindowLifetime),
     ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
@@ -128,7 +133,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

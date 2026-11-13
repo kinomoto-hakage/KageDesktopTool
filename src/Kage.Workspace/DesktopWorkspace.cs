@@ -10,6 +10,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     private bool blocked = true;
     private bool backupRestore;
     private bool desktopAvailable;
+    private volatile LayoutInteraction? activeLayout;
     private readonly List<string> notices = [];
     private string? startupNotice;
     private volatile WorkspaceSnapshot snapshot = new(@"D:\KageFiles\", false, "d", [], true, []);
@@ -33,14 +34,18 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         return new(Outcome.Success, available ? "桌面展示已恢复。" : "桌面展示暂不可用；内容及配置保留，可从设置打开实际目录。");
     });
 
-    private async Task<OperationResult> Run(Func<OperationResult> operation)
+    private async Task<OperationResult> Run(Func<OperationResult> operation, bool preserveLayout = false)
     {
         await operations.WaitAsync().ConfigureAwait(false);
         try
         {
             return await Task.Run(() =>
             {
-                try { return operation(); }
+                try
+                {
+                    if (!preserveLayout) { activeLayout?.Cancel(); activeLayout = null; }
+                    return operation();
+                }
                 catch (Exception e) { return new OperationResult(Outcome.Failed, e.Message); }
             }).ConfigureAwait(false);
         }
@@ -280,6 +285,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
 
     public Task<OperationResult> RefreshAsync(IReadOnlyList<DisplayArea> areas) => Run(() =>
     {
+        if (!displays.SequenceEqual(areas)) { activeLayout?.Cancel(); activeLayout = null; }
         displays = areas.ToArray();
         string? failure = null;
         if (!blocked)
@@ -302,10 +308,10 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 catch (Exception e) { failure = $"内容顺序协调保存失败，原设置保留：{e.Message}"; }
             }
         }
-        PlaceAndPublish(!blocked);
+        if (activeLayout is { Closed: false }) Publish(); else PlaceAndPublish(!blocked);
         if (failure != null) return new(Outcome.Failed, failure);
         return new(blocked ? Outcome.RecoveryRequired : Outcome.Success, "显示状态已刷新。");
-    });
+    }, preserveLayout: true);
 
     private OperationResult Locked() => new(Outcome.RecoveryRequired, "工作区处于恢复状态，暂停修改。请检查说明并恢复备份或重启核对未完成操作。");
 
@@ -332,8 +338,9 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     public LayoutInteraction? BeginLayout(Guid id)
     {
         var current = snapshot;
-        return current.RecoveryRequired || current.RootMigration != null || !current.Folders.Any(folder => folder.Folder.Id == id && folder.Visible)
-            ? null : new(id, current, displays);
+        if (current.RecoveryRequired || current.RootMigration != null || !current.Folders.Any(folder => folder.Folder.Id == id && folder.Visible)) return null;
+        activeLayout?.Cancel();
+        return activeLayout = new(this, id, current, displays);
     }
 
     public Task<OperationResult> CommitLayoutAsync(LayoutInteraction interaction)
@@ -342,14 +349,24 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         var proposed = interaction.Folders.ToArray();
         return Run(() =>
         {
+            if (interaction.Owner != this || !ReferenceEquals(activeLayout, interaction) || interaction.Closed) return new(Outcome.Cancelled, "布局会话已结束，已保留正式布局。");
+            interaction.Cancel();
+            activeLayout = null;
             if (blocked) return Locked();
             if (!displays.SequenceEqual(interaction.Displays)) return new(Outcome.Failed, "显示环境已变化，本次输入未覆盖新布局；请重试。");
-            if (!state.Folders.SequenceEqual(interaction.Original)) return new(Outcome.Failed, "布局已发生变化，本次输入未覆盖新布局；请重试。");
+            if (state.Folders.Length != interaction.Original.Length || state.Folders.Zip(interaction.Original).Any(pair =>
+                pair.First.Id != pair.Second.Id || !SameGeometry(pair.First, pair.Second)
+                || pair.First.HeaderPosition != pair.Second.HeaderPosition || pair.First.SideHeaderWidth != pair.Second.SideHeaderWidth))
+                return new(Outcome.Failed, "布局已发生变化，本次输入未覆盖新布局；请重试。");
+            var draft = proposed.Single(f => f.Folder.Id == interaction.Target).Folder;
+            if (SameGeometry(draft, state.Folders.Single(f => f.Id == interaction.Target))
+                && draft.SideHeaderWidth == state.Folders.Single(f => f.Id == interaction.Target).SideHeaderWidth)
+                return new(Outcome.Success, "布局未改变。");
             if (interaction.Dragged)
             {
                 var target = proposed.Single(folder => folder.Folder.Id == interaction.Target);
                 var others = HeaderLayout.Occupied(proposed, interaction.Target, displays);
-                var placed = NearestPlacement.Find(target.Folder, displays, others);
+                var placed = interaction.DropDisplay is { } screen ? NearestPlacement.OnScreen(target.Folder, screen, others) : null;
                 if (placed == null) return new(Outcome.Failed, "桌面工作区没有可容纳位置，已恢复原布局。");
                 proposed = proposed.Select(folder => folder.Folder.Id == interaction.Target ? folder with { Folder = placed } : folder).ToArray();
             }
@@ -360,12 +377,15 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 if (area == null) return new(Outcome.Failed, "当前显示区域无法容纳本次布局，已保留原布局。");
                 occupied.Add((folder.Folder, area));
             }
-            var next = state with { Folders = proposed.Select(folder => folder.Folder).ToArray() };
+            var final = proposed.Single(f => f.Folder.Id == interaction.Target).Folder;
+            var next = state with { Folders = state.Folders.Select(f => f.Id != interaction.Target ? f : f with
+            { X = final.X, Y = final.Y, HeaderWidth = final.HeaderWidth, HeaderHeight = final.HeaderHeight,
+                BodyHeight = final.BodyHeight, SideHeaderWidth = final.SideHeaderWidth }).ToArray() };
             if (!next.Folders.SequenceEqual(state.Folders)) store.Save(next);
             state = next;
             Publish();
             return new(Outcome.Success, "位置和尺寸已保存。");
-        });
+        }, preserveLayout: true);
     }
 
     public Task<OperationResult> SetViewAsync(Guid id, bool grid) => Run(() =>

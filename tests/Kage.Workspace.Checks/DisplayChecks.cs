@@ -36,17 +36,17 @@ internal static class DisplayChecks
         var edit = workspace.BeginLayout(folder.Id)!;
         edit.BeginDrag(0, 0);
         edit.DragTo(1200, 0);
-        Check(edit.Folders.Single().Folder.X == -300, "大步输入不能穿过显示器之间的空洞");
+        Check(edit.Folders.Single().Folder.X == 800, "移动预览可以穿过屏幕空洞");
         edit.DragTo(1199, 10);
-        Check(edit.Folders.Single().Folder is { X: -301, Y: 110 }, "空洞边缘反向和沿边滑动");
+        Check(edit.Folders.Single().Folder is { X: 799, Y: 110 }, "空洞边缘反向和沿边滑动");
         await workspace.InitializeAsync([new(-1000, 0, 1000, 800), new(0, 200, 1200, 600)]);
         edit = workspace.BeginLayout(folder.Id)!;
         edit.BeginDrag(0, 0);
         edit.DragTo(500, 0);
-        Check(edit.Folders.Single().Folder.X == -300, "错位工作区不能让内容伸入接缝上方空洞");
+        Check(edit.Folders.Single().Folder.X == 100 && !edit.PlacementValid, "错位工作区允许非法预览并明确警示");
         edit.DragTo(500, 150);
         edit.DragTo(1000, 150);
-        Check(edit.Folders.Single().Folder is { X: 200, Y: 250 }, "沿边到连续工作区后可以进入相邻屏幕");
+        Check(edit.Folders.Single().Folder is { X: 600, Y: 250 }, "沿边到连续工作区后可以进入相邻屏幕");
     }
 
     internal static async Task MixedDpi()
@@ -64,11 +64,13 @@ internal static class DisplayChecks
         var moved = edit.Folders.Single();
         Check(moved.Folder.X == 300 && moved.DisplayScale == 1.5 && moved.Folder.HeaderWidth == 300 && moved.Folder.BodyHeight == 260,
             "目标屏物理边界改用 150% 而保存的 DIP 尺寸不变");
+        Check((await workspace.CommitLayoutAsync(edit)).Succeeded, "先提交移动手势");
+        edit = workspace.BeginLayout(folder.Id)!;
         Check(edit.ResizeBy(100, 40), "高 DPI 屏可调整共享宽度和内容高度");
-        edit.DragTo(5000, 0);
-        Check(edit.Folders.Single().Folder.X == 1000, "150% 下 400 DIP 宽度在右边界占 600 像素");
-        edit.DragTo(4999, 0);
-        Check(edit.Folders.Single().Folder.X == 999, "高 DPI 边界反向保持一物理像素");
+        Check((await workspace.CommitLayoutAsync(edit)).Succeeded, "尺寸手势独立提交");
+        edit = workspace.BeginLayout(folder.Id)!;
+        edit.BeginDrag(400, 100); edit.DragTo(1599, 100);
+        Check(!edit.PlacementValid, "越界移动预览保留并警示");
         await workspace.CommitLayoutAsync(edit);
         await workspace.RefreshAsync([new(0, 0, 1600, 1200, 2)]);
         var refreshed = workspace.Snapshot.Folders.Single();
@@ -149,7 +151,7 @@ internal static class DisplayChecks
         {
             var a = recovered[i].Folder;
             var b = recovered[j].Folder;
-            Check(a.X + 387 <= b.X || b.X + 387 <= a.X || a.Y + 397 <= b.Y || b.Y + 397 <= a.Y, "125% 恢复位置保持物理间距且不重叠");
+            Check(a.X + 375 <= b.X || b.X + 375 <= a.X || a.Y + 385 <= b.Y || b.Y + 385 <= a.Y, "125% 恢复位置允许零间距且不重叠");
         }
         await workspace.RefreshAsync([new(0, 0, 320, 340)]);
         Check(workspace.Snapshot.Folders.Count(f => f.Visible) == 1
@@ -183,7 +185,7 @@ internal static class DisplayChecks
     internal static async Task MixedDpiBothDirections()
     {
         using var fixture = new Fixture();
-        var folder = new FolderRecord(Guid.NewGuid(), "反向混合 DPI", -500, 100);
+        var folder = new FolderRecord(Guid.NewGuid(), "反向混合 DPI", -700, 100);
         Directory.CreateDirectory(Path.Combine(fixture.Content, folder.Name));
         foreach (var (leftScale, rightScale) in new[] { (1.5, 1.0), (1.0, 1.5), (2.0, 1.25), (1.25, 2.0) })
         {
@@ -191,12 +193,12 @@ internal static class DisplayChecks
             IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
             await workspace.InitializeAsync([new(-1200, 0, 1200, 1000, leftScale), new(0, 0, 1600, 1000, rightScale)]);
             var edit = workspace.BeginLayout(folder.Id)!;
-            edit.BeginDrag(0, 0);
-            edit.DragTo(800, 0);
-            Check(edit.Folders.Single().Folder.X == 300 && edit.Folders.Single().DisplayScale == rightScale,
+            edit.BeginDrag(folder.X, folder.Y);
+            edit.DragTo(folder.X + 800, folder.Y);
+            Check(edit.Folders.Single().Folder.X == 100 && edit.Folders.Single().DisplayScale == rightScale,
                 $"{leftScale:P0} 到 {rightScale:P0} 可完整穿过连续接缝");
-            edit.DragTo(0, 0);
-            Check(edit.Folders.Single().Folder.X == -500 && edit.Folders.Single().DisplayScale == leftScale,
+            edit.DragTo(folder.X, folder.Y);
+            Check(edit.Folders.Single().Folder.X == -700 && edit.Folders.Single().DisplayScale == leftScale,
                 "同一次输入会话反向跨屏回到起点");
         }
         folder = folder with { X = 100, Y = -500 };
@@ -204,10 +206,10 @@ internal static class DisplayChecks
         IDesktopWorkspace vertical = new DesktopWorkspace(fixture.Store, new TestStartup());
         await vertical.InitializeAsync([new(0, -1000, 1200, 1000, 2), new(0, 0, 1200, 1000)]);
         var move = vertical.BeginLayout(folder.Id)!;
-        move.BeginDrag(0, 0);
-        move.DragTo(0, 800);
+        move.BeginDrag(folder.X, folder.Y);
+        move.DragTo(folder.X, folder.Y + 800);
         Check(move.Folders.Single().Folder.Y == 300 && move.Folders.Single().DisplayScale == 1, "上下相邻屏幕高到低 DPI 可跨屏");
-        move.DragTo(0, 0);
+        move.DragTo(folder.X, folder.Y);
         Check(move.Folders.Single().Folder.Y == -500 && move.Folders.Single().DisplayScale == 2, "上下跨屏立即反向恢复");
     }
 

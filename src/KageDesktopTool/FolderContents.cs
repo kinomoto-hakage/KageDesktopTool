@@ -36,7 +36,7 @@ internal sealed partial class FolderContents : DockPanel
     internal FolderContents(Guid id)
     {
         this.id = id;
-        Margin = new Thickness(10, 0, 10, 10);
+        Margin = new Thickness(12, 6, 12, 12);
         var toolbar = new DockPanel { Height = 38, Margin = new Thickness(3, 0, 0, 0) };
         view = FolderVisualStyle.Action("查看 ▾", "查看方式、图标尺寸和排序");
         view.VerticalAlignment = VerticalAlignment.Center;

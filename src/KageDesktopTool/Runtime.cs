@@ -107,12 +107,9 @@ internal sealed class Runtime : IDisposable
         layoutInput.Tick += (_, _) =>
         {
             // Explorer 子窗口不一定持有键盘焦点，Esc 仍须取消当前捕获会话。
-            if (activeInteraction != null && (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) != 0)
+            if (activeInteraction != null && (activeInteraction.Closed || (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) != 0))
             {
-                foreach (var header in Headers.Values) header.CancelInteraction();
-                activeInteraction = null;
-                layoutInput.Stop();
-                Render();
+                CancelLayoutPreview();
             }
         };
         Workspace = workspace;
@@ -220,9 +217,7 @@ internal sealed class Runtime : IDisposable
         if (Interacting)
         {
             if (!changed) return null;
-            foreach (var header in Headers.Values) header.CancelInteraction();
-            activeInteraction = null;
-            layoutInput.Stop();
+            CancelLayoutPreview();
         }
         refreshing = true;
         var hidden = Workspace.Snapshot.Folders.Count(f => !f.Visible);
@@ -275,6 +270,7 @@ internal sealed class Runtime : IDisposable
 
     internal void Render()
     {
+        if (activeInteraction is { Closed: true }) { CancelLayoutPreview(); return; }
         FinalizeNativeHosts();
         if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles) return;
         var snapshot = Workspace.Snapshot;
@@ -378,7 +374,8 @@ internal sealed class Runtime : IDisposable
 
     internal StyleDialog? CreateAppearance(Guid id)
     {
-        if (Exiting || Interacting || Moving || ChangingFolder) return null;
+        CancelLayoutPreview();
+        if (Exiting || Moving || ChangingFolder) return null;
         if (appearance != null) return appearance;
         var interaction = Workspace.BeginAppearance(id);
         if (interaction == null) { ReportStatus("工作区正在恢复或 Folder 不存在，暂不能修改外观。"); return null; }
@@ -415,6 +412,16 @@ internal sealed class Runtime : IDisposable
         settings.Show();
         if (settings.WindowState == WindowState.Minimized) settings.WindowState = WindowState.Normal;
         settings.Activate();
+    }
+
+    internal void CancelLayoutPreview()
+    {
+        if (activeInteraction == null) return;
+        var cancelled = activeInteraction;
+        activeInteraction = null; interactionOwner = null; layoutInput.Stop();
+        cancelled.Cancel();
+        foreach (var header in Headers.Values) header.CancelInteraction();
+        Render();
     }
 
     internal LayoutInteraction? BeginInteraction(Guid id)
@@ -480,6 +487,7 @@ internal sealed class Runtime : IDisposable
 
     internal async Task CreateAsync()
     {
+        CancelLayoutPreview();
         if (creating || exiting || disposed || ChangingFolder || Migrating) return;
         creating = true;
         try
@@ -537,9 +545,9 @@ internal sealed class Runtime : IDisposable
         if (ChangingFolder) { ReportStatus("请先完成或关闭 Folder 操作窗口再退出。"); folderAction?.Activate(); return; }
         if (Moving) { moveDialog?.Cancel(); ReportStatus("正在结束文件移动，请等待逐项结果后再退出。"); return; }
         if (exiting) return;
+        CancelLayoutPreview();
         exiting = true;
         refresh.Stop();
-        if (activeInteraction != null) await CommitInteractionAsync(activeInteraction);
         var result = await Workspace.RefreshAsync(WindowsDesktop.Displays());
         if (result.Outcome == Outcome.Failed) Complete("退出前保存", result);
         Dispose();
@@ -554,7 +562,8 @@ internal sealed class Runtime : IDisposable
 
     private async Task<OperationResult?> RunRootMigrationAsync(string? target)
     {
-        if (Exiting || Moving || ChangingFolder || Interacting || creating || appearance != null)
+        CancelLayoutPreview();
+        if (Exiting || Moving || ChangingFolder || creating || appearance != null)
         {
             ReportStatus("请先结束当前操作，再迁移或恢复存储根目录。");
             return null;
@@ -585,7 +594,8 @@ internal sealed class Runtime : IDisposable
 
     internal void ShowFolderAction(Guid id, bool rename)
     {
-        if (Exiting || Interacting || Moving || creating || appearance != null) return;
+        CancelLayoutPreview();
+        if (Exiting || Moving || creating || appearance != null) return;
         if (folderAction != null) { folderAction.Activate(); return; }
         var folder = Workspace.Snapshot.Folders.FirstOrDefault(item => item.Folder.Id == id);
         if (folder == null) return;

@@ -42,21 +42,22 @@ internal static class LayoutChecks
         fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [folder] });
         IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
         await workspace.InitializeAsync([new(0, 0, 1000, 800)]);
-        foreach (var (dx, dy, x, y) in new[] { (-2000, 0, 0, 100), (2000, 0, 700, 100), (0, -2000, 100, 0), (0, 2000, 100, 752) })
+        foreach (var (dx, dy) in new[] { (-2000, 0), (2000, 0), (0, -2000), (0, 2000) })
         {
             var edit = workspace.BeginLayout(folder.Id)!;
-            edit.BeginDrag(0, 0);
-            edit.DragTo(dx, dy);
-            Ensure(edit.Folders.Single().Folder.X == x && edit.Folders.Single().Folder.Y == y, "边界截断到屏幕四边");
-            edit.DragTo(dx * 2, dy * 2);
-            edit.DragTo(dx * 2 - Math.Sign(dx), dy * 2 - Math.Sign(dy));
-            Ensure(edit.Folders.Single().Folder.X == x - Math.Sign(dx) && edit.Folders.Single().Folder.Y == y - Math.Sign(dy), "受阻后立即反向一像素，无积累位移");
-            edit.DragTo(dx * 2 - Math.Sign(dx) + (dy == 0 ? 0 : 5), dy * 2 - Math.Sign(dy) + (dx == 0 ? 0 : 5));
-            Ensure(edit.Folders.Single().Folder.X == x - Math.Sign(dx) + (dy == 0 ? 0 : 5) && edit.Folders.Single().Folder.Y == y - Math.Sign(dy) + (dx == 0 ? 0 : 5), "贴边可沿边滑动");
+            edit.BeginDrag(folder.X, folder.Y);
+            edit.DragTo(folder.X + dx, folder.Y + dy);
+            Ensure(edit.Folders.Single().Folder.X == folder.X + dx && edit.Folders.Single().Folder.Y == folder.Y + dy
+                && !edit.PlacementValid, "四边越界保留自由预览并警示");
+            edit.DragTo(folder.X + dx - Math.Sign(dx), folder.Y + dy - Math.Sign(dy));
+            Ensure(edit.Folders.Single().Folder.X == folder.X + dx - Math.Sign(dx)
+                && edit.Folders.Single().Folder.Y == folder.Y + dy - Math.Sign(dy), "自由预览反向一像素立即响应");
             edit.EndDrag();
             var final = edit.Folders.Single().Folder;
             edit.DragTo(999, 999);
             Ensure(edit.Folders.Single().Folder == final, "结束拖动后忽略输入");
+            Ensure(!(await workspace.CommitLayoutAsync(edit)).Succeeded && workspace.Snapshot.Folders.Single().Folder == folder,
+                "鼠标在屏幕外松手回退完整布局");
         }
     }
 
@@ -82,20 +83,21 @@ internal static class LayoutChecks
             IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
             await workspace.InitializeAsync([new(0, 0, 1800, 1200)]);
             var edit = workspace.BeginLayout(moving.Id)!;
-            edit.BeginDrag(0, 0);
-            edit.DragTo(dx, dy);
+            edit.BeginDrag(mx, my);
+            edit.DragTo(mx + dx, my + dy);
             var actual = edit.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
-            Ensure(actual.X == expectedX && actual.Y == expectedY, "大步输入穿越其他 Folder 并停在屏幕边界");
-            edit.DragTo(dx * 2, dy * 2);
-            edit.DragTo(dx * 2 - Math.Sign(dx), dy * 2 - Math.Sign(dy));
+            Ensure(actual.X == mx + dx && actual.Y == my + dy, "大步预览穿越其他 Folder 和工作区边界");
+            edit.DragTo(mx + dx * 2, my + dy * 2);
+            edit.DragTo(mx + dx * 2 - Math.Sign(dx), my + dy * 2 - Math.Sign(dy));
             actual = edit.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
-            Ensure(actual.X == expectedX - Math.Sign(dx) && actual.Y == expectedY - Math.Sign(dy), "屏幕边界立即反向一像素");
-            edit.DragTo(dx * 2 - Math.Sign(dx) + (dy == 0 ? 0 : 5), dy * 2 - Math.Sign(dy) + (dx == 0 ? 0 : 5));
+            Ensure(actual.X == mx + dx * 2 - Math.Sign(dx) && actual.Y == my + dy * 2 - Math.Sign(dy), "屏幕边界立即反向一像素");
+            edit.DragTo(mx + dx * 2 - Math.Sign(dx) + (dy == 0 ? 0 : 5), my + dy * 2 - Math.Sign(dy) + (dx == 0 ? 0 : 5));
             actual = edit.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
-            Ensure(actual.X == expectedX - Math.Sign(dx) + (dy == 0 ? 0 : 5) && actual.Y == expectedY - Math.Sign(dy) + (dx == 0 ? 0 : 5), "屏幕边界沿边滑动");
+            Ensure(actual.X == mx + dx * 2 - Math.Sign(dx) + (dy == 0 ? 0 : 5) && actual.Y == my + dy * 2 - Math.Sign(dy) + (dx == 0 ? 0 : 5), "屏幕边界沿边滑动");
             var saved = workspace.Snapshot.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
             Ensure(saved == moving, "鼠标轨迹未提交前不改变持久布局");
-            Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "输入结束保存位置");
+            edit.DragTo(expectedX, expectedY);
+            Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "回到目标屏合法落点后保存位置");
             var restart = new DesktopWorkspace(fixture.Store, new TestStartup());
             await restart.InitializeAsync([new(0, 0, 1800, 1200)]);
             Ensure(restart.Snapshot.Folders.Select(f => f.Folder).SequenceEqual(workspace.Snapshot.Folders.Select(f => f.Folder)), "重启恢复最终位置和展开状态");
@@ -114,8 +116,8 @@ internal static class LayoutChecks
         Ensure(resize.ResizeBy(60, 80), "展开时调整共享宽度和内容高度");
         var changed = resize.Folders.Single().Folder;
         Ensure(changed.X == 12 && changed.HeaderWidth == 460 && changed.HeaderHeight == 68 && changed.BodyHeight == 340, "尺寸含义正确且左侧不变");
-        Ensure(!resize.ResizeBy(300, 500) && resize.Folders.Single().Folder == changed,
-            "超出屏幕边界时保持最后有效尺寸及位置");
+        Ensure(resize.ResizeBy(300, 500) && resize.Folders.Single().Folder is { X: 12, Y: 20, HeaderWidth: 760, BodyHeight: 712 },
+            "大步缩放止于工作区首次接触且固定对角");
         changed = resize.Folders.Single().Folder;
         await resizing.CommitLayoutAsync(resize);
         await resizing.SetViewAsync(moving.Id, false);
