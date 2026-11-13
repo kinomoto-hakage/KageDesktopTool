@@ -299,7 +299,7 @@ internal static partial class ContentInputChecks
                 Require(!dialog.Interaction.Closed && Saved() == saved && dialog.Error.Text.Length > 0, "实际样式窗口保存失败保留可重试草稿");
                 await ApplyStyle();
                 // 将当前 Folder 移到顶部，越界方向预览必须保留当前草稿，不自动挪位。
-                var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0); layout.DragTo(0, 20 - Saved().Y);
+                var current = Saved(); var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(current.X, current.Y); layout.DragTo(current.X, 20);
                 Require((await workspace.CommitLayoutAsync(layout)).Succeeded, "顶部隔离锚点准备"); runtime.Render(); saved = Saved();
                 await OpenStyle();
                 await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog!, dialog!.PositionChoice)); StyleKey(0x24); StyleKey(0x28); StyleKey(0x0D); await Task.Delay(200);

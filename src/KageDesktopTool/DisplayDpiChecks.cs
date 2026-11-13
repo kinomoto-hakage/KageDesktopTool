@@ -111,8 +111,9 @@ internal static class DisplayDpiChecks
                 var previewRow = target.Contents.Items.Items[0];
                 var previewIcons = target.Contents.IconsLoaded;
                 var preview = runtime.BeginInteraction(target.FolderId)!;
-                preview.BeginDrag(0, 0);
-                preview.DragTo(actualArea.Width / 2, 0);
+                var previewOrigin = target.Record;
+                preview.BeginDrag(previewOrigin.X, previewOrigin.Y);
+                preview.DragTo(previewOrigin.X + actualArea.Width / 2, previewOrigin.Y);
                 runtime.Preview(preview);
                 Check(target.Record.X >= previewAreas[1].X, "注入轨迹进入不同 DPI 工作区");
                 Check(preview.Folders.Single(f => f.Folder.Id == target.FolderId).DisplayScale != sourceScale,

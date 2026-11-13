@@ -33,7 +33,7 @@ internal static class FrostedCaptureChecks
                 await workspace.SelectRootAsync(Path.Combine(fixture, "内容")); await workspace.CreateFolderAsync("真实捕获检查");
                 var id = workspace.Snapshot.Folders.Single().Folder.Id;
                 var move = workspace.BeginLayout(id)!; var original = workspace.Snapshot.Folders.Single().Folder;
-                move.BeginDrag(0, 0); move.DragTo(1000 - original.X, 220 - original.Y); move.EndDrag();
+                move.BeginDrag(original.X, original.Y); move.DragTo(1000, 220); move.EndDrag();
                 Require((await workspace.CommitLayoutAsync(move)).Succeeded, "隔离 Folder 放在空白区域");
                 var style = workspace.BeginAppearance(id)!; style.SetFrosted(true); style.SetOpacity(0);
                 Require((await workspace.ApplyAppearanceAsync(style)).Succeeded && (await workspace.ToggleFolderAsync(id)).Succeeded, "正式开启完全透明毛玻璃并展开");

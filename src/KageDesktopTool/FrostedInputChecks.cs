@@ -43,8 +43,9 @@ internal static class FrostedInputChecks
                 await workspace.CreateFolderAsync("毛玻璃正式预览");
                 var id = workspace.Snapshot.Folders.Single().Folder.Id;
                 var move = workspace.BeginLayout(id)!;
-                move.BeginDrag(0, 0);
-                move.DragTo(1200 - move.Folders.Single().Folder.X, 250 - move.Folders.Single().Folder.Y);
+                var origin = move.Folders.Single().Folder;
+                move.BeginDrag(origin.X, origin.Y);
+                move.DragTo(1200, 250);
                 move.EndDrag();
                 await workspace.CommitLayoutAsync(move);
                 await workspace.ToggleFolderAsync(id);

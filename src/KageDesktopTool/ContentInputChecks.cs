@@ -79,7 +79,7 @@ internal static partial class ContentInputChecks
                     {
                         var layout = workspace.BeginLayout(record.Id)!;
                         var current = layout.Folders.Single(f => f.Folder.Id == record.Id).Folder;
-                        layout.BeginDrag(0, 0); layout.DragTo(record.X - current.X, record.Y - current.Y); layout.EndDrag();
+                        layout.BeginDrag(current.X, current.Y); layout.DragTo(record.X, record.Y); layout.EndDrag();
                         Require((await workspace.CommitLayoutAsync(layout)).Succeeded, "内容输入夹具避开用户 Folder");
                     }
                     foreach (var item in workspace.Snapshot.Folders.ToArray())

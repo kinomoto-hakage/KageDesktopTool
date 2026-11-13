@@ -48,7 +48,7 @@ internal static class FileMoveChecks
                 await workspace.CreateFolderAsync("第二个");
                 var targetLayout = workspace.BeginLayout(workspace.Snapshot.Folders.Last().Folder.Id)!;
                 var targetRecord = workspace.Snapshot.Folders.Last().Folder;
-                targetLayout.BeginDrag(0, 0); targetLayout.DragTo(600 - targetRecord.X, 20 - targetRecord.Y); targetLayout.EndDrag();
+                targetLayout.BeginDrag(targetRecord.X, targetRecord.Y); targetLayout.DragTo(600, 20); targetLayout.EndDrag();
                 Check((await workspace.CommitLayoutAsync(targetLayout)).Succeeded, "隔离第二个 Folder 预留原地展开空间");
                 if (frosted || transparent)
                 {
@@ -60,7 +60,7 @@ internal static class FileMoveChecks
                     {
                         var layout = workspace.BeginLayout(record.Id)!;
                         var current = layout.Folders.Single(f => f.Folder.Id == record.Id).Folder;
-                        layout.BeginDrag(0, 0); layout.DragTo(record.X - current.X, record.Y - current.Y); layout.EndDrag();
+                        layout.BeginDrag(current.X, current.Y); layout.DragTo(record.X, record.Y); layout.EndDrag();
                         Check((await workspace.CommitLayoutAsync(layout)).Succeeded, "OLE 夹具只移动隔离记录并避开用户 Folder");
                     }
                     Check(workspace.Snapshot.Folders.All(f => placementRecords.Any(p => p.Id == f.Folder.Id
