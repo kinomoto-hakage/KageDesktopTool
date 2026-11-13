@@ -122,7 +122,6 @@ internal static class ContentLayoutChecks
                 first.DragHeaderTo(new Point(beforeDrag.X - 5999, beforeDrag.Y));
                 first.TryGetVisibleBounds(out var reversed);
                 Check(reversed.Left == atEdge.Left + 1, $"实际窗口越界预览立即反向一物理像素：{atEdge.Left} → {reversed.Left}，记录 {first.Record.X}，宿主 {first.Host}");
-                CheckWindows();
                 Check(first.HeaderInput.CaptureMouse(), "真实头部取得鼠标捕获");
                 first.HeaderInput.ReleaseMouseCapture();
                 await WaitUntil(() => !runtime.Interacting);
@@ -130,6 +129,7 @@ internal static class ContentLayoutChecks
                 first.DragHeaderTo(new Point(200, 200));
                 first.TryGetVisibleBounds(out var ignored);
                 Check(ended.Left == ignored.Left && ended.Top == ignored.Top && first.Record == beforeDrag, "丢失鼠标捕获取消拖动，完整回退并忽略后续轨迹");
+                CheckWindows();
 
                 var linkItem = list.Items.Cast<ListBoxItem>().Single(item => (string)item.Tag == link);
                 Runtime.Open((string)linkItem.Tag);
