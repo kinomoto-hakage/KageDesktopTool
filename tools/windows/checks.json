@@ -61,6 +61,8 @@
     { "name": "migration-recovery", "arguments": ["--migration-recovery-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "display-dpi", "arguments": ["--display-dpi-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "desktop-recovery", "arguments": ["--desktop-recovery-check"], "suites": ["release"], "interactive": true, "changesSystem": true },
+    { "name": "desktop-recovery-manual-wind", "arguments": ["--desktop-recovery-check", "--manual-wind"], "suites": ["geometry-manual"], "interactive": true, "changesSystem": true },
+    { "name": "frosted-recovery-manual-wind", "arguments": ["--frosted-desktop-recovery-check", "--manual-wind"], "suites": ["geometry-manual"], "interactive": true, "changesSystem": true },
     { "name": "frosted-strength", "arguments": ["--frosted-strength-check"], "suites": ["native-host", "release", "frosted"], "interactive": true, "changesSystem": false },
     { "name": "frosted-strength-controls", "arguments": ["--frosted-strength-controls-check"], "suites": ["native-host", "release", "frosted"], "interactive": true, "changesSystem": false },
     { "name": "frosted-system", "arguments": ["--frosted-system-check"], "suites": ["release", "frosted"], "interactive": true, "changesSystem": false },

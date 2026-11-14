@@ -37,7 +37,7 @@ public static class Program
         if (args.Contains("--frosted-restart-check")) return ContentInputChecks.RunFourWayRestart(true);
         if (args.Contains("--frosted-content-check")) return ContentInputChecks.Run(frosted: true, doubleClickOnly: args.Contains("--double-click-only"));
         if (args.Contains("--frosted-ole-check")) return FileMoveChecks.Run(true);
-        if (args.Contains("--frosted-desktop-recovery-check")) return DesktopRecoveryChecks.Run(true);
+        if (args.Contains("--frosted-desktop-recovery-check")) return DesktopRecoveryChecks.Run(true, args.Contains("--manual-wind"));
         if (args.Contains("--frosted-lifecycle-check")) return FrostedLifecycleChecks.Run(args.Contains("--drag-only"));
         if (args.Contains("--frosted-combined-check")) return FrostedCombinedChecks.Run();
         if (args.Contains("--frosted-dpi-check")) return DisplayDpiChecks.Run(true);
@@ -48,7 +48,7 @@ public static class Program
         if (args.Contains("--tray-session-check")) return TraySessionChecks.Run();
         if (args.Contains("--release-workflow-check")) return ReleaseWorkflowChecks.Run().GetAwaiter().GetResult();
         if (args.Contains("--session-check")) return SessionChecks.Run(args.Contains("--instance-only"));
-        if (args.Contains("--desktop-recovery-check")) return DesktopRecoveryChecks.Run();
+        if (args.Contains("--desktop-recovery-check")) return DesktopRecoveryChecks.Run(manualWinD: args.Contains("--manual-wind"));
         if (args.Contains("--manual-desktop-check")) return ManualDesktopChecks.Run();
         if (args.Contains("--content-layout-check")) return ContentLayoutChecks.Run();
         if (args.Length == 2 && args[0] == "--geometry-restart-child-check") return GeometryRestartChecks.Run(args[1]);

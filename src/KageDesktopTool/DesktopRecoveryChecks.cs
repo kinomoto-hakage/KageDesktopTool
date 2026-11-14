@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -53,7 +54,7 @@ internal static class DesktopRecoveryChecks
         }
     }
 
-    internal static int Run(bool frosted = false)
+    internal static int Run(bool frosted = false, bool manualWinD = false)
     {
         using var inputSession = new DesktopCheckSession("desktop-recovery-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-desktop-recovery-" + Guid.NewGuid().ToString("N"));
@@ -117,19 +118,29 @@ internal static class DesktopRecoveryChecks
                 covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
                     Top = first.Record.Y / fixtureScale, Width = first.Surface.ActualWidth + 60, Height = first.Surface.ActualHeight + 60,
                     Background = Brushes.DarkBlue };
+                if (manualWinD)
+                {
+                    covering.Title = "Kage Win+D 实体按键检查";
+                    covering.Content = new TextBlock { Text = "请先点击此蓝色窗口。\n按一次 Win+D。\n不要切回其他窗口；等提示音或约8秒后，再按一次 Win+D。\n检查会自动记录，无需回复。",
+                        Foreground = Brushes.White, FontSize = 18, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18) };
+                }
                 covering.Show();
                 covering.Activate();
                 await Task.Delay(300);
-                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle, "普通应用覆盖 Folder，不抢占正常应用");
-                await WinD(inputSession, app);
+                await inputSession.Input.ClickAsync(DesktopInputTarget.For(null, covering, covering, () => new Point(40, 60)));
+                await WaitUntil(() => GetForegroundWindow() == new WindowInteropHelper(covering).Handle);
+                Check(true, "普通覆盖窗口通过真实点击取得前台");
+                var coverPoint = HeaderPoint(first);
+                Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle, "普通应用覆盖测试区域，不抢占正常应用");
+                await ToggleDesktop(true);
                 await Task.Delay(700);
                 await VerifyInput(first, "Win+D 进入");
                 Screenshot("11-WinD-进入.png");
                 File.AppendAllText(log, $"Win+D 退出前：前台={GetForegroundWindow()}；Folder={first.Handle}；覆盖窗口={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}\n");
-                await WinD(inputSession, app);
+                await ToggleDesktop(false);
                 await WaitUntil(() => covering.WindowState != WindowState.Minimized);
-                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle,
-                    $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(HeaderPoint(first))}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
+                Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle,
+                    $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(coverPoint)}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
                 covering.Hide();
                 await VerifyInput(first, "Win+D 退出后显露");
                 runtime.ShowSettings();
@@ -318,6 +329,20 @@ internal static class DesktopRecoveryChecks
             CloseResults();
             Check(!File.Exists(Path.Combine(content, "恢复拖放.bin"))
                 && File.ReadAllBytes(Path.Combine(targetPath, "恢复拖放.bin")).SequenceEqual(new byte[] { 0, 42, 255 }), "恢复后展示部分实际 OLE 拖出字节及源消失");
+        }
+
+        async Task ToggleDesktop(bool enter)
+        {
+            if (!manualWinD) { await WinD(inputSession, app); return; }
+            var phase = enter ? "EnterReady" : "ExitReady";
+            File.WriteAllText(Path.Combine(evidence, "manual-wind.json"), JsonSerializer.Serialize(new
+            { phase, processId = Environment.ProcessId, window = new WindowInteropHelper(covering!).Handle.ToInt64(), utc = DateTime.UtcNow }));
+            File.AppendAllText(log, $"等待实体 Win+D：{phase}。\n");
+            if (!enter) System.Media.SystemSounds.Beep.Play();
+            await DesktopCheckSession.WaitAsync(() => covering!.WindowState == (enter ? WindowState.Minimized : WindowState.Normal)
+                && (WindowsDesktop.GetAsyncKeyState(0x5B) & 0x8000) == 0 && (WindowsDesktop.GetAsyncKeyState(0x44) & 0x8000) == 0,
+                "尚未观察到实体显示桌面操作及按键释放", 1800, 100);
+            File.AppendAllText(log, $"实体 Win+D 已观察：{phase}；状态={covering!.WindowState}；按键已释放。\n");
         }
 
         async Task CheckTray()
