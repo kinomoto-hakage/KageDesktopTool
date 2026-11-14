@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -20,6 +21,7 @@ internal interface IDesktopCheckGestures
     bool HasPendingInput { get; }
     Task HoverAsync(DesktopInputTarget target);
     Task ClickAsync(DesktopInputTarget target);
+    Task DoubleClickAsync(DesktopInputTarget target, int maximumIntervalMilliseconds);
     Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
     Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers);
     Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action);
@@ -153,6 +155,11 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
 
     public Task HoverAsync(DesktopInputTarget target) => RunAsync(target, [], _ => Task.CompletedTask);
     public Task ClickAsync(DesktopInputTarget target) => RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask);
+    public Task DoubleClickAsync(DesktopInputTarget target, int maximumIntervalMilliseconds)
+    {
+        if (maximumIntervalMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(maximumIntervalMilliseconds));
+        return RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask, maximumIntervalMilliseconds);
+    }
     public Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action) => RunAsync(target, [DesktopInputCode.LeftButton], action);
     public Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers) =>
         HoldKeysAsync(target, modifiers.Append(key).ToArray(), () => Task.CompletedTask);
@@ -176,7 +183,8 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
     }
 
     // 后续键和公开持有入口均通过这里取得与释放配对责任。
-    internal async Task RunAsync(DesktopInputTarget target, IReadOnlyList<DesktopInputCode> codes, Func<DesktopPointerHold, Task> action)
+    internal async Task RunAsync(DesktopInputTarget target, IReadOnlyList<DesktopInputCode> codes, Func<DesktopPointerHold, Task> action,
+        int? doubleClickInterval = null)
     {
         target.Dispatcher.VerifyAccess();
         if (ended || active || pending.Count != 0) throw new InvalidOperationException("会话已结束、存在竞争手势或仍有待清理输入。");
@@ -198,12 +206,33 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
             if (codes.Any(adapter.IsDown)) throw new InvalidOperationException("发送前相关输入被外部按住。");
             if (codes.Any(code => !code.Pointer)) target.VerifyKeyboard();
             phase = "按下";
+            var firstPress = Stopwatch.GetTimestamp();
             foreach (var code in codes)
             {
                 pending.Add(code); // 发送前登记：抛错与部分发送仍可能已生效。
                 adapter.Send(code, true);
             }
-            if (codes.Count != 0) await adapter.PauseAsync(40);
+            var pressDelay = doubleClickInterval is { } interval ? Math.Clamp(interval / 8, 1, 40) : 40;
+            if (codes.Count != 0) await adapter.PauseAsync(pressDelay);
+            if (doubleClickInterval is { } maximum)
+            {
+                phase = "双击局部释放";
+                var button = DesktopInputCode.LeftButton;
+                adapter.Send(button, false);
+                for (var attempt = 0; attempt < 20 && adapter.IsDown(button); attempt++) await adapter.PauseAsync(5);
+                if (adapter.IsDown(button)) throw new IOException("双击第一次松开尚未确认。");
+                pending.Remove(button);
+                await adapter.PauseAsync(pressDelay);
+                phase = "双击第二次按下";
+                if (target.Revalidate() != point) throw new InvalidOperationException("双击目标已变化，停止第二次按下。");
+                lastVerified = target.Observe(point);
+                if (adapter.IsDown(button)) throw new InvalidOperationException("双击间隔出现外部按住，停止发送且不接管其责任。");
+                if (Stopwatch.GetElapsedTime(firstPress).TotalMilliseconds >= maximum)
+                    throw new TimeoutException("目标核验超过系统双击间隔，停止发送第二次按下。");
+                pending.Add(button);
+                adapter.Send(button, true);
+                await adapter.PauseAsync(pressDelay);
+            }
             phase = "持有"; hold = new DesktopPointerHold(target.Dispatcher, adapter, point);
             await action(hold);
         }

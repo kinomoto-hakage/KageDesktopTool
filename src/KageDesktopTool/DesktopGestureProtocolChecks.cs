@@ -30,6 +30,44 @@ internal static class DesktopGestureProtocolChecks
     {
         await DesktopKeyboardProtocolChecks.VerifyAsync(message => Require(true, message));
         await DesktopCombinedGestureProtocolChecks.VerifyAsync(message => Require(true, message));
+        foreach (var interval in new[] { 200, 500 })
+        {
+            var doubleAdapter = new RecordingInput();
+            IDesktopCheckGestures doubleInput = new DesktopCheckGestures(doubleAdapter, _ => { });
+            var doubleTarget = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "双击协议目标",
+                () => Task.FromResult(new Point(20, 30)), () => new Point(20, 30));
+            await doubleInput.DoubleClickAsync(doubleTarget, interval);
+            Require(doubleAdapter.Presses.Count == 2 && doubleAdapter.Presses[1] - doubleAdapter.Presses[0] < interval
+                && doubleAdapter.Releases == 2 && !doubleAdapter.Down && !doubleInput.HasPendingInput,
+                $"双击两次按下位于系统间隔内且逐次释放：上限{interval}ms，实际{doubleAdapter.Presses[1] - doubleAdapter.Presses[0]}ms；仅协议");
+        }
+        var secondPress = new RecordingInput { FailPressNumber = 2 };
+        IDesktopCheckGestures doubleGesture = new DesktopCheckGestures(secondPress, _ => { });
+        var doublePoint = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "第二次发送故障目标",
+            () => Task.FromResult(new Point(20, 30)), () => new Point(20, 30));
+        await Failure(() => doubleGesture.DoubleClickAsync(doublePoint, 500));
+        Require(secondPress.Presses.Count == 2 && secondPress.Releases == 2 && !secondPress.Down && !doubleGesture.HasPendingInput,
+            "双击第二次按下后异常仍局部配对释放，不遗留责任；仅协议");
+        var changedCalls = 0;
+        var lost = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "两次按下间失效目标", () => Task.FromResult(new Point(20, 30)),
+            () => ++changedCalls >= 3 ? throw new IOException("第二次前目标消失") : new Point(20, 30));
+        secondPress = new RecordingInput(); doubleGesture = new DesktopCheckGestures(secondPress, _ => { });
+        await Failure(() => doubleGesture.DoubleClickAsync(lost, 500));
+        Require(secondPress.Presses.Count == 1 && secondPress.Releases == 1 && !secondPress.Down && !doubleGesture.HasPendingInput,
+            "双击间目标失效不发送第二次按下，第一次已完整释放；仅协议");
+        secondPress = new RecordingInput();
+        secondPress.AfterPause = () => { if (secondPress.Presses.Count == 1 && secondPress.Releases == 1) secondPress.Down = true; };
+        doubleGesture = new DesktopCheckGestures(secondPress, _ => { });
+        await Failure(() => doubleGesture.DoubleClickAsync(doublePoint, 500));
+        Require(secondPress.Presses.Count == 1 && secondPress.Releases == 1 && secondPress.Down && !doubleGesture.HasPendingInput,
+            "双击间外部按住不被接管或松开，成功释放的旧责任不重放；仅协议");
+        secondPress = new RecordingInput { IgnoreRelease = true };
+        doubleGesture = new DesktopCheckGestures(secondPress, _ => { });
+        await Failure(() => doubleGesture.DoubleClickAsync(doublePoint, 500));
+        Require(secondPress.Presses.Count == 1 && secondPress.Down && doubleGesture.HasPendingInput,
+            "双击首次释放未确认时不发送第二次，保留未释放责任；仅协议");
+        secondPress.IgnoreRelease = false; await doubleGesture.RestoreAsync();
+        Require(!secondPress.Down && !doubleGesture.HasPendingInput, "双击首次释放可由会话继续恢复；仅协议");
         var adapter = new RecordingInput();
         IDesktopCheckGestures input = new DesktopCheckGestures(adapter, _ => { });
         var target = new DesktopInputTarget(Dispatcher.CurrentDispatcher, "协议目标", () => Task.FromResult(new Point(20, 30)), () => new Point(20, 30));
@@ -164,6 +202,10 @@ internal static class DesktopGestureProtocolChecks
     private sealed class RecordingInput : IDesktopInputAdapter
     {
         internal bool Down; internal int Releases;
+        internal readonly List<int> Presses = new();
+        internal int FailPressNumber;
+        internal Action? AfterPause;
+        private int elapsed;
         internal bool FailDownAfterSend;
         internal bool FailRelease;
         internal bool IgnoreRelease;
@@ -174,8 +216,9 @@ internal static class DesktopGestureProtocolChecks
         {
             if (!down && FailRelease) throw new IOException("释放故障");
             if (!down && IgnoreRelease) { Releases++; return; }
-            Down = down; if (!down) Releases++; if (down && FailDownAfterSend) throw new IOException("按下后故障");
+            Down = down; if (down) Presses.Add(elapsed); if (!down) Releases++;
+            if (down && (FailDownAfterSend || Presses.Count == FailPressNumber)) throw new IOException("按下后故障");
         }
-        public Task PauseAsync(int milliseconds) => Task.CompletedTask;
+        public Task PauseAsync(int milliseconds) { elapsed += milliseconds; AfterPause?.Invoke(); return Task.CompletedTask; }
     }
 }
