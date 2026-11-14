@@ -117,9 +117,13 @@ internal static class FolderSurfaceChecks
                         "真实头部分隔线未进入缩放预览");
                 });
                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "真实分隔线缩放未结束");
-                Require(header.Record.HeaderHeight == beforeResize.HeaderHeight + 4 && header.Record.BodyHeight == beforeResize.BodyHeight
-                    && header.Record.X == beforeResize.X && header.Record.Y == beforeResize.Y,
-                    "贯穿分隔线可真实缩放，正文高度与头部锚点保持不变");
+                var beforeBounds = FolderGeometry.For(beforeResize, area.Scale);
+                var afterBounds = FolderGeometry.For(header.Record, area.Scale);
+                Require(Math.Abs(header.Record.HeaderHeight - beforeResize.HeaderHeight - 4) < 1e-9
+                    && Math.Abs(header.Record.BodyHeight - beforeResize.BodyHeight + 4) < 1e-9
+                    && (beforeBounds.X, beforeBounds.Y, beforeBounds.Width, beforeBounds.Height)
+                        == (afterBounds.X, afterBounds.Y, afterBounds.Width, afterBounds.Height),
+                    "贯穿分隔线可真实缩放，头部与正文等量增减且完整物理外框保持不变");
                 foreach (var opacity in new[] { .5, 0d })
                 {
                     var edit = workspace.BeginAppearance(original.Id)!;
