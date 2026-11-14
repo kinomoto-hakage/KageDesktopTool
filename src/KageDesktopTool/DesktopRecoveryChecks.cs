@@ -55,6 +55,7 @@ internal static class DesktopRecoveryChecks
 
     internal static int Run(bool frosted = false)
     {
+        using var inputSession = new DesktopCheckSession("desktop-recovery-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-desktop-recovery-" + Guid.NewGuid().ToString("N"));
         var evidence = DesktopCheckSession.EvidenceFor("desktop-folder");
         Directory.CreateDirectory(fixture);
@@ -120,13 +121,13 @@ internal static class DesktopRecoveryChecks
                 covering.Activate();
                 await Task.Delay(300);
                 Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle, "普通应用覆盖 Folder，不抢占正常应用");
-                WinD();
+                await WinD(inputSession, app);
                 await Task.Delay(700);
                 await VerifyInput(first, "Win+D 进入");
                 Screenshot("11-WinD-进入.png");
                 File.AppendAllText(log, $"Win+D 退出前：前台={GetForegroundWindow()}；Folder={first.Handle}；覆盖窗口={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}\n");
-                WinD();
-                await Task.Delay(700);
+                await WinD(inputSession, app);
+                await WaitUntil(() => covering.WindowState != WindowState.Minimized);
                 Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle,
                     $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(HeaderPoint(first))}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
                 covering.Hide();
@@ -191,6 +192,8 @@ internal static class DesktopRecoveryChecks
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); Screenshot("11-会话失败.png"); }
             finally
             {
+                try { await inputSession.RestoreAsync(); }
+                catch (Exception error) { restorationErrors.Add(error); restorationFailed = true; exit = 1; }
                 if (restartAttempted)
                 {
                     try
@@ -509,12 +512,11 @@ internal static class DesktopRecoveryChecks
     private static IntPtr Hit(Point point) => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
     private static void Click(Point point)
     { SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
-    private static void WinD()
+    private static Task WinD(DesktopCheckSession session, Application app)
     {
-        WindowsDesktop.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x44, 0, 0, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x44, 0, 2, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+        Point Cursor() { WindowsDesktop.GetCursorPos(out var cursor); return new Point(cursor.X, cursor.Y); }
+        return session.Input.KeyAsync(new DesktopInputTarget(app.Dispatcher, "真实 Win+D 系统快捷键",
+            () => Task.FromResult(Cursor()), Cursor), 0x44, 0x5B);
     }
     private static async Task WaitUntil(Func<bool> condition)
     {
