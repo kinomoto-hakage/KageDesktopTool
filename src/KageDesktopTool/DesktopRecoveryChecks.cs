@@ -340,7 +340,8 @@ internal static class DesktopRecoveryChecks
             File.AppendAllText(log, $"等待实体 Win+D：{phase}。\n");
             if (!enter) System.Media.SystemSounds.Beep.Play();
             await DesktopCheckSession.WaitAsync(() => covering!.WindowState == (enter ? WindowState.Minimized : WindowState.Normal)
-                && (WindowsDesktop.GetAsyncKeyState(0x5B) & 0x8000) == 0 && (WindowsDesktop.GetAsyncKeyState(0x44) & 0x8000) == 0,
+                && (WindowsDesktop.GetAsyncKeyState(0x5B) & 0x8000) == 0 && (WindowsDesktop.GetAsyncKeyState(0x5C) & 0x8000) == 0
+                && (WindowsDesktop.GetAsyncKeyState(0x44) & 0x8000) == 0,
                 "尚未观察到实体显示桌面操作及按键释放", 1800, 100);
             File.AppendAllText(log, $"实体 Win+D 已观察：{phase}；状态={covering!.WindowState}；按键已释放。\n");
         }
