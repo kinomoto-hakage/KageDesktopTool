@@ -319,36 +319,87 @@ internal static class DesktopRecoveryChecks
 
         async Task CheckTray()
         {
-            AutomationElement? button = null;
-            var overflowOpened = false;
-            await WaitUntil(() =>
+            using var input = new DesktopCheckSession("desktop-recovery-tray");
+            GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var shellId);
+            bool Tray(string name) => name.Contains(runtime!.Tray.Text, StringComparison.Ordinal);
+            bool Overflow(string name) => name is "显示隐藏的图标" or "Show hidden icons";
+            AutomationElement? Find(Func<string, bool> matches) => AutomationElement.RootElement
+                .FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, shellId)).Cast<AutomationElement>()
+                .SelectMany(window => window.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>())
+                .FirstOrDefault(element => matches(element.Current.Name) && !element.Current.IsOffscreen
+                    && element.Current.BoundingRectangle.Width > 0);
+            Point Verify(Func<string, bool> matches)
             {
-                var buttons = AutomationElement.RootElement.FindAll(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
-                    .ToArray();
-                button = buttons.FirstOrDefault(element => element.Current.Name.Contains(runtime!.Tray.Text, StringComparison.Ordinal)
-                    && !element.Current.IsOffscreen && element.Current.BoundingRectangle.Width > 0);
-                if (button == null && !overflowOpened)
+                var button = Find(matches) ?? throw new InvalidOperationException("托盘目标尚未可见。");
+                var bounds = button.Current.BoundingRectangle;
+                var point = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+                var actual = AutomationElement.FromPoint(point);
+                var identity = button.GetRuntimeId();
+                for (var depth = 0; actual != null && depth < 8; depth++, actual = TreeWalker.RawViewWalker.GetParent(actual))
+                    if (actual.GetRuntimeId().SequenceEqual(identity)) return point;
+                throw new InvalidOperationException("托盘 UIA 坐标尚未命中同一真实按钮，停止发送点击。");
+            }
+            async Task<DesktopInputTarget> Ready(Func<string, bool> matches, string description)
+            {
+                Point? previous = null; var stable = 0;
+                await WaitUntil(() =>
                 {
-                    var overflow = buttons.FirstOrDefault(element => element.Current.Name is "显示隐藏的图标" or "Show hidden icons");
-                    if (overflow != null)
+                    try
                     {
-                        var bounds = overflow.Current.BoundingRectangle;
-                        Click(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
-                        overflowOpened = true;
+                        var point = Verify(matches);
+                        stable = previous == point ? stable + 1 : 1; previous = point;
+                        return stable >= 4;
+                    }
+                    catch (InvalidOperationException) { stable = 0; return false; }
+                    catch (ElementNotAvailableException) { stable = 0; return false; }
+                });
+                var prepared = previous!.Value;
+                File.AppendAllText(log, $"托盘稳定命中：{description}；落点={prepared}；实际窗口={Hit(prepared)}。\n");
+                return new DesktopInputTarget(app.Dispatcher, description, () => Task.FromResult(Verify(matches)), () => Verify(matches));
+            }
+            var overflowOpened = false;
+            try
+            {
+                if (Find(Tray) == null)
+                {
+                    await input.Input.ClickAsync(await Ready(Overflow, "Explorer 托盘溢出入口"));
+                    overflowOpened = true;
+                }
+                var target = await Ready(Tray, "恢复后唯一的隔离托盘按钮");
+                Check(true, "Explorer 原生通知区域有稳定且真实命中的恢复托盘按钮");
+                File.AppendAllText(log, $"系统双击间隔={System.Windows.Forms.SystemInformation.DoubleClickTime}ms。\n");
+                await input.Input.ClickAsync(target);
+                await input.Input.ClickAsync(target);
+                await WaitUntil(() => app.Windows.OfType<SettingsWindow>().Any(window => window.IsVisible));
+                Check(true, "恢复后真实双击托盘打开唯一设置窗口");
+                app.Windows.OfType<SettingsWindow>().Single().Close();
+            }
+            finally
+            {
+                try
+                {
+                    if (overflowOpened)
+                    {
+                        var visible = false;
+                        try { Verify(Tray); visible = true; }
+                        catch (InvalidOperationException) { }
+                        catch (ElementNotAvailableException) { }
+                        GetWindowThreadProcessId(GetForegroundWindow(), out var foregroundProcess);
+                        if (visible && foregroundProcess == shellId)
+                        {
+                            Point Cursor() { WindowsDesktop.GetCursorPos(out var cursor); return new Point(cursor.X, cursor.Y); }
+                            await input.Input.KeyAsync(new DesktopInputTarget(app.Dispatcher, "本次打开的托盘溢出面板", () => Task.FromResult(Cursor()), Cursor,
+                                () =>
+                                {
+                                    GetWindowThreadProcessId(GetForegroundWindow(), out var active);
+                                    if (active != shellId) throw new InvalidOperationException("托盘面板已失去前台，停止发送 Esc。");
+                                }), 0x1B);
+                        }
                     }
                 }
-                return button != null;
-            });
-            Check(button != null, "Explorer 原生通知区域有恢复后的托盘按钮");
-            var rectangle = button!.Current.BoundingRectangle;
-            var point = new Point(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
-            Click(point);
-            await Task.Delay(70);
-            Click(point);
-            await WaitUntil(() => app.Windows.OfType<SettingsWindow>().Any(window => window.IsVisible));
-            Check(true, "恢复后真实双击托盘打开唯一设置窗口");
-            app.Windows.OfType<SettingsWindow>().Single().Close();
+                finally { await input.RestoreAsync(); }
+            }
         }
 
         void CloseResults() { foreach (var window in app.Windows.OfType<MoveDialog>().ToArray()) window.Close(); }
@@ -456,6 +507,7 @@ internal static class DesktopRecoveryChecks
         public string? ReadCommand() => null;
         public void WriteCommand(string? command) => throw new InvalidOperationException("会话检查不应修改自启。");
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? title);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
