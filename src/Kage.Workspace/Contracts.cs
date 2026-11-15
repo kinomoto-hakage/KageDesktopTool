@@ -6,6 +6,7 @@ public enum ConflictChoice { Ask, KeepBoth, Skip, Cancel }
 public enum Outcome { Success, Conflict, Skipped, Cancelled, Failed, RecoveryRequired }
 public enum FolderDeleteChoice { KeepContents, Recycle, Cancel }
 public enum ContentSortKey { Name, Modified, Size, Custom }
+public enum ContentView { Grid, List, Tile }
 public enum ContentIconSize { Small = 16, Medium = 32, Large = 48, ExtraLarge = 96 }
 [Flags]
 public enum ResizeEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
@@ -38,7 +39,14 @@ public sealed record FolderRecord([property: JsonRequired] Guid Id, [property: J
     int ListIconSize = (int)ContentIconSize.Medium, int GridIconSize = (int)ContentIconSize.Large, ContentSortKey SortKey = ContentSortKey.Name,
     bool SortDescending = false, ContentOrderItem[]? CustomOrder = null,
     HeaderPosition HeaderPosition = HeaderPosition.Top, NameOrientation NameOrientation = NameOrientation.Horizontal,
-    double SideHeaderWidth = 96, bool Frosted = false, int FrostedStrength = 50);
+    double SideHeaderWidth = 96, bool Frosted = false, int FrostedStrength = 50,
+    ContentView? ViewMode = null, int TileIconSize = (int)ContentIconSize.Large, ContentOrderItem[]? RenameOrder = null)
+{
+    // 缺少三视图字段的历史配置直接映射，不重写合法布局或旧档位。
+    [JsonIgnore] public ContentView View => ViewMode ?? (Grid ? ContentView.Grid : ContentView.List);
+    [JsonIgnore] public int IconSize => View switch
+    { ContentView.Grid => GridIconSize, ContentView.List => ListIconSize, _ => TileIconSize };
+}
 public sealed record ContentEntry(string ActualPath, string Name, bool IsDirectory, long? ModifiedTicks, long? Length,
     string? Identity = null)
 {
@@ -82,6 +90,7 @@ public interface IDesktopWorkspace
     Task<OperationResult> CommitLayoutAsync(LayoutInteraction interaction);
     Task<OperationResult> SetViewAsync(Guid id, bool grid);
     Task<OperationResult> SetContentViewAsync(Guid id, bool grid, int iconSize, ContentSortKey sortKey, bool descending);
+    Task<OperationResult> SetContentViewAsync(Guid id, ContentView view, int iconSize, ContentSortKey sortKey, bool descending, bool reapplySort = false);
     Task<OperationResult> ReorderContentsAsync(Guid id, IReadOnlyList<string> selectedPaths, string? beforePath);
     Task<OperationResult> RenameContentAsync(Guid id, string actualPath, string name);
     AppearanceInteraction? BeginAppearance(Guid id);
@@ -99,7 +108,7 @@ public enum FolderChangeKind { Rename, KeepContents, Recycle }
 public sealed record PendingFolderChange([property: JsonRequired] Guid FolderId,
     [property: JsonRequired] FolderChangeKind Kind, [property: JsonRequired] string Destination);
 public sealed record PendingContentRename([property: JsonRequired] Guid FolderId, [property: JsonRequired] string SourceName,
-    [property: JsonRequired] string DestinationName, [property: JsonRequired] string Identity);
+    [property: JsonRequired] string DestinationName, [property: JsonRequired] string Identity, ContentOrderItem[]? OrderBeforeRename = null);
 public sealed record RetainedFolder([property: JsonRequired] Guid FolderId,
     [property: JsonRequired] string ContentPath, [property: JsonRequired] string ShortcutPath);
 public enum MigrationPhase { Planned, Moving, Moved, UpdatingShortcut, Completed, Restoring, Restored, RecoveryRequired }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,6 +11,7 @@ namespace Kage.Desktop;
 internal sealed class FolderSurface : Border
 {
     private FolderRecord? record;
+    private double scale = 1;
     private Brush headerBrush = Brushes.Transparent;
     private WriteableBitmap? backdrop;
 
@@ -29,18 +30,20 @@ internal sealed class FolderSurface : Border
     internal FolderSurface()
     {
         CornerRadius = new CornerRadius(FolderVisualStyle.CornerRadius);
+        // 占位和八向缩放命中保持完整矩形；材质在OnRender内单独按圆角裁剪。
         SizeChanged += (_, _) => Clip = new RectangleGeometry(new Rect(RenderSize));
     }
 
-    internal void Apply(FolderRecord folder)
+    internal void Apply(FolderRecord folder, double displayScale = 1)
     {
         record = folder;
+        scale = displayScale;
         var color = (Color)ColorConverter.ConvertFromString(folder.Color);
         color.A = (byte)Math.Round(folder.Opacity * 255);
-        Background = new SolidColorBrush(color);
-        byte Lift(byte channel, byte tint) => (byte)Math.Round(channel * .9 + tint * .1);
-        headerBrush = new SolidColorBrush(Color.FromArgb(color.A,
-            Lift(color.R, 201), Lift(color.G, 227), Lift(color.B, 213)));
+        Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : new SolidColorBrush(color);
+        byte Lift(byte channel) => (byte)Math.Round(channel * .94 + 255 * .06);
+        headerBrush = SystemParameters.HighContrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromArgb(color.A,
+            Lift(color.R), Lift(color.G), Lift(color.B)));
         InvalidateVisual();
     }
 
@@ -57,6 +60,7 @@ internal sealed class FolderSurface : Border
         if (!record.Expanded)
         {
             drawing.DrawGeometry(headerBrush, null, outer);
+            DrawOutline();
             return;
         }
         var side = FolderGeometry.Side(record);
@@ -71,5 +75,22 @@ internal sealed class FolderSurface : Border
         var headGeometry = new RectangleGeometry(head);
         drawing.DrawGeometry(Background, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Exclude, null));
         drawing.DrawGeometry(headerBrush, null, Geometry.Combine(outer, headGeometry, GeometryCombineMode.Intersect, null));
+        var pixel = 1 / scale;
+        // 分隔线与外轮廓均在外框内，保持一个物理像素。
+        var boundary = record.HeaderPosition is HeaderPosition.Bottom or HeaderPosition.Right
+            ? (side ? ActualWidth : ActualHeight) - thickness : thickness;
+        boundary = Math.Round(boundary * scale) / scale;
+        drawing.DrawRectangle(FolderVisualStyle.Separator, null, side
+            ? new Rect(boundary, 0, pixel, ActualHeight)
+            : new Rect(0, boundary, ActualWidth, pixel));
+        DrawOutline();
+
+        void DrawOutline()
+        {
+            var width = 1 / scale;
+            drawing.DrawRoundedRectangle(null, new Pen(FolderVisualStyle.Outline, width),
+                new Rect(width / 2, width / 2, Math.Max(0, ActualWidth - width), Math.Max(0, ActualHeight - width)),
+                FolderVisualStyle.CornerRadius - width / 2, FolderVisualStyle.CornerRadius - width / 2);
+        }
     }
 }

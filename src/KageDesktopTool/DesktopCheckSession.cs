@@ -89,7 +89,9 @@ internal sealed class DesktopCheckSession : IDisposable
         {
             await element.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             element.UpdateLayout(); point = element.PointToScreen(offset);
-            var ready = !runtime.Interacting && !runtime.ContentInputActive && OwnsPoint(header, point);
+            var ownEditor = element is System.Windows.Controls.TextBox && header.Contents.Renaming
+                && header.Contents.IsAncestorOf(element);
+            var ready = !runtime.Interacting && (!runtime.ContentInputActive || ownEditor) && OwnsPoint(header, point);
             stable = ready && previous == point ? stable + 1 : 0;
             previous = point; await Task.Delay(50);
         }

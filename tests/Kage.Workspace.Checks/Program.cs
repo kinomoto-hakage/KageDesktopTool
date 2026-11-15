@@ -1,4 +1,4 @@
-using Kage.Workspace;
+﻿using Kage.Workspace;
 
 // 子进程立即退出，证明恢复清单独立于 finally 仍可读取；不接触桌面或 Explorer。
 if (args.Length == 3 && args[0] == "--recovery-journal-child")
@@ -38,6 +38,9 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("三视图独立档位保存失败与重启", ThreeViewChecks.ThreeViews),
+    ("三视图旧配置映射与损坏保护", ThreeViewChecks.LegacyViews),
+    ("三视图真实改名确认后保持位置", ThreeViewChecks.RenameKeepsPosition),
     ("几何升级零间距单屏目标与跨缝预览", GeometryUpgradeChecks.TouchingAndSingleScreen),
     ("几何升级首次接触反向与分隔线固定外框", GeometryUpgradeChecks.FirstContactAndDivider),
     ("几何升级取消命令刷新与无变化保存", GeometryUpgradeChecks.CancelRefreshAndNoChange),
@@ -136,7 +139,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

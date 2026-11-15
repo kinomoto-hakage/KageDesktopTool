@@ -53,7 +53,7 @@ internal static partial class ContentInputChecks
                 await workspace.CreateFolderAsync("移动目标");
                 var targetLayout = workspace.BeginLayout(workspace.Snapshot.Folders.Last().Folder.Id)!;
                 var targetRecord = workspace.Snapshot.Folders.Last().Folder;
-                targetLayout.BeginDrag(0, 0); targetLayout.DragTo(600 - targetRecord.X, 20 - targetRecord.Y); targetLayout.EndDrag();
+                targetLayout.BeginDrag(targetRecord.X, targetRecord.Y); targetLayout.DragTo(600, 20); targetLayout.EndDrag();
                 Require((await workspace.CommitLayoutAsync(targetLayout)).Succeeded, "隔离移动目标预留原地展开空间");
                 var folder = workspace.Snapshot.Folders.First();
                 var marker = Path.Combine(fixture, "opened.txt");
@@ -396,9 +396,8 @@ internal static partial class ContentInputChecks
                 if (MenuLabels().Any(label => label.Contains("显示更多选项", StringComparison.Ordinal)))
                 { await ClickMenu("显示更多选项"); await Task.Delay(400); }
                 await ClickMenu("重命名"); await Task.Delay(350);
-                var renameWindow = app.Windows.OfType<ContentRenameDialog>().Single(window => window.IsVisible);
-                // 改名模态窗口仍属于当前内容命令，不能等待该命令结束后才输入。
-                var renameTarget = DesktopInputTarget.For(null, renameWindow, FindElements<TextBox>(renameWindow).Single());
+                await DesktopCheckSession.WaitAsync(() => contents.Renaming, "原生菜单未打开正文改名覆盖层");
+                var renameTarget = DesktopInputTarget.For(runtime, header, ContentPointerInput.Descendant<TextBox>(contents.Items)!);
                 await session.Input.ClickAsync(renameTarget);
                 await TypeText("renamed.txt", renameTarget);
                 await Task.Delay(150);
@@ -407,7 +406,7 @@ internal static partial class ContentInputChecks
                 Require(File.Exists(renamedPath) && !File.Exists(document), "原生菜单改名更新实际路径");
                 await WaitUntil(() => contents.SelectedPaths().SequenceEqual(new[] { renamedPath }));
                 Require(contents.SelectedPaths().SequenceEqual(new[] { renamedPath }), "改名刷新通过可靠身份保留选择");
-                // 改名后的项目在自动排序末尾，先用小列表并滚动到当前对象。
+                // 原位改名保留顺序，定位到当前对象后继续原生命令检查。
                 var renamedItem = Item(renamedPath);
                 contents.Items.ScrollIntoView(renamedItem); contents.Items.UpdateLayout();
                 await FolderRight(renamedItem); await Task.Delay(500);

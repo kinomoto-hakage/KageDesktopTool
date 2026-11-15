@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
@@ -9,9 +11,48 @@ namespace Kage.Desktop;
 internal static class FolderVisualStyle
 {
     internal const double CornerRadius = 7;
-    internal static readonly Brush Outline = Frozen(Color.FromArgb(68, 167, 195, 180));
-    internal static readonly Brush Separator = Frozen(Color.FromArgb(38, 182, 209, 196));
+    internal static Brush Outline => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Frozen(Color.FromArgb(68, 167, 195, 180));
+    internal static Brush Separator => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Frozen(Color.FromArgb(38, 182, 209, 196));
     internal static readonly Brush MutedForeground = Frozen(Color.FromRgb(196, 214, 207));
+    internal static Brush NameBackground => SystemParameters.HighContrast ? SystemColors.HighlightBrush : Frozen(Color.FromRgb(42, 76, 105));
+
+    internal static Brush ForegroundFor(FolderRecord folder)
+    {
+        if (SystemParameters.HighContrast) return SystemColors.WindowTextBrush;
+        var color = (Color)ColorConverter.ConvertFromString(folder.Color);
+        return .2126 * color.R + .7152 * color.G + .0722 * color.B >= 160 ? Brushes.Black : Brushes.White;
+    }
+
+    internal static void ApplyFont(Control control, NativeViewMetrics metrics, Brush foreground)
+    {
+        control.FontFamily = new FontFamily(metrics.FontFamily);
+        control.FontSize = metrics.FontSize;
+        control.FontWeight = metrics.Bold ? FontWeights.Bold : FontWeights.Normal;
+        control.FontStyle = metrics.Italic ? FontStyles.Italic : FontStyles.Normal;
+        control.Foreground = foreground;
+        if (control is Button)
+        {
+            if (SystemParameters.HighContrast) control.ClearValue(Control.TemplateProperty);
+            else control.Template = ActionTemplate;
+        }
+    }
+
+    internal static void ApplyFont(TextBlock text, NativeViewMetrics metrics, Brush foreground)
+    {
+        text.FontFamily = new FontFamily(metrics.FontFamily); text.FontSize = metrics.FontSize;
+        text.FontWeight = metrics.Bold ? FontWeights.Bold : FontWeights.Normal;
+        text.FontStyle = metrics.Italic ? FontStyles.Italic : FontStyles.Normal;
+        text.Foreground = foreground;
+        text.Effect = SystemParameters.HighContrast ? null : foreground == Brushes.Black ? LightTextShadow : DarkTextShadow;
+    }
+
+    private static readonly DropShadowEffect DarkTextShadow = TextShadow(Colors.Black);
+    private static readonly DropShadowEffect LightTextShadow = TextShadow(Colors.White);
+    private static DropShadowEffect TextShadow(Color color)
+    {
+        var effect = new DropShadowEffect { Color = color, BlurRadius = 2, ShadowDepth = 0, Opacity = .7 };
+        effect.Freeze(); return effect;
+    }
 
     private static Brush Frozen(Color color)
     {

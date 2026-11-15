@@ -20,7 +20,7 @@ internal interface IDesktopCheckGestures
 {
     bool HasPendingInput { get; }
     Task HoverAsync(DesktopInputTarget target);
-    Task ClickAsync(DesktopInputTarget target);
+    Task ClickAsync(DesktopInputTarget target, params int[] modifiers);
     Task DoubleClickAsync(DesktopInputTarget target, int maximumIntervalMilliseconds);
     Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
     Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers);
@@ -154,7 +154,8 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
     public bool HasPendingInput => pending.Count != 0;
 
     public Task HoverAsync(DesktopInputTarget target) => RunAsync(target, [], _ => Task.CompletedTask);
-    public Task ClickAsync(DesktopInputTarget target) => RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask);
+    public Task ClickAsync(DesktopInputTarget target, params int[] modifiers) => RunAsync(target,
+        modifiers.Select(key => new DesktopInputCode(key)).Append(DesktopInputCode.LeftButton).ToArray(), _ => Task.CompletedTask);
     public Task DoubleClickAsync(DesktopInputTarget target, int maximumIntervalMilliseconds)
     {
         if (maximumIntervalMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(maximumIntervalMilliseconds));

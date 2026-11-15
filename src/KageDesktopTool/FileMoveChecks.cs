@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -17,7 +17,7 @@ namespace Kage.Desktop;
 // 实际 OLE、桌面及 Explorer 检查；只创建并清理随机命名的隔离项目。
 internal static class FileMoveChecks
 {
-    internal static int Run(bool frosted = false, bool nativeFailures = false, bool transparent = false)
+    internal static int Run(bool frosted = false, bool nativeFailures = false, bool transparent = false, bool tile = false)
     {
         using var session = new DesktopCheckSession("file-move-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-file-move-" + Guid.NewGuid().ToString("N"));
@@ -73,6 +73,10 @@ internal static class FileMoveChecks
                         Check((await workspace.ApplyAppearanceAsync(style)).Succeeded, "OLE 验收保存完全透明样式");
                     }
                 }
+                if (tile)
+                    foreach (var folder in workspace.Snapshot.Folders.ToArray())
+                        Check((await workspace.SetContentViewAsync(folder.Folder.Id, ContentView.Tile, 32, folder.Folder.SortKey, folder.Folder.SortDescending)).Succeeded,
+                            "真实OLE夹具使用平铺视图");
                 var capability = true;
                 runtime = new Runtime(workspace, frostedCapability: frosted ? () => capability : null);
                 var first = runtime.Headers.Values.First();

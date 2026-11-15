@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -71,7 +71,7 @@ internal static class GeometryRestartChecks
                     var root = Path.Combine(fixture, "内容");
                     var records = (from direction in Enum.GetValues<HeaderPosition>() from expanded in new[] { false, true }
                         select new FolderRecord(Guid.NewGuid(), $"{direction}-{expanded}", HeaderWidth: 240, BodyHeight: 180,
-                            Expanded: expanded, HeaderPosition: direction)).ToArray();
+                            Expanded: expanded, HeaderPosition: direction, ViewMode: ContentView.Tile, TileIconSize: 96)).ToArray();
                     var area = displays.OrderByDescending(d => (long)d.Width * d.Height).First();
                     records = DesktopCheckSession.PlaceRecords(records, area, Rect.Empty, spacing: 30);
                     foreach (var record in records) Directory.CreateDirectory(Path.Combine(root, record.Name));

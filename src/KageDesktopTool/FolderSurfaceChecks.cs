@@ -135,7 +135,7 @@ internal static class FolderSurfaceChecks
                     if (opacity == 0)
                         Require(Near(headPixel, 18, 49, 58) && Near(bodyPixel, 18, 49, 58), "零背景不残留头部提亮色或正文着色");
                     else
-                        Require(Near(bodyPixel, 31, 65, 73) && Near(headPixel, 39, 72, 79), "半透明头部与正文单独合成，无重复背景 alpha");
+                        Require(Near(bodyPixel, 31, 65, 73) && Near(headPixel, 37, 70, 78), "半透明头部向白混合6%，与正文单独合成，无重复背景 alpha");
                 }
                 var frost = workspace.BeginAppearance(original.Id)!;
                 frost.SetFrosted(true); frost.SetOpacity(0);

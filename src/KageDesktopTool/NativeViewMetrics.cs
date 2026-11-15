@@ -3,12 +3,22 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Forms = System.Windows.Forms;
+using System.Windows;
+using System.Windows.Media;
+using System.Globalization;
 
 namespace Kage.Desktop;
 
 internal sealed record NativeViewMetrics(double GridWidth, double GridHeight, double GridIcon, double SmallIcon, double ListHeight,
     string FontFamily, double FontSize, bool Bold, bool Italic)
 {
+    internal double LineHeight(double scale)
+    {
+        var text = new FormattedText("名称Ag国", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily(FontFamily), Italic ? FontStyles.Italic : FontStyles.Normal,
+                Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal), FontSize, Brushes.White, scale);
+        return Math.Ceiling(text.Height * scale) / scale;
+    }
     private static readonly Dictionary<uint, NativeViewMetrics> Cache = new();
     internal static int Revision { get; private set; }
     internal static void Invalidate() { Cache.Clear(); Revision++; }

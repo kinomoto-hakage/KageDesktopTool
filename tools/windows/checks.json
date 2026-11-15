@@ -1,7 +1,11 @@
-{
+﻿{
   "schemaVersion": 1,
   "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child"],
   "checks": [
+    { "name": "tile-plain-ole", "arguments": ["--file-move-check", "--transparent", "--tile"], "suites": ["views"], "interactive": true, "changesSystem": false },
+    { "name": "tile-frosted-ole", "arguments": ["--frosted-ole-check", "--tile"], "suites": ["views"], "interactive": true, "changesSystem": false },
+    { "name": "views-rename", "arguments": ["--views-appearance-check", "--rename-only"], "suites": ["views-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "views-appearance", "arguments": ["--views-appearance-check"], "suites": ["views", "release"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-probe", "arguments": ["--unified-task-probe-check"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
     { "name": "unified-task-modal-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops-modal"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },

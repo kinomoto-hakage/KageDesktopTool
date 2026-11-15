@@ -8,7 +8,7 @@ internal static class ContentOrdering
     {
         var all = entries.ToArray();
         if (folder.SortKey == ContentSortKey.Custom) return Reconcile(all, folder.CustomOrder);
-        return all.OrderBy(entry => entry, Comparer<ContentEntry>.Create((left, right) =>
+        var sorted = all.OrderBy(entry => entry, Comparer<ContentEntry>.Create((left, right) =>
         {
             if (left.IsDirectory != right.IsDirectory) return left.IsDirectory ? -1 : 1;
             var compared = folder.SortKey switch
@@ -21,9 +21,10 @@ internal static class ContentOrdering
             compared = NaturalNames.Compare(left.Name, right.Name);
             return compared != 0 ? compared : StringComparer.OrdinalIgnoreCase.Compare(left.ActualPath, right.ActualPath);
         })).ToArray();
+        return folder.RenameOrder == null ? sorted : Reconcile(sorted, folder.RenameOrder, preserveRemainingOrder: true);
     }
 
-    internal static ContentEntry[] Reconcile(ContentEntry[] entries, ContentOrderItem[]? order)
+    internal static ContentEntry[] Reconcile(ContentEntry[] entries, ContentOrderItem[]? order, bool preserveRemainingOrder = false)
     {
         var remaining = entries.ToList();
         var matched = new Dictionary<string, ContentEntry>(StringComparer.OrdinalIgnoreCase);
@@ -45,7 +46,7 @@ internal static class ContentOrdering
             matched.Add(saved.Name, candidates[0]); remaining.Remove(candidates[0]);
         }
         var sorted = (order ?? []).Where(item => matched.ContainsKey(item.Name)).Select(item => matched[item.Name]).ToList();
-        sorted.AddRange(remaining.OrderBy(entry => entry.Name, NaturalNames).ThenBy(entry => entry.ActualPath, StringComparer.OrdinalIgnoreCase));
+        sorted.AddRange(preserveRemainingOrder ? remaining : remaining.OrderBy(entry => entry.Name, NaturalNames).ThenBy(entry => entry.ActualPath, StringComparer.OrdinalIgnoreCase));
         return sorted.ToArray();
     }
 

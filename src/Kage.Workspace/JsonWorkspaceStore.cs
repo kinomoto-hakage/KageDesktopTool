@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Kage.Workspace;
 
@@ -64,6 +64,7 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
         {
             if (!state.Folders.Any(folder => folder.Id == contentRename.FolderId) || string.IsNullOrWhiteSpace(contentRename.Identity))
                 throw new InvalidDataException("未完成内容改名缺少 Folder 或可靠身份。");
+            ValidateContentOrder(contentRename.OrderBeforeRename);
             WindowsPaths.Name(contentRename.SourceName);
             WindowsPaths.Name(contentRename.DestinationName);
             if (WindowsPaths.IsIdentityFile(contentRename.SourceName) || WindowsPaths.IsIdentityFile(contentRename.DestinationName))
@@ -79,16 +80,11 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
             if (!Enum.IsDefined((ContentIconSize)folder.ListIconSize) || !Enum.IsDefined((ContentIconSize)folder.GridIconSize)
                 || !Enum.IsDefined(folder.SortKey) || folder.CustomOrder?.Any(item => item == null) == true)
                 throw new InvalidDataException("内容视图或排序字段无效。");
-            if (folder.CustomOrder != null)
-            {
-                var contentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var item in folder.CustomOrder)
-                {
-                    WindowsPaths.Name(item.Name);
-                    if (!contentNames.Add(item.Name) || WindowsPaths.IsIdentityFile(item.Name)) throw new InvalidDataException("自定义顺序重复或包含内部标识。");
-                }
-            }
-            if (!FolderSizeLimits.Valid(folder)
+            ValidateContentOrder(folder.CustomOrder);
+            ValidateContentOrder(folder.RenameOrder);
+            if (folder.ViewMode is { } view && !Enum.IsDefined(view)
+                || !Enum.IsDefined((ContentIconSize)folder.TileIconSize)
+                || !FolderSizeLimits.Valid(folder)
                 || !Enum.IsDefined(folder.HeaderPosition) || !Enum.IsDefined(folder.NameOrientation)
                 || !double.IsFinite(folder.Opacity) || folder.Opacity is < 0 or > 1
                 || folder.FrostedStrength is < 0 or > 100
@@ -96,6 +92,18 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
                 throw new InvalidDataException("Folder 尺寸或外观无效。");
         }
         if (state.PendingRootMigration is { } migration) ValidateMigration(state, migration);
+    }
+
+    private static void ValidateContentOrder(ContentOrderItem[]? order)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in order ?? [])
+        {
+            if (item == null) throw new InvalidDataException("内容顺序包含空项。");
+            WindowsPaths.Name(item.Name);
+            if (!names.Add(item.Name) || WindowsPaths.IsIdentityFile(item.Name))
+                throw new InvalidDataException("内容顺序重复或包含内部标识。");
+        }
     }
 
     private static void ValidateMigration(WorkspaceState state, PendingRootMigration migration)

@@ -1,4 +1,4 @@
-namespace Kage.Workspace;
+﻿namespace Kage.Workspace;
 
 public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegistration startup, IFolderShell? folderShell = null,
     IRootDirectoryTransfer? rootTransfer = null) : IDesktopWorkspace
@@ -292,12 +292,16 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         {
             var next = state with { Folders = state.Folders.Select(folder =>
             {
-                if (folder.CustomOrder == null) return folder;
+                if (folder.CustomOrder == null && folder.RenameOrder == null) return folder;
                 try
                 {
-                    var order = ContentOrdering.Reconcile(ContentFiles.Read(ContentPath(folder)), folder.CustomOrder)
+                    var entries = ContentFiles.Read(ContentPath(folder));
+                    var custom = folder.CustomOrder == null ? null : ContentOrdering.Reconcile(entries, folder.CustomOrder)
                         .Select(entry => new ContentOrderItem(entry.Name, entry.Identity)).ToArray();
-                    return folder.CustomOrder.SequenceEqual(order) ? folder : folder with { CustomOrder = order };
+                    var renamed = folder.RenameOrder == null ? null : ContentOrdering.Sort(entries, folder)
+                        .Select(entry => new ContentOrderItem(entry.Name, entry.Identity)).ToArray();
+                    return (custom == null || folder.CustomOrder!.SequenceEqual(custom)) && (renamed == null || folder.RenameOrder!.SequenceEqual(renamed))
+                        ? folder : folder with { CustomOrder = custom, RenameOrder = renamed };
                 }
                 catch (IOException) { return folder; }
                 catch (UnauthorizedAccessException) { return folder; }
@@ -392,7 +396,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     {
         if (blocked) return Locked();
         if (!state.Folders.Any(folder => folder.Id == id)) return new(Outcome.Failed, "Folder 不存在。");
-        var next = state with { Folders = state.Folders.Select(folder => folder.Id == id ? folder with { Grid = grid } : folder).ToArray() };
+        var next = state with { Folders = state.Folders.Select(folder => folder.Id == id ? folder with
+            { Grid = grid, ViewMode = null } : folder).ToArray() };
         store.Save(next);
         state = next;
         Publish();
@@ -400,16 +405,23 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     });
 
     public Task<OperationResult> SetContentViewAsync(Guid id, bool grid, int iconSize, ContentSortKey sortKey, bool descending)
+        => SetContentViewAsync(id, grid ? ContentView.Grid : ContentView.List, iconSize, sortKey, descending, reapplySort: true);
+
+    public Task<OperationResult> SetContentViewAsync(Guid id, ContentView view, int iconSize, ContentSortKey sortKey, bool descending, bool reapplySort = false)
         => Run(() =>
         {
             if (blocked) return Locked();
-            if (!Enum.IsDefined((ContentIconSize)iconSize) || !Enum.IsDefined(sortKey))
+            if (!Enum.IsDefined(view) || !Enum.IsDefined((ContentIconSize)iconSize) || !Enum.IsDefined(sortKey))
                 return new(Outcome.Failed, "请选择有效的图标尺寸和排序方式。");
             if (!state.Folders.Any(folder => folder.Id == id)) return new(Outcome.Failed, "Folder 不存在。");
             var next = state with { Folders = state.Folders.Select(folder => folder.Id != id ? folder : folder with
             {
-                Grid = grid, ListIconSize = grid ? folder.ListIconSize : iconSize,
-                GridIconSize = grid ? iconSize : folder.GridIconSize, SortKey = sortKey, SortDescending = descending
+                Grid = view == ContentView.Grid, ViewMode = view,
+                ListIconSize = view == ContentView.List ? iconSize : folder.ListIconSize,
+                GridIconSize = view == ContentView.Grid ? iconSize : folder.GridIconSize,
+                TileIconSize = view == ContentView.Tile ? iconSize : folder.TileIconSize,
+                SortKey = sortKey, SortDescending = descending,
+                RenameOrder = reapplySort || folder.SortKey != sortKey || folder.SortDescending != descending ? null : folder.RenameOrder
             }).ToArray() };
             store.Save(next);
             state = next;
@@ -434,7 +446,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             reordered.InsertRange(index, moving);
             if (entries.SequenceEqual(reordered)) return new(Outcome.Success, "顺序未改变。");
             var changed = folder with { SortKey = ContentSortKey.Custom,
-                CustomOrder = reordered.Select(entry => new ContentOrderItem(entry.Name, entry.Identity)).ToArray() };
+                CustomOrder = reordered.Select(entry => new ContentOrderItem(entry.Name, entry.Identity)).ToArray(), RenameOrder = null };
             var next = state with { Folders = state.Folders.Select(item => item.Id == id ? changed : item).ToArray() };
             store.Save(next);
             state = next;

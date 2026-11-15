@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -16,6 +16,7 @@ public static class Program
         if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview");
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
+        if (args.Contains("--views-appearance-check")) return ViewsAppearanceChecks.Run(args.Contains("--rename-only"));
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();
         if (args.Contains("--desktop-held-gestures-protocol-check")) return DesktopHeldGestureProtocolChecks.Run();
@@ -36,7 +37,7 @@ public static class Program
             Enum.TryParse<HeaderPosition>(args.FirstOrDefault(a => a.StartsWith("--direction="))?[12..], out var checkedDirection) ? checkedDirection : null);
         if (args.Contains("--frosted-restart-check")) return ContentInputChecks.RunFourWayRestart(true);
         if (args.Contains("--frosted-content-check")) return ContentInputChecks.Run(frosted: true, doubleClickOnly: args.Contains("--double-click-only"));
-        if (args.Contains("--frosted-ole-check")) return FileMoveChecks.Run(true);
+        if (args.Contains("--frosted-ole-check")) return FileMoveChecks.Run(true, tile: args.Contains("--tile"));
         if (args.Contains("--frosted-desktop-recovery-check")) return DesktopRecoveryChecks.Run(true, args.Contains("--manual-wind"));
         if (args.Contains("--frosted-lifecycle-check")) return FrostedLifecycleChecks.Run(args.Contains("--drag-only"));
         if (args.Contains("--frosted-combined-check")) return FrostedCombinedChecks.Run();
@@ -64,7 +65,7 @@ public static class Program
         if (args.Contains("--display-dpi-check")) return DisplayDpiChecks.Run();
         if (args.Contains("--appearance-check")) return AppearanceChecks.Run();
         if (args.Contains("--settings-notification-check")) return SettingsNotificationChecks.Run(args.Contains("--notification-only"), args.Contains("--settings-only"));
-        if (args.Contains("--file-move-check")) return FileMoveChecks.Run(transparent: args.Contains("--transparent"));
+        if (args.Contains("--file-move-check")) return FileMoveChecks.Run(transparent: args.Contains("--transparent"), tile: args.Contains("--tile"));
         if (args.Contains("--move-progress-check")) return MoveProgressChecks.Run(args.Contains("--quick-only"));
         if (args.Contains("--folder-action-check")) return FolderActionChecks.Run();
         if (args.Contains("--root-migration-check")) return RootMigrationChecks.Run();

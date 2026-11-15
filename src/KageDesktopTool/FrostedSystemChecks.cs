@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -38,6 +38,13 @@ internal static class FrostedSystemChecks
                 await workspace.SelectRootAsync(Path.Combine(fixture, "内容"));
                 await workspace.CreateFolderAsync("系统限制轨迹");
                 var id = workspace.Snapshot.Folders.Single().Folder.Id;
+                if (realSettings)
+                {
+                    var content = workspace.Snapshot.Folders.Single().ActualPath;
+                    File.WriteAllText(Path.Combine(content, "高对比平铺长名称与系统颜色.txt"), "隔离高对比正文");
+                    await workspace.SetContentViewAsync(id, ContentView.Tile, 96, ContentSortKey.Name, false);
+                    await workspace.ToggleFolderAsync(id);
+                }
                 var move = workspace.BeginLayout(id)!;
                 var origin = move.Folders.Single().Folder;
                 move.BeginDrag(origin.X, origin.Y);
