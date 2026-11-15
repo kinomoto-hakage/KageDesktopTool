@@ -34,7 +34,7 @@ internal static class ViewsAppearanceChecks
                 session.ShowDesktop();
                 foreach (var direction in renameOnly ? new[] { HeaderPosition.Top } : Enum.GetValues<HeaderPosition>())
                 {
-                    var record = new FolderRecord(Guid.NewGuid(), "三视图与很长的Folder名称", HeaderWidth: 720, BodyHeight: 380,
+                    var record = new FolderRecord(Guid.NewGuid(), "三视图与很长的Folder名称窄头部测试", HeaderWidth: 720, BodyHeight: 380,
                         HeaderPosition: direction, Expanded: true, Color: "#31575F");
                     record = DesktopCheckSession.PlaceRecords([record], area, Rect.Empty).Single();
                     var root = Path.Combine(session.DirectoryPath, direction.ToString());
