@@ -30,6 +30,27 @@ internal sealed class HeaderName : FrameworkElement
         InvalidateVisual();
     }
 
+    private FormattedText Format(string value) => new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+        new Typeface(new FontFamily(metrics?.FontFamily ?? SystemFonts.IconFontFamily.Source), metrics?.Italic == true ? FontStyles.Italic : FontStyles.Normal,
+            FontWeights.Normal, FontStretches.Normal), metrics?.FontSize ?? SystemFonts.IconFontSize, foreground, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+
+    internal bool Fits(double width, double height)
+    {
+        if (orientation == NameOrientation.Horizontal)
+        {
+            var line = Format(text);
+            return line.WidthIncludingTrailingWhitespace <= width && line.Height <= height;
+        }
+        var iterator = StringInfo.GetTextElementEnumerator(text);
+        var count = 0;
+        while (iterator.MoveNext())
+        {
+            if (Format(iterator.GetTextElement()).Width > width) return false;
+            count++;
+        }
+        return count * Format("国").Height <= height;
+    }
+
     protected override void OnRender(DrawingContext drawing)
     {
         base.OnRender(drawing);
@@ -38,10 +59,6 @@ internal sealed class HeaderName : FrameworkElement
         var elements = new List<string>();
         var iterator = StringInfo.GetTextElementEnumerator(text);
         while (iterator.MoveNext()) elements.Add(iterator.GetTextElement());
-        FormattedText Format(string value) => new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily(metrics?.FontFamily ?? SystemFonts.IconFontFamily.Source), metrics?.Italic == true ? FontStyles.Italic : FontStyles.Normal,
-                FontWeights.Normal, FontStretches.Normal),
-            metrics?.FontSize ?? SystemFonts.IconFontSize, foreground, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         drawing.PushClip(new RectangleGeometry(new Rect(RenderSize)));
         if (orientation == NameOrientation.Horizontal)
         {

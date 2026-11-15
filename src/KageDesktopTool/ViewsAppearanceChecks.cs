@@ -197,6 +197,9 @@ internal static class ViewsAppearanceChecks
                 require(cells.All(item => Math.Abs(item.ActualWidth - cells[0].ActualWidth) < .7)
                     && viewer.ScrollableWidth == 0 && ((Image)((Grid)cells[0].Content).Children[0]).Width == size,
                     "窄尺寸保留图标、末行等宽且无横向滚动");
+                if (width == 215)
+                    require(header.CountDisplay.Visibility == Visibility.Collapsed && header.MenuButton.IsVisible && header.ExpandButton.IsVisible,
+                        "窄头部先隐藏数量，为名称和两个操作入口保留空间");
             }
             await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, $"平铺阈值-{size}.png"), () => [header], () => { });
         }

@@ -46,6 +46,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal HeaderName NameDisplay => title;
     internal Button ExpandButton => expand;
     internal Button MenuButton => more;
+    internal TextBlock CountDisplay => count;
     private readonly TextBlock count;
     private readonly Button expand;
     private readonly Button more;
@@ -558,6 +559,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         if (!application.RefreshContents) return;
         Title = "Kage · " + folder.Folder.Name;
         count.Text = folder.FileCount?.ToString() ?? "?";
+        UpdateHeaderCapacity();
         Surface.ToolTip = folder.Notice ?? folder.ActualPath;
         Contents.Update(folder, displayScale);
     }
@@ -577,7 +579,13 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         var metrics = NativeViewMetrics.ForScale(displayScale);
         var foreground = FolderVisualStyle.ForegroundFor(Record);
         title.Set(Record.Name, Record.NameOrientation, FolderGeometry.Side(Record), metrics, foreground);
-        foreach (var control in new Control[] { expand, more }) FolderVisualStyle.ApplyFont(control, metrics, foreground);
+        foreach (var control in new Control[] { expand, more })
+        {
+            FolderVisualStyle.ApplyFont(control, metrics, foreground);
+            // 文字可省略，符号入口必须留在固定厚度之内。
+            control.FontSize = Math.Min(metrics.FontSize, Math.Max(8,
+                FolderGeometry.Side(Record) ? Record.SideHeaderWidth - 36 : Record.HeaderHeight - 18));
+        }
         FolderVisualStyle.ApplyFont(count, metrics, foreground);
         UpdateHeaderCapacity();
         Contents.Visibility = Record.Expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -704,16 +712,30 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         var side = FolderGeometry.Side(Record);
         var length = side ? header.ActualHeight : header.ActualWidth;
         var metrics = NativeViewMetrics.ForScale(displayScale);
-        var showCount = length >= metrics.FontSize * 8 + 80;
+        expand.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        more.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var expandExtent = side ? Math.Max(32, expand.DesiredSize.Height) : Math.Max(32, expand.DesiredSize.Width);
+        var menuExtent = side ? Math.Max(28, more.DesiredSize.Height) : Math.Max(28, more.DesiredSize.Width);
         var showExpand = length >= 80;
+        count.Visibility = Visibility.Visible;
+        count.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var countExtent = side ? Math.Max(24, metrics.LineHeight(displayScale)) : count.DesiredSize.Width;
+        var commands = (showExpand ? expandExtent : 0) + menuExtent;
+        var showCount = title.Fits(side ? header.ActualWidth : Math.Max(0, length - commands - countExtent),
+            side ? Math.Max(0, length - commands - countExtent) : header.ActualHeight);
         count.Visibility = showCount ? Visibility.Visible : Visibility.Collapsed;
+        count.Opacity = SystemParameters.HighContrast ? 1 : .75;
         expand.Visibility = showExpand ? Visibility.Visible : Visibility.Collapsed;
         if (side && header.RowDefinitions.Count == 4)
         {
-            header.RowDefinitions[1].Height = new GridLength(showCount ? Math.Max(24, metrics.LineHeight(displayScale)) : 0);
-            header.RowDefinitions[2].Height = new GridLength(showExpand ? Math.Max(32, metrics.LineHeight(displayScale) + 6) : 0);
+            header.RowDefinitions[1].Height = new GridLength(showCount ? countExtent : 0);
+            header.RowDefinitions[2].Height = new GridLength(showExpand ? expandExtent : 0);
+            header.RowDefinitions[3].Height = new GridLength(menuExtent);
         }
         else if (!side && header.ColumnDefinitions.Count == 4)
-            header.ColumnDefinitions[2].Width = new GridLength(showExpand ? 32 : 0);
+        {
+            header.ColumnDefinitions[2].Width = new GridLength(showExpand ? expandExtent : 0);
+            header.ColumnDefinitions[3].Width = new GridLength(menuExtent);
+        }
     }
 }
