@@ -21,6 +21,7 @@
     { "name": "unified-task-lock-probe", "arguments": ["--unified-task-probe-check", "--phase=lock"], "suites": ["unified-task-lock"], "interactive": true, "changesSystem": true },
     { "name": "backdrop-frames", "arguments": ["--backdrop-frames-check"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-geometry", "arguments": ["--backdrop-frames-check", "--all-operations"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
+    { "name": "backdrop-row-snapping", "arguments": ["--backdrop-frames-check", "--matrix=row-snapping"], "suites": ["folder", "backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-transparent-input", "arguments": ["--backdrop-frames-check", "--all-operations", "--plain-transparent"], "suites": ["backdrop"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-plain-ole", "arguments": ["--file-move-check", "--transparent"], "suites": ["backdrop-input"], "interactive": true, "changesSystem": false },
     { "name": "backdrop-scroll-selection", "arguments": ["--content-input-check", "--selection-only", "--selection-scrollbar-only"], "suites": ["backdrop-input"], "interactive": true, "changesSystem": false },

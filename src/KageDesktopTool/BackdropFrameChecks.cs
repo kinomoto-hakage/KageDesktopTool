@@ -215,9 +215,12 @@ internal static class BackdropFrameChecks
                                 var delta = operation == "divider"
                                     ? direction switch { HeaderPosition.Top => new Vector(0, 40), HeaderPosition.Bottom => new Vector(0, -40),
                                         HeaderPosition.Left => new Vector(40, 0), _ => new Vector(-40, 0) }
+                                    : operation == "snap" ? new Vector(direction == HeaderPosition.Right ? -12 : 12,
+                                        direction == HeaderPosition.Bottom ? -12 : 12)
                                     : new Vector((direction == HeaderPosition.Right ? -1 : 1) * (90),
                                         (direction == HeaderPosition.Bottom ? -1 : 1) * (65));
                                 delta *= area.Scale;
+                                FolderRecord? releasePreview = null;
                                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
                                 {
                                     await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "真实按下未启动尺寸交互", 20, 20);
@@ -231,14 +234,20 @@ internal static class BackdropFrameChecks
                                         Trace($"out-{repetition}-{step}");
                                     }
                                     Require(header.Record != before, "真实持有期间已更新尺寸，未延后到松开");
-                                    for (var step = steps - 1; step >= 0; step--)
+                                    for (var step = operation == "snap" ? -1 : steps - 1; step >= 0; step--)
                                     {
                                         await hold.MoveAsync(hold.Start + delta * (step / (double)steps), 18);
                                         Trace($"back-{repetition}-{step}");
                                     }
+                                    releasePreview = header.Record;
+                                    Trace($"release-preview-{repetition}");
                                 });
                                 await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "尺寸交互未结束", 30, 30);
                                 Require(!session.Input.HasPendingInput, "往返缩放的真实松开已归还输入责任");
+                                if (operation == "snap")
+                                    Require(releasePreview != null && header.Record.HeaderWidth == releasePreview.HeaderWidth
+                                        && header.Record.BodyHeight != releasePreview.BodyHeight,
+                                        "物理采样覆盖真实松手后的高度吸附，最终宽度保持");
                             }
                             File.AppendAllText(log, $"输入结束={name}/{repetition}；ms={Clock.Elapsed.TotalMilliseconds:F3}\n");
                             Trace($"end-{repetition}");
@@ -344,7 +353,13 @@ internal static class BackdropFrameChecks
     {
         var layer = args.FirstOrDefault(a => a.StartsWith("--matrix=", StringComparison.Ordinal))?[9..];
         var operations = new[] { "toggle", "resize", "divider" };
-        if (layer == "calibration")
+        if (layer == "row-snapping")
+        {
+            foreach (var frosted in new[] { false, true })
+            foreach (var direction in Enum.GetValues<HeaderPosition>())
+                yield return new($"row-snapping-{frosted}", frosted, 0, 50, direction, "snap", 4);
+        }
+        else if (layer == "calibration")
         {
             foreach (var frosted in new[] { false, true })
             foreach (var opacity in new[] { .5, 1d })
