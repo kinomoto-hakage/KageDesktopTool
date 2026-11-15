@@ -14,7 +14,8 @@
 | [01 背景修复](issues/01-fix-backdrop-flicker.md) | `codex/folder-desktop-upgrade-integration` | 原通过记录保留；2026-11-11 用户已勾选最后一项阶段检查并指定实施 02，按此进入后续门槛；01 的原未提交勾选保留 |
 | [15 关于页与日志](issues/15-about-and-offline-changelog.md) | `codex/folder-upgrade-15-about` | 已 resolved；合并 c14701d，同包工程与真实检查通过，独立审查无剩余发现 |
 | [02 统一任务可行性](issues/02-verify-unified-task-feasibility.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved；用户确认的有限例外下，candidate24 同包七项、真实锁屏／解锁、CI、双轴审查和最终恢复审计完成，见[验收结论](unified-task-feasibility-20261113.md) |
-| 03–14、16 | 尚未开始 | 02 门槛已解除，03 可开始；其余仍按各自直接前置及阶段用户检查顺序推进，不表示正式统一任务功能已完成 |
+| [03 几何、缩放与恢复](issues/03-geometry-resize-recovery.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved；2026-11-15 完整95项业务、CI、双轴审查与18项同包检查完成，进程及恢复闭合，硬件未测范围和自动Win+D兼容性独立记录；见[工程验收记录](../../docs/verification/folder-geometry-resize-recovery.md) |
+| 04–14、16 | 尚未开始 | 仍按各自直接前置及阶段用户检查顺序推进，不表示正式统一任务功能已完成 |
 
 ## 会话与历史现场核对
 
