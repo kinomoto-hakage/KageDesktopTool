@@ -13,7 +13,7 @@ namespace Kage.Desktop;
 // 从真实输入进入正式布局事务，按实际绘制的基础行和视口验收，避免用吸附算法验证自身。
 internal static class RowSnappingChecks
 {
-    internal static int Run(bool smoke = false)
+    internal static int Run(bool smoke = false, bool casesOnly = false)
     {
         using var session = new DesktopCheckSession("row-snapping");
         var evidence = DesktopCheckSession.EvidenceFor("row-snapping");
@@ -56,11 +56,18 @@ internal static class RowSnappingChecks
                     ResizeEdges.Top | ResizeEdges.Left, ResizeEdges.Top | ResizeEdges.Right,
                     ResizeEdges.Bottom | ResizeEdges.Left, ResizeEdges.Bottom | ResizeEdges.Right };
                 var renderedRows = new Dictionary<(ContentView, int), double>();
-                foreach (var direction in smoke ? new[] { HeaderPosition.Top } : Enum.GetValues<HeaderPosition>())
-                foreach (var mode in smoke ? new[] { ContentView.List } : Enum.GetValues<ContentView>())
-                foreach (var size in smoke ? new[] { 48 } : new[] { 16, 32, 48, 96 })
+                var renderedGaps = new Dictionary<(ContentView, int), double>();
+                void RequireCapacity(double capacity, double row, double gap, string description)
                 {
-                    foreach (var edge in smoke ? new[] { ResizeEdges.Bottom } : edges)
+                    var rows = Math.Round((capacity + gap) / (row + gap));
+                    Require(rows >= 1 && Math.Abs(capacity - (rows * row + (rows - 1) * gap)) < .01,
+                        $"{description}；容量={capacity}；行高={row}；间距={gap}");
+                }
+                foreach (var direction in smoke || casesOnly ? new[] { HeaderPosition.Top } : Enum.GetValues<HeaderPosition>())
+                foreach (var mode in smoke ? new[] { ContentView.List } : Enum.GetValues<ContentView>())
+                foreach (var size in smoke || casesOnly ? new[] { 48 } : new[] { 16, 32, 48, 96 })
+                {
+                    foreach (var edge in smoke || casesOnly ? new[] { ResizeEdges.Bottom } : edges)
                     {
                         await Seed(record with { HeaderPosition = direction, ViewMode = mode, GridIconSize = size, ListIconSize = size, TileIconSize = size });
                         var before = header.VisibleBounds;
@@ -69,7 +76,11 @@ internal static class RowSnappingChecks
                         var first = (ListBoxItem)header.Contents.Items.Items[0];
                         var row = first.ActualHeight * area.Scale;
                         renderedRows[(mode, size)] = row;
-                        var gap = mode == ContentView.Tile ? 8 * area.Scale : 0;
+                        var firstTop = first.PointToScreen(new Point()).Y;
+                        var nextTop = header.Contents.Items.Items.Cast<ListBoxItem>().Select(item => item.PointToScreen(new Point()).Y)
+                            .First(top => top > firstTop + .1);
+                        var gap = nextTop - firstTop - row;
+                        renderedGaps[(mode, size)] = gap;
                         viewer.ScrollToVerticalOffset(first.ActualHeight / 2);
                         await Task.Delay(30);
                         var thumb = header.ResizeHandles[edge];
@@ -98,9 +109,7 @@ internal static class RowSnappingChecks
                         if (vertical)
                         {
                             var capacity = viewer.ViewportHeight * area.Scale;
-                            var rows = Math.Round((capacity + gap) / (row + gap));
-                            Require(rows >= 1 && Math.Abs(capacity - (rows * row + (rows - 1) * gap)) < .01,
-                                $"实际净视口容纳完整行：{direction}/{mode}/{size}/{edge}；容量={capacity}；行高={row}；间距={gap}");
+                            RequireCapacity(capacity, row, gap, $"实际净视口容纳完整行：{direction}/{mode}/{size}/{edge}");
                         }
                         else Require(final.BodyHeight == original.BodyHeight, "仅改宽不吸附");
                         Require(Math.Abs(viewer.VerticalOffset - Math.Min(offset, viewer.ScrollableHeight)) < .01, "保留半行偏移，仅限制滚动末端");
@@ -111,7 +120,7 @@ internal static class RowSnappingChecks
                 if (!smoke)
                 {
                     await SpecialCases();
-                    File.AppendAllText(log, "矩阵完成：三视图×四档×四向×八方向，共384次真实缩放；另含空／单项、提示、覆盖层、取消与保存失败。\n");
+                    File.AppendAllText(log, casesOnly ? "附加场景完成。\n" : "矩阵完成：三视图×四档×四向×八方向，共384次真实缩放；另含空／单项、提示、覆盖层、取消与保存失败。\n");
                 }
                 exit = 0;
 
@@ -133,10 +142,8 @@ internal static class RowSnappingChecks
                         var viewer = ContentPointerInput.Descendant<ScrollViewer>(header.Contents.Items)!;
                         var capacity = viewer.ViewportHeight * area.Scale;
                         var row = renderedRows[(mode, size)];
-                        var gap = mode == ContentView.Tile ? 8 * area.Scale : 0;
-                        var rows = Math.Round((capacity + gap) / (row + gap));
-                        Require(rows >= 1 && Math.Abs(capacity - (rows * row + (rows - 1) * gap)) < .01,
-                            $"附加场景实际净容量完整：{mode}/{size}；容量={capacity}；行高={row}");
+                        var gap = renderedGaps[(mode, size)];
+                        RequireCapacity(capacity, row, gap, $"附加场景实际净容量完整：{mode}/{size}");
                     }
                     // 空／单项的容量仍使用同一真实字体基线，不由项目数量压缩。
                     var holding = Path.Combine(root, "暂存内容");
@@ -163,9 +170,8 @@ internal static class RowSnappingChecks
                     await session.Input.KeyAsync(DesktopInputTarget.For(runtime, header, icon), 0x71);
                     Require(header.Contents.Renaming, "真实F2建立临时改名覆盖层");
                     var cellHeight = cells[0].ActualHeight;
-                    await Resize(ResizeEdges.Right | ResizeEdges.Bottom, new Vector(17, 17));
-                    Capacity(ContentView.Tile, 48);
-                    Require(cells[0].ActualHeight == cellHeight, "全文／改名覆盖层不改变基础行");
+                    Require(cellHeight * area.Scale == renderedRows[(ContentView.Tile, 48)] && Saved().BodyHeight == record.BodyHeight,
+                        "全文／改名覆盖层不改变基础行和外框");
                     if (header.Contents.Renaming)
                     {
                         header.Activate();
@@ -173,6 +179,8 @@ internal static class RowSnappingChecks
                         editor.Focus();
                         await session.Input.KeyAsync(DesktopInputTarget.For(runtime, header, editor), 0x1B);
                     }
+                    await Resize(ResizeEdges.Right | ResizeEdges.Bottom, new Vector(17, 17));
+                    Capacity(ContentView.Tile, 48);
                     // 失联提示按最终窄宽度换行；恢复后不自行调整外框。
                     var disconnected = path + "-断开";
                     Directory.Move(path, disconnected);
@@ -207,9 +215,25 @@ internal static class RowSnappingChecks
                         await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "丢失捕获未取消");
                     });
                     Require(Saved() == original && header.Record == original, "真实捕获丢失不提交吸附");
+                    await Resize(ResizeEdges.Bottom, new Vector(0, 17), async () =>
+                    {
+                        SendMessage(new System.Windows.Interop.WindowInteropHelper(runtime.Controller).Handle, 0x1A, IntPtr.Zero, IntPtr.Zero);
+                        await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "系统度量变化通知未取消预览");
+                    });
+                    Require(Saved() == original && header.Record == original, "系统字体／显示度量通知立即取消，不用旧度量吸附");
                     var restarted = new DesktopWorkspace(disk, new NoStartup());
                     Require((await restarted.InitializeAsync(displays)).Succeeded && restarted.Snapshot.Folders.Single().Folder == original,
                         "重启不自行吸附合法旧高度");
+                    foreach (var direction in Enum.GetValues<HeaderPosition>())
+                    {
+                        await Seed(record with { HeaderHeight = 48.2, SideHeaderWidth = 96.2, HeaderPosition = direction,
+                            ViewMode = ContentView.Tile, TileIconSize = 48 });
+                        var before = Saved();
+                        await Resize(ResizeEdges.Bottom, new Vector(0, 17));
+                        Capacity(ContentView.Tile, 48);
+                        Require(Saved().HeaderHeight == before.HeaderHeight && Saved().SideHeaderWidth == before.SideHeaderWidth,
+                            "小数头部厚度不随吸附改变");
+                    }
                 }
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }
@@ -241,4 +265,5 @@ internal static class RowSnappingChecks
         public void WriteCommand(string? command) => throw new InvalidOperationException();
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wp, IntPtr lp);
 }

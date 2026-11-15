@@ -138,6 +138,7 @@ internal sealed partial class FolderContents : DockPanel
         var factory = new FrameworkElementFactory(typeof(ContentGridPanel));
         factory.SetValue(ContentGridPanel.ViewProperty, folder.Folder.View);
         factory.SetValue(ContentGridPanel.IconSizeProperty, iconSize);
+        factory.SetValue(ContentGridPanel.RowSpacingProperty, ContentGridPanel.RowGap(folder.Folder.View, scale));
         factory.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         Items.ItemsPanel = new ItemsPanelTemplate(factory);
         var selected = Items.SelectedItems.Cast<ListBoxItem>().Select(item => (string)item.Tag).ToHashSet(StringComparer.OrdinalIgnoreCase);

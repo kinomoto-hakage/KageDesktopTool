@@ -316,7 +316,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
                 var offset = viewer.VerticalOffset;
                 var metrics = NativeViewMetrics.ForScale(displayScale);
                 var row = (int)Math.Round(metrics.ContentRowHeight(Record.View, Record.IconSize, displayScale) * displayScale);
-                var gap = (int)Math.Round(ContentGridPanel.RowGap(Record.View) * displayScale);
+                var gap = (int)Math.Round(ContentGridPanel.RowGap(Record.View, displayScale) * displayScale);
                 var fixedHeight = FolderGeometry.For(Record, displayScale).Height - (int)Math.Round(viewer.ViewportHeight * displayScale);
                 if (completed.SnapRows(new(row, gap, fixedHeight)))
                 {

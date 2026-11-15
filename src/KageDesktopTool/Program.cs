@@ -16,7 +16,7 @@ public static class Program
         if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview");
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
-        if (args.Contains("--row-snapping-check")) return RowSnappingChecks.Run(args.Contains("--smoke"));
+        if (args.Contains("--row-snapping-check")) return RowSnappingChecks.Run(args.Contains("--smoke"), args.Contains("--cases-only"));
         if (args.Contains("--views-appearance-check")) return ViewsAppearanceChecks.Run(args.Contains("--rename-only"));
         if (args.Contains("--about-settings-check")) return AboutSettingsChecks.Run(args.Contains("--recovery-probe"));
         if (args.Contains("--desktop-gestures-recovery-check")) return DesktopGestureRecoveryWindowsChecks.Run();

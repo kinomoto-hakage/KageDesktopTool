@@ -13,12 +13,15 @@ internal sealed class ContentGridPanel : WrapPanel
         new FrameworkPropertyMetadata(ContentView.Grid, FrameworkPropertyMetadataOptions.AffectsMeasure));
     internal static readonly DependencyProperty IconSizeProperty = DependencyProperty.Register(nameof(IconSize), typeof(int), typeof(ContentGridPanel),
         new FrameworkPropertyMetadata(48, FrameworkPropertyMetadataOptions.AffectsMeasure));
+    internal static readonly DependencyProperty RowSpacingProperty = DependencyProperty.Register(nameof(RowSpacing), typeof(double), typeof(ContentGridPanel),
+        new FrameworkPropertyMetadata(8.0, FrameworkPropertyMetadataOptions.AffectsMeasure));
     internal ContentView View => (ContentView)GetValue(ViewProperty);
     internal int IconSize => (int)GetValue(IconSizeProperty);
+    internal double RowSpacing => (double)GetValue(RowSpacingProperty);
     private int columns = 1;
     private double cellWidth, cellHeight;
-    internal static double RowGap(ContentView view) => view == ContentView.Tile ? 8 : 0;
-    private double Gap => RowGap(View);
+    internal static double RowGap(ContentView view, double scale) => view == ContentView.Tile ? Math.Round(8 * scale) / scale : 0;
+    private double Gap => View == ContentView.Tile ? RowSpacing : 0;
     internal static readonly DependencyProperty NameOverflowProperty = DependencyProperty.RegisterAttached(
         "NameOverflow", typeof(double), typeof(ContentGridPanel), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsParentMeasure));
 
@@ -28,7 +31,7 @@ internal sealed class ContentGridPanel : WrapPanel
         {
             var width = double.IsFinite(constraint.Width) ? Math.Max(0, constraint.Width) : 320;
             var minimum = IconSize switch { 16 => 176, 32 => 208, 48 => 240, _ => 320 };
-            columns = View == ContentView.Tile ? Math.Max(1, (int)Math.Floor((width + 8) / (minimum + 8))) : 1;
+            columns = View == ContentView.Tile ? Math.Max(1, (int)Math.Floor((width + Gap) / (minimum + Gap))) : 1;
             cellWidth = Math.Max(0, (width - (columns - 1) * Gap) / columns);
             cellHeight = 0;
             foreach (UIElement child in InternalChildren)

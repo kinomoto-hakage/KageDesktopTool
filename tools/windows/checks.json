@@ -4,6 +4,7 @@
   "checks": [
     { "name": "row-snapping", "arguments": ["--row-snapping-check"], "suites": ["folder", "release"], "interactive": true, "changesSystem": false },
     { "name": "row-snapping-smoke", "arguments": ["--row-snapping-check", "--smoke"], "suites": ["folder-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "row-snapping-cases", "arguments": ["--row-snapping-check", "--cases-only"], "suites": ["folder-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "tile-plain-ole", "arguments": ["--file-move-check", "--transparent", "--tile"], "suites": ["views"], "interactive": true, "changesSystem": false },
     { "name": "tile-frosted-ole", "arguments": ["--frosted-ole-check", "--tile"], "suites": ["views"], "interactive": true, "changesSystem": false },
     { "name": "views-rename", "arguments": ["--views-appearance-check", "--rename-only"], "suites": ["views-diagnostic"], "interactive": true, "changesSystem": false },
