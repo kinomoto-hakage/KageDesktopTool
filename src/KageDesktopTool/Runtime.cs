@@ -190,6 +190,7 @@ internal sealed class Runtime : IDisposable
     private void RequestDisplayRefresh()
     {
         displayRefreshPending = true;
+        if (Interacting) CancelLayoutPreview();
         NativeViewMetrics.Invalidate();
         ShellIcons.Invalidate();
         Dispatch(async () => await RefreshDisplayEnvironmentAsync());

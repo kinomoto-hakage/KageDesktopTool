@@ -134,8 +134,7 @@ internal sealed partial class FolderContents : DockPanel
         var lineHeight = metrics.LineHeight(scale);
         var gridWidth = Math.Ceiling(Math.Max(iconSize + 32, metrics.FontSize * 6 + iconSize / 2.0));
         var iconRow = iconSize + 6 + iconSize / 8.0;
-        var gridHeight = Math.Ceiling(iconRow + lineHeight * 3 + 8);
-        var rowHeight = iconSize == (int)ContentIconSize.Small ? metrics.ListHeight : Math.Max(metrics.ListHeight, iconSize + 8);
+        var rowHeight = metrics.ContentRowHeight(folder.Folder.View, iconSize, scale);
         var factory = new FrameworkElementFactory(typeof(ContentGridPanel));
         factory.SetValue(ContentGridPanel.ViewProperty, folder.Folder.View);
         factory.SetValue(ContentGridPanel.IconSizeProperty, iconSize);
@@ -196,7 +195,7 @@ internal sealed partial class FolderContents : DockPanel
             }
             cell.Children.Add(image);
             cell.Children.Add(text);
-            Items.Items.Add(new ListBoxItem { Tag = entry.ActualPath, Content = cell, Width = grid ? gridWidth : double.NaN, Height = grid ? gridHeight : tile ? Math.Max(iconSize, 3 * lineHeight) + 12 : rowHeight, BorderThickness = new Thickness(1 / scale), Margin = new Thickness(0), Padding = tile ? new Thickness(6 - 1 / scale) : new Thickness(2, 0, 2, 0), HorizontalAlignment = grid ? HorizontalAlignment.Left : HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, ToolTip = entry.ActualPath, IsSelected = preserved.Contains(entry.ActualPath) });
+            Items.Items.Add(new ListBoxItem { Tag = entry.ActualPath, Content = cell, Width = grid ? gridWidth : double.NaN, Height = rowHeight, BorderThickness = new Thickness(1 / scale), Margin = new Thickness(0), Padding = tile ? new Thickness(6 - 1 / scale) : new Thickness(2, 0, 2, 0), HorizontalAlignment = grid ? HorizontalAlignment.Left : HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, ToolTip = entry.ActualPath, IsSelected = preserved.Contains(entry.ActualPath) });
         }
         rebuildingNames = false;
         QueueNames(false, offset);

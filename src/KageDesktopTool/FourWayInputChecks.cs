@@ -206,9 +206,9 @@ internal static partial class ContentInputChecks
                     var corner = new Vector(direction == HeaderPosition.Right ? -12 * scale : 12 * scale,
                         direction == HeaderPosition.Bottom ? -10 * scale : 10 * scale);
                     await Resize(header.ResizeGrip, corner);
-                    Require(Saved().HeaderWidth > before.HeaderWidth && Saved().BodyHeight > before.BodyHeight
+                    Require(Saved().HeaderWidth > before.HeaderWidth
                         && Saved().HeaderHeight == before.HeaderHeight && Saved().SideHeaderWidth == before.SideHeaderWidth,
-                        "四向真实远端外角保持厚度并调展示宽高"); Bounds();
+                        "四向真实远端外角保持厚度并调展示宽度，高度按最近完整行吸附"); Bounds();
                     // 同一内容视口组合验证全文、滚动、选择清除和双击打开。
                     await workspace.SetContentViewAsync(target.Id, true, 16, ContentSortKey.Name, false); runtime.Render();
                     await header.Contents.IconsLoaded; header.UpdateLayout();

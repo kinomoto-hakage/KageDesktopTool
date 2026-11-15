@@ -1,9 +1,9 @@
 # 05: 实现完整行吸附并交付 Folder 组合阶段
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: Codex（2026-11-15）
 Created: 2026-10-24
 
 **What to build:** 符合触发条件的高度缩放松手后选择最近合法完整行，保留固定边与连续滚动，并形成完整 Folder 阶段检查包。
@@ -49,5 +49,7 @@ Created: 2026-10-24
 - [Windows 验证与交接](../../../docs/retro/windows-verification.md)
 
 ## Comments
+
+2026-11-15 用户指定实施本票；起始提交 `7882302`，当前分支 `codex/folder-desktop-upgrade-integration`，工作区干净，前置04已 resolved。用户确认沿 `IDesktopWorkspace`／布局会话与真实 Windows 两层边界实施 TDD。审查固定起点为 `7882302`；完整 Folder 阶段在用户检查前保持待验收。
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。

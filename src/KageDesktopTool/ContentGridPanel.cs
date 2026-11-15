@@ -17,7 +17,8 @@ internal sealed class ContentGridPanel : WrapPanel
     internal int IconSize => (int)GetValue(IconSizeProperty);
     private int columns = 1;
     private double cellWidth, cellHeight;
-    private double Gap => View == ContentView.Tile ? 8 : 0;
+    internal static double RowGap(ContentView view) => view == ContentView.Tile ? 8 : 0;
+    private double Gap => RowGap(View);
     internal static readonly DependencyProperty NameOverflowProperty = DependencyProperty.RegisterAttached(
         "NameOverflow", typeof(double), typeof(ContentGridPanel), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsParentMeasure));
 

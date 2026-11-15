@@ -38,6 +38,9 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("完整行吸附最近容量与一次提交", RowSnappingChecks.NearestCapacity),
+    ("完整行吸附四向固定边同距与碰撞", RowSnappingChecks.FixedEdgesAndLimits),
+    ("完整行吸附触发取消刷新与保存回退", RowSnappingChecks.TriggersAndTransactions),
     ("三视图独立档位保存失败与重启", ThreeViewChecks.ThreeViews),
     ("三视图旧配置映射与损坏保护", ThreeViewChecks.LegacyViews),
     ("三视图真实改名确认后保持位置", ThreeViewChecks.RenameKeepsPosition),
@@ -139,7 +142,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

@@ -94,16 +94,23 @@ internal static class GeometryInputChecks
                             var dy = edge.HasFlag(ResizeEdges.Top) ? -12 : edge.HasFlag(ResizeEdges.Bottom) ? 12 : 0;
                             await hold.MoveAsync(hold.Start + new Vector(dx, dy));
                             await DesktopCheckSession.WaitAsync(() => header.Record != initial, "真实缩放未产生预览");
+                            var preview = FolderGeometry.For(header.Record, area.Scale);
+                            Require(preview.X == before.X + dx * (edge.HasFlag(ResizeEdges.Left) ? 1 : 0)
+                                && preview.Y == before.Y + dy * (edge.HasFlag(ResizeEdges.Top) ? 1 : 0)
+                                && preview.Width == before.Width + 12 * ((edge & (ResizeEdges.Left | ResizeEdges.Right)) != 0 ? 1 : 0)
+                                && preview.Height == before.Height + 12 * ((edge & (ResizeEdges.Top | ResizeEdges.Bottom)) != 0 ? 1 : 0),
+                                "松手前连续预览严格跟随物理像素输入");
                             Require(Saved() == initial && store.Saves == saves, "按住期间不写配置");
                         });
                         await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "真实松手未完成提交");
                         var after = FolderGeometry.For(Saved(), area.Scale);
                         Require(after.X == before.X - (edge.HasFlag(ResizeEdges.Left) ? 12 : 0)
-                            && after.Y == before.Y - (edge.HasFlag(ResizeEdges.Top) ? 12 : 0)
                             && after.X + after.Width == before.X + before.Width + (edge.HasFlag(ResizeEdges.Right) ? 12 : 0)
-                            && after.Y + after.Height == before.Y + before.Height + (edge.HasFlag(ResizeEdges.Bottom) ? 12 : 0),
+                            && (edge.HasFlag(ResizeEdges.Top) ? after.Y + after.Height == before.Y + before.Height : after.Y == before.Y)
+                            && (expanded && (edge & (ResizeEdges.Top | ResizeEdges.Bottom)) != 0
+                                || after.Height == before.Height + ((edge & (ResizeEdges.Top | ResizeEdges.Bottom)) != 0 ? 12 : 0)),
                             $"真实固定边：{mode} {direction} 展开={expanded} {edge}；之前={before}；之后={after}；记录={Saved()}");
-                        Require(store.Saves == saves + 1, "正常松手只写一次完整布局");
+                        Require(store.Saves == saves + (Saved() == initial ? 0 : 1), "正常松手至多写一次完整布局，无变化不写");
                         Bounds(Saved());
                     }
                     await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, $"{mode}-{direction}-{expanded}.png"),

@@ -306,6 +306,26 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         var completed = interaction;
         if (completed == null) return;
+        if (resizePoint != null && resizingEdges != ResizeEdges.None && Record.Expanded)
+        {
+            // 连续预览已确定最后合法宽度；现在才按该宽度下实际提示与工具栏扣除净视口。
+            Surface.UpdateLayout();
+            var viewer = ContentPointerInput.Descendant<ScrollViewer>(Contents.Items);
+            if (viewer != null)
+            {
+                var offset = viewer.VerticalOffset;
+                var metrics = NativeViewMetrics.ForScale(displayScale);
+                var row = (int)Math.Round(metrics.ContentRowHeight(Record.View, Record.IconSize, displayScale) * displayScale);
+                var gap = (int)Math.Round(ContentGridPanel.RowGap(Record.View) * displayScale);
+                var fixedHeight = FolderGeometry.For(Record, displayScale).Height - (int)Math.Round(viewer.ViewportHeight * displayScale);
+                if (completed.SnapRows(new(row, gap, fixedHeight)))
+                {
+                    runtime.Preview(completed);
+                    Surface.UpdateLayout();
+                    viewer.ScrollToVerticalOffset(Math.Min(offset, viewer.ScrollableHeight));
+                }
+            }
+        }
         interaction = null;
         resizePoint = null;
         completed.EndDrag();

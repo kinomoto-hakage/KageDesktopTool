@@ -10,6 +10,7 @@ public sealed class LayoutInteraction
     private readonly DisplayArea[] displays;
     private FolderSnapshot[] folders;
     private (int X, int Y)? anchor;
+    private ResizeEdges verticalResizeEdge;
     internal bool Dragged { get; private set; }
     internal DisplayArea? DropDisplay { get; private set; }
     public bool PlacementValid { get; private set; } = true;
@@ -90,7 +91,36 @@ public sealed class LayoutInteraction
             }
             if (stopX && stopY) break;
         }
-        return current != original && Replace(current, occupied);
+        var changed = current != original && Replace(current, occupied);
+        if (changed && FolderGeometry.For(current, area.Scale).Height != FolderGeometry.For(original, area.Scale).Height)
+            verticalResizeEdge = edges & (ResizeEdges.Top | ResizeEdges.Bottom);
+        return changed;
+    }
+
+    public bool SnapRows(ContentRowMetrics metrics)
+    {
+        if (Closed || Dragged || verticalResizeEdge == ResizeEdges.None || metrics.Height <= 0 || metrics.Gap < 0 || metrics.FixedHeight < 0)
+            return false;
+        var current = folders.Single(f => f.Folder.Id == target).Folder;
+        var area = HeaderLayout.DisplayFor(current, displays);
+        if (!current.Expanded || area == null) return false;
+        var bounds = FolderGeometry.For(current, area.Scale);
+        if (bounds.Height == FolderGeometry.For(Original.Single(f => f.Id == target), area.Scale).Height) return false;
+        var occupied = HeaderLayout.Occupied(folders, target, displays);
+        FolderRecord? best = null;
+        var distance = int.MaxValue;
+        // 固定宽度与对边，候选矩形互相包含；合法终点也不会穿过中途障碍。
+        for (long height = (long)metrics.FixedHeight + metrics.Height; height <= area.Height; height += (long)metrics.Height + metrics.Gap)
+        {
+            var delta = (int)height - bounds.Height;
+            var candidate = ResizeAxis(current, verticalResizeEdge, 0,
+                verticalResizeEdge == ResizeEdges.Top ? -delta : delta, area.Scale);
+            var nextDistance = Math.Abs(delta);
+            if (nextDistance >= distance || !FolderSizeLimits.Valid(candidate) || !HeaderLayout.Fits(candidate, area, [area], occupied)) continue;
+            best = candidate;
+            distance = nextDistance;
+        }
+        return best != null && Replace(best, occupied);
     }
 
     private static FolderRecord ResizeAxis(FolderRecord current, ResizeEdges edges, int dx, int dy, double scale)
