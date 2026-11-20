@@ -1,6 +1,6 @@
 ﻿{
   "schemaVersion": 1,
-  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child", "notes-restart-child"],
+  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child", "notes-restart-child", "notes-manual"],
   "checks": [
     { "name": "notes-editor", "arguments": ["--notes-editor-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
     { "name": "notes-images", "arguments": ["--notes-images-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
