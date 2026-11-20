@@ -96,7 +96,7 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
             WindowsPaths.Name(notes.DirectoryName);
             var path = Path.Combine(WindowsPaths.Root(state.Root), notes.DirectoryName);
             bool Same(string other) => string.Equals(path, WindowsPaths.Root(other), StringComparison.OrdinalIgnoreCase);
-            if (notes.Id == Guid.Empty || state.PendingRootMigration != null
+            if (notes.Id == Guid.Empty || !Enum.IsDefined(notes.Phase) || state.PendingRootMigration != null
                 || state.Folders.Any(folder => Same(Path.Combine(folder.ContentRoot ?? state.Root, folder.Name)))
                 || state.RetainedFolders.Any(folder => Same(folder.ContentPath))
                 || state.PendingCreate is { } pending && Same(Path.Combine(pending.ContentRoot ?? state.Root, pending.Name)))

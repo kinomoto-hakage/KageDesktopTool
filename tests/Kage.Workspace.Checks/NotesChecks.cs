@@ -57,6 +57,12 @@ internal static class NotesChecks
         Require((await workspace.SelectNoteAsync(second)).Succeeded, "保存当前便签选择");
         Require((await workspace.CreateFolderAsync("独立内容")).Succeeded, "创建独立 Folder");
         var folder = workspace.Snapshot.Folders.Single();
+        var incoming = Path.Combine(fixture.Home, "不能混入便签.txt");
+        File.WriteAllText(incoming, "个人文件");
+        var moved = await workspace.MoveAsync([opened.ActualPath!, file], MoveTarget.Folder(folder.Folder.Id));
+        Require(moved.Items.All(item => item.Outcome == Outcome.Failed) && File.Exists(file), "内容操作不能移出便签区域或内部文件");
+        moved = await workspace.MoveAsync([incoming], MoveTarget.Directory(opened.ActualPath!));
+        Require(moved.Items.Single().Outcome == Outcome.Failed && File.Exists(incoming), "内容操作不能向便签区域写入");
         Require((await workspace.DeleteFolderAsync(folder.Folder.Id, FolderDeleteChoice.Recycle)).Succeeded, "移除 Folder");
         workspace = await OpenWorkspace(fixture);
         Require((await workspace.OpenNotesAsync()).Succeeded, "再次打开");
@@ -93,10 +99,13 @@ internal static class NotesChecks
         workspace = await OpenWorkspace(fixture, failing);
         Require(!(await workspace.OpenNotesAsync()).Succeeded && workspace.Notes == null, "最终登记失败不发布便签");
         var intent = fixture.Store.Read().State.NotesArea!;
-        Require(intent.Preparing && Directory.Exists(Path.Combine(fixture.Content, intent.DirectoryName)), "已登记同一份暂存数据");
-        workspace = await OpenWorkspace(fixture);
+        Require(intent.Phase == NotesAreaPhase.Prepared && Directory.Exists(Path.Combine(fixture.Content, intent.DirectoryName)), "已登记同一份暂存数据");
+        File.WriteAllText(Path.Combine(fixture.Home, "状态", "workspace.json"), "{中断后损坏");
+        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        Require(!(await workspace.InitializeAsync(Displays)).Succeeded && (await workspace.RestoreBackupAsync()).Succeeded,
+            "主工作区配置损坏后显式恢复已登记的备份");
         var result = await workspace.OpenNotesAsync();
-        Require(result.Succeeded && fixture.Store.Read().State.NotesArea == intent with { Preparing = false }
+        Require(result.Succeeded && fixture.Store.Read().State.NotesArea == intent with { Phase = NotesAreaPhase.Ready }
             && workspace.Notes!.Items.Count == 1 && Directory.EnumerateDirectories(fixture.Content).Count() == 1,
             "重启完成同一份数据，只有一个默认条目和数据区域");
     }
@@ -123,7 +132,7 @@ internal static class NotesChecks
         public StateRead Read() => disk.Read();
         public void Save(WorkspaceState state)
         {
-            if (state.NotesArea is { Preparing: false }) throw new IOException("最终便签登记失败");
+            if (state.NotesArea is { Phase: NotesAreaPhase.Ready }) throw new IOException("最终便签登记失败");
             disk.Save(state);
         }
         public void RestoreBackup() => disk.RestoreBackup();

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -50,13 +51,14 @@ internal static class NotesEditorChecks
                 var file = Path.Combine(root, disk.Read().State.NotesArea!.DirectoryName, "notes.json");
 
                 await Click(panel.Body);
-                await Key(panel.Body, 0x41);
-                await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].Body.Length == 1 && panel.SaveStatus == "已保存", "键盘录入后自动保存");
+                await Key(panel.Body, 0x31);
+                await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].Body.Length == 1 && panel.SaveStatus == "已保存",
+                    $"键盘录入后自动保存；焦点 {panel.Body.IsKeyboardFocusWithin}；输入语言 {InputLanguageManager.Current.CurrentInputLanguage}；输入长度 {panel.Body.Text.Length}；状态 {panel.SaveStatus}");
                 Require(panel.Body.IsKeyboardFocusWithin && panel.Body.Text == workspace.Notes.Items[0].Body, "真实键盘输入写入当前正文");
                 // 长文只用于滚动和样式夹具，之后的编辑路径仍走物理按键。
                 panel.Body.Text = string.Join("\r\n", Enumerable.Range(1, 50).Select(index => $"第 {index} 行"));
                 await Key(panel.Body, 0x23, 0x11);
-                await Key(panel.Body, 0x42);
+                await Key(panel.Body, 0x32);
                 var firstBody = panel.Body.Text;
                 var firstCaret = panel.Body.CaretIndex;
                 var firstOffset = panel.Body.VerticalOffset;
@@ -69,7 +71,7 @@ internal static class NotesEditorChecks
                 await Click(panel.AddNote);
                 await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items.Count == 2 && panel.Body.IsKeyboardFocusWithin, "加号后选中新便签并聚焦正文");
                 var second = workspace.Notes.SelectedId;
-                await Key(panel.Body, 0x43);
+                await Key(panel.Body, 0x33);
                 var secondBody = panel.Body.Text;
                 await Click((ListBoxItem)panel.Index.Items[0]);
                 await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == first && Math.Abs(panel.Body.VerticalOffset - firstOffset) < 1,
@@ -78,7 +80,7 @@ internal static class NotesEditorChecks
                 await Key((ListBoxItem)panel.Index.Items[0], 0x71);
                 await DesktopCheckSession.WaitAsync(() => panel.TitleEditor.IsKeyboardFocusWithin, "列表 F2 开始原位重命名");
                 Require(panel.TitleEditor.SelectedText == "默认便签", "改名显示完整原名");
-                await Key(panel.TitleEditor, 0x44);
+                await Key(panel.TitleEditor, 0x34);
                 await Key(panel.TitleEditor, 0x0D);
                 await DesktopCheckSession.WaitAsync(() => !panel.TitleEditor.IsVisible && workspace.Notes.Items[0].Title != "默认便签", "Enter 可靠提交标题");
                 var savedTitle = workspace.Notes.Items[0].Title;
@@ -96,7 +98,7 @@ internal static class NotesEditorChecks
 
                 using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    await Key(panel.Body, 0x58);
+                    await Key(panel.Body, 0x35);
                     await DesktopCheckSession.WaitAsync(() => panel.SaveStatus.StartsWith("保存失败", StringComparison.Ordinal), "实际占用文件触发自动保存失败");
                     var draft = panel.Body.Text;
                     await Click((ListBoxItem)panel.Index.Items[1]);
@@ -108,11 +110,11 @@ internal static class NotesEditorChecks
                     await Key(panel.TitleEditor, 0x08);
                     await Key(panel.TitleEditor, 0x0D);
                     await DesktopCheckSession.WaitAsync(() => panel.SaveStatus.Contains("非空白标题"), "空标题拒绝并保持输入");
-                    await Key(panel.TitleEditor, 0x45);
+                    await Key(panel.TitleEditor, 0x36);
                     var titleDraft = panel.TitleEditor.Text;
                     await Key(panel.TitleEditor, 0x0D);
                     await DesktopCheckSession.WaitAsync(() => !panel.SaveStatus.Contains("非空白标题"), "等待真实标题保存失败");
-                    panel.Close();
+                    Require(!await panel.TryHideAsync(), "保存失败阻止收回");
                     await runtime.ExitAsync();
                     Require(panel.IsVisible && panel.TitleEditor.IsVisible && panel.TitleEditor.Text == titleDraft
                         && workspace.Notes.Items[0].Title == savedTitle && panel.Body.Text == draft && !runtime.Exiting,
@@ -126,13 +128,35 @@ internal static class NotesEditorChecks
                 var menu = ((ListBoxItem)panel.Index.Items[0]).ContextMenu!;
                 Require(menu.IsOpen && menu.Items.OfType<MenuItem>().Single().Header.Equals("重命名"), "Shift+F10 打开当前行管理菜单");
                 menu.IsOpen = false;
-                var finalized = workspace.Notes.Items[0];
+                await Click((ListBoxItem)panel.Index.Items[0]);
+                await session.Input.RightClickAsync(Target((ListBoxItem)panel.Index.Items[0]));
+                await DesktopCheckSession.WaitAsync(() => menu.IsOpen, "鼠标右键打开列表管理菜单");
+                var renameCommand = menu.Items.OfType<MenuItem>().Single();
+                await session.Input.ClickAsync(new DesktopInputTarget(panel.Dispatcher, "便签列表重命名",
+                    () => Task.FromResult(MenuHit()), MenuHit));
+                await DesktopCheckSession.WaitAsync(() => panel.TitleEditor.IsKeyboardFocusWithin, "右键命令聚焦原位标题");
+                var originalTitle = workspace.Notes.Items[0].Title;
+                var originalBody = panel.Body.Text;
+                await Key(panel.TitleEditor, 0x41, 0x11);
+                Require(panel.TitleEditor.SelectedText == originalTitle && panel.Body.Text == originalBody, "标题 Ctrl+A 仅选择焦点内文字");
+                await Key(panel.TitleEditor, 0x37);
+                await Key(panel.TitleEditor, 0x1B);
+                Require(!panel.TitleEditor.IsVisible && workspace.Notes.Items[0].Title == originalTitle, "Esc 取消改名，保留原名");
+                await Key(panel.TitleDisplay, 0x71);
+                await Key(panel.TitleEditor, 0x38);
+                var blurTitle = panel.TitleEditor.Text;
+                await Click(panel.Body);
+                await DesktopCheckSession.WaitAsync(() => !panel.TitleEditor.IsVisible && workspace.Notes.Items[0].Title == blurTitle, "失焦提交有效标题");
+                Require(panel.Body.Text == originalBody, "标题操作保留正文");
+                await CheckClipboardAsync();
                 await Click((ListBoxItem)panel.Index.Items[0]);
                 await Key((ListBoxItem)panel.Index.Items[0], 0x28);
                 await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == second, "列表方向键切换");
                 Require(panel.Body.Text == secondBody && panel.Body.CanUndo, "第二条保留自己的正文和撤销");
                 await Click((ListBoxItem)panel.Index.Items[0]);
                 await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == first, "提交重启前选择");
+                await CheckImeAsync();
+                var finalized = workspace.Notes.Items[0];
                 Capture("01-纸面与编辑.png");
 
                 Require(await panel.TryLeaveAsync(), "正常退出前保存");
@@ -156,9 +180,88 @@ internal static class NotesEditorChecks
                 DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(null, panel, element);
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(Target(element));
                 Task Key(FrameworkElement element, int key, params int[] modifiers) => session.Input.KeyAsync(Target(element), key, modifiers);
+                Point MenuHit()
+                {
+                    if (!menu.IsOpen || PresentationSource.FromVisual(renameCommand) is not HwndSource source)
+                        throw new IOException("重命名菜单的真实窗口已关闭。");
+                    var point = renameCommand.PointToScreen(new Point(renameCommand.ActualWidth / 2, renameCommand.ActualHeight / 2));
+                    if (WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) != source.Handle)
+                        throw new IOException("重命名菜单的真实落点被遮挡。");
+                    return point;
+                }
+                async Task CheckClipboardAsync()
+                {
+                    var originalClipboard = Clipboard.GetDataObject();
+                    var text = panel.Body.Text;
+                    try
+                    {
+                        await Key(panel.Body, 0x41, 0x11);
+                        Require(panel.Body.SelectedText == text, "正文 Ctrl+A 仅作用于正文");
+                        await Key(panel.Body, 0x43, 0x11);
+                        Require(Clipboard.GetText() == text, "真实系统剪贴板收到正文纯文本");
+                        await Key(panel.TitleDisplay, 0x09, 0x10);
+                        if (!panel.TitleDisplay.IsKeyboardFocusWithin) panel.TitleDisplay.Focus();
+                        await Key(panel.TitleDisplay, 0x71);
+                        await Key(panel.TitleEditor, 0x56, 0x11);
+                        Require(panel.TitleEditor.Text.Length > 1 && panel.Body.Text == text, "粘贴仅作用于标题焦点");
+                        await Key(panel.TitleEditor, 0x1B);
+                        await Click(panel.Body);
+                    }
+                    finally
+                    {
+                        if (originalClipboard == null) Clipboard.Clear();
+                        else Clipboard.SetDataObject(originalClipboard, copy: true);
+                        Log("原系统剪贴板已恢复。");
+                    }
+                }
+                async Task CheckImeAsync()
+                {
+                    await Click(panel.Body);
+                    await Key(panel.Body, 0x23, 0x11);
+                    var originalText = panel.Body.Text;
+                    var language = InputLanguageManager.Current;
+                    var originalLanguage = language.CurrentInputLanguage;
+                    var chinese = language.AvailableInputLanguages.OfType<CultureInfo>().FirstOrDefault(culture => culture.Name == "zh-CN")
+                        ?? throw new InvalidOperationException("当前 Windows 会话未提供简体中文输入法。");
+                    language.CurrentInputLanguage = chinese;
+                    var input = InputMethod.Current;
+                    var originalState = input.ImeState;
+                    var originalMode = input.ImeConversionMode;
+                    try
+                    {
+                        input.ImeState = InputMethodState.On;
+                        input.ImeConversionMode = ImeConversionModeValues.Native;
+                        await Key(panel.Body, 0x4E);
+                        await Key(panel.Body, 0x49);
+                        await Task.Delay(850);
+                        Require(workspace.Notes.Items[0].Body == originalText && panel.SaveStatus == "待保存",
+                            $"真实拼音组合停留超过保存间隔，未把临时文本写入磁盘（{language.CurrentInputLanguage}，{input.ImeState}，{input.ImeConversionMode}）");
+                        await Key(panel.Body, 0x20);
+                        await DesktopCheckSession.WaitAsync(() => panel.SaveStatus == "已保存"
+                            && panel.Body.Text.Length > originalText.Length && panel.Body.Text[originalText.Length..].Any(c => c is >= '\u4e00' and <= '\u9fff'),
+                            "中文输入法选词后保存完整候选内容");
+                        Require(workspace.Notes.Items[0].Body == panel.Body.Text, "中文组合提交后磁盘内容一致");
+                    }
+                    finally
+                    {
+                        input.ImeConversionMode = originalMode;
+                        input.ImeState = originalState;
+                        language.CurrentInputLanguage = originalLanguage;
+                        Log("便签窗口原输入法和转换模式已恢复。");
+                    }
+                }
                 void Capture(string name)
                 {
                     if (WindowsDesktop.GetForegroundWindow() != handle) throw new IOException("便签不是截图时的真实前台窗口。");
+                    foreach (var element in new FrameworkElement[] { panel.Index, panel.Body, panel.StatusDisplay,
+                        panel.TitleEditor.IsVisible ? panel.TitleEditor : panel.TitleDisplay })
+                        for (var y = 4.0; y < element.ActualHeight - 4; y += 10)
+                            for (var x = 4.0; x < element.ActualWidth - 4; x += 10)
+                            {
+                                var point = element.PointToScreen(new Point(x, y));
+                                if (WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) != handle)
+                                    throw new IOException($"便签截图被遮挡：{element.GetType().Name} {point}。");
+                            }
                     DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name));
                 }
             }
@@ -197,7 +300,7 @@ internal static class NotesEditorChecks
             {
                 var store = Store(fixture);
                 var workspace = new DesktopWorkspace(store, new NoStartup());
-                if (store.Read().State.NotesArea is not { Preparing: false }
+                if (store.Read().State.NotesArea is not { Phase: NotesAreaPhase.Ready }
                     || !(await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded)
                     throw new IOException("重启夹具没有原先已提交的便签区。");
                 using var runtime = new Runtime(workspace, enableNotes: true);

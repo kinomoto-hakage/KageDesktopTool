@@ -26,6 +26,7 @@ internal sealed partial class NotesWindow : Window
     private readonly SemaphoreSlim edits = new(1);
     private readonly DispatcherTimer saveTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly TextBlock heading = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock titleFeedback = new() { Visibility = Visibility.Collapsed, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock status = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button retry = new() { Content = "重试", Visibility = Visibility.Collapsed, MinWidth = 48 };
     private readonly Button title = new() { Background = Brushes.Transparent, BorderThickness = new(0), HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -38,7 +39,8 @@ internal sealed partial class NotesWindow : Window
     private string? titleError;
     private string? navigationError;
     private Func<Task>? retryNavigation;
-    private DesktopNote Current => workspace.Notes!.Items.Single(item => item.Id == workspace.Notes.SelectedId);
+    private Guid presentedId;
+    private DesktopNote Current => workspace.Notes!.Items.Single(item => item.Id == presentedId);
     private BodyEditor CurrentEditor => editors[Current.Id];
     private bool Renaming => rename.Visibility == Visibility.Visible;
     private bool BodyChanged => Current.Body != CurrentEditor.Box.Text;
@@ -50,6 +52,7 @@ internal sealed partial class NotesWindow : Window
     internal Button TitleDisplay => title;
     internal Button RetrySave => retry;
     internal string SaveStatus => status.Text;
+    internal FrameworkElement StatusDisplay => status;
 
     internal NotesWindow(IDesktopWorkspace workspace)
     {
@@ -60,8 +63,8 @@ internal sealed partial class NotesWindow : Window
         Index.SelectionChanged += async (_, _) =>
         {
             if (updatingList || Index.SelectedItem is not NoteRow requested) return;
-            SelectRow(Current.Id, scroll: false);
-            await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
+            SelectRow(presentedId, scroll: false);
+            if (!leaving) await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
         };
         Index.PreviewKeyDown += IndexKeyDown;
         title.PreviewMouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left) BeginRename(); };
@@ -96,25 +99,25 @@ internal sealed partial class NotesWindow : Window
             else RefocusFailedTitle();
         };
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await TrySaveOnIdleAsync(includeTitle: false); };
-        Closing += async (_, e) =>
+        Closing += (_, e) =>
         {
             if (closing) return;
             e.Cancel = true;
-            await TryHideAsync();
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () => await TryHideAsync()));
         };
         PresentSelection(focusBody: false, focusIndex: false);
     }
 
     internal async Task<bool> TryHideAsync()
     {
-        if (!await TryLeaveAsync())
+        var hidden = await FinishAsync(() =>
         {
-            RefocusFailedTitle();
-            return false;
-        }
-        CurrentEditor.Offset = Body.VerticalOffset;
-        Hide();
-        return true;
+            CurrentEditor.Offset = Body.VerticalOffset;
+            Hide();
+            return Task.FromResult(true);
+        });
+        if (!hidden) RefocusFailedTitle();
+        return hidden;
     }
 
     internal void ShowPanel(bool activate)
@@ -139,6 +142,12 @@ internal sealed partial class NotesWindow : Window
     }
 
     internal Task<bool> TryLeaveAsync() => FinishAsync();
+
+    internal Task<bool> TryExitAsync(Func<Task> exit) => FinishAsync(async () =>
+    {
+        await exit();
+        return true;
+    });
 
     private async Task NavigateAsync(Func<Task<OperationResult>> change, bool focusBody = false, bool focusIndex = false)
     {
@@ -236,6 +245,7 @@ internal sealed partial class NotesWindow : Window
 
     private async void IndexKeyDown(object sender, KeyEventArgs e)
     {
+        if (leaving) { e.Handled = true; return; }
         if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -289,7 +299,9 @@ internal sealed partial class NotesWindow : Window
         presenting = true;
         try
         {
-            foreach (var item in workspace.Notes!.Items)
+            var snapshot = workspace.Notes!;
+            presentedId = snapshot.SelectedId;
+            foreach (var item in snapshot.Items)
             {
                 if (rows.ContainsKey(item.Id)) continue;
                 var row = new NoteRow(item.Id);
@@ -404,6 +416,9 @@ internal sealed partial class NotesWindow : Window
     private void UpdateStatus()
     {
         var error = titleError ?? bodyError ?? navigationError;
+        titleFeedback.Text = titleError ?? "";
+        titleFeedback.ToolTip = titleError;
+        titleFeedback.Visibility = titleError == null ? Visibility.Hidden : Visibility.Visible;
         var next = error != null ? "保存失败：" + error
             : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : "已保存";
         retry.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;

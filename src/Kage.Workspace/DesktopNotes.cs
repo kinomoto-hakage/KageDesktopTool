@@ -6,8 +6,9 @@ namespace Kage.Workspace;
 public sealed record DesktopNote([property: JsonRequired] Guid Id, [property: JsonRequired] string Title,
     [property: JsonRequired] string Body);
 public sealed record NotesSnapshot(IReadOnlyList<DesktopNote> Items, Guid SelectedId);
+public enum NotesAreaPhase { Reserved, Prepared, Ready }
 public sealed record NotesArea([property: JsonRequired] Guid Id, [property: JsonRequired] string DirectoryName,
-    [property: JsonRequired] bool Preparing);
+    [property: JsonRequired] NotesAreaPhase Phase);
 
 public sealed partial class DesktopWorkspace
 {
@@ -22,9 +23,8 @@ public sealed partial class DesktopWorkspace
         {
             WindowsPaths.CheckRoot(state.Root, false);
             CheckAncestors(state.Root);
-            var area = state.NotesArea ?? PrepareNotesArea();
-            if (area.Preparing) FinishNotesArea(area);
-            var document = ReadNotes(NotesPath, area.Id);
+            var area = state.NotesArea ?? ReserveNotesArea();
+            var document = area.Phase == NotesAreaPhase.Ready ? ReadNotes(NotesPath, area.Id) : FinishNotesArea(area);
             if (notesDocument != null && notesDocument.Revision != document.Revision)
                 throw new IOException("便签文件已在外部改变，请重启后核对。");
             PublishNotes(document);
@@ -64,7 +64,7 @@ public sealed partial class DesktopWorkspace
     private Task<OperationResult> ChangeNotesAsync(Func<NotesDocument, NotesDocument> change) => Run(() =>
     {
         if (blocked) return Locked();
-        if (state.NotesArea is not { Preparing: false } area || notesDocument is not { } current)
+        if (state.NotesArea is not { Phase: NotesAreaPhase.Ready } area || notesDocument is not { } current)
             return new(Outcome.RecoveryRequired, "请先加载已确认归属的便签区。");
         var next = change(current);
         if (next == current) return new(Outcome.Success, "便签内容未改变。");
@@ -80,25 +80,59 @@ public sealed partial class DesktopWorkspace
 
     private bool IsNotesArea(string path) => state.NotesArea != null && SamePath(path, NotesPath);
 
-    private NotesArea PrepareNotesArea()
+    private bool TouchesNotesArea(string source, string target)
+    {
+        if (state.NotesArea is not { } area) return false;
+        bool Touches(string path) => SamePath(source, path) || IsChild(source, path) || IsChild(path, source)
+            || SamePath(target, path) || IsChild(target, path);
+        return Touches(NotesPath) || area.Phase != NotesAreaPhase.Ready && Touches(StagedNotesPath(area.Id));
+    }
+
+    private NotesArea ReserveNotesArea()
     {
         var folderPaths = state.Folders.Select(ContentPath).Concat(state.RetainedFolders.Select(folder => folder.ContentPath)).ToArray();
         if (folderPaths.Any(path => SamePath(path, state.Root) || IsChild(state.Root, path)))
             throw new IOException("存储根目录位于已有内容文件夹内，无法独立建立便签数据区域。");
-        var id = Guid.NewGuid();
-        var area = new NotesArea(id, AvailableNotesDirectory(), true);
-        var staged = StagedNotesPath(id);
-        var item = new DesktopNote(Guid.NewGuid(), "默认便签", "");
-        WindowsPaths.CreateExclusive(staged);
-        WriteNotes(staged, new(1, id, Guid.NewGuid(), item.Id, item.Id, [item]), replace: false);
+        if (Directory.EnumerateDirectories(state.Root, "便签数据*").Any(ContainsUnboundNotes))
+            throw new IOException("根目录已有便签数据，但工作区没有相应归属记录。请核对原工作区配置。");
+        var area = new NotesArea(Guid.NewGuid(), AvailableNotesDirectory(), NotesAreaPhase.Reserved);
         SaveNotesArea(area);
         return area;
     }
 
-    private void FinishNotesArea(NotesArea area)
+    private static bool ContainsUnboundNotes(string directory)
+    {
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return false;
+        var file = NotesFile(directory);
+        if (!File.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return false;
+        try
+        {
+            using var stream = File.OpenRead(file);
+            var document = JsonSerializer.Deserialize<NotesDocument>(stream);
+            return document is { AreaId: var id, DefaultId: var defaultId } && id != Guid.Empty && defaultId != Guid.Empty;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private NotesDocument FinishNotesArea(NotesArea area)
     {
         var staged = StagedNotesPath(area.Id);
-        // 中断后只能沿已登记的同一份完整数据继续；不存在完整暂存时保留现场。
+        if (area.Phase == NotesAreaPhase.Reserved)
+        {
+            if (!Directory.Exists(staged)) WindowsPaths.CreateExclusive(staged);
+            CheckAncestors(staged);
+            if (!File.Exists(NotesFile(staged)))
+            {
+                if (Directory.EnumerateFileSystemEntries(staged).Any(path => !IsNotesTemporaryFile(path)))
+                    throw new IOException("便签初始化暂存目录存在无法确认归属的内容。");
+                var item = new DesktopNote(Guid.NewGuid(), "默认便签", "");
+                WriteNotes(staged, new(1, area.Id, Guid.NewGuid(), item.Id, item.Id, [item]), replace: false);
+            }
+            ReadNotes(staged, area.Id);
+            area = area with { Phase = NotesAreaPhase.Prepared };
+            SaveNotesArea(area);
+        }
+        // 完整便签一旦登记，缺失时停止。提升目录前同步配置备份，使备份也无法重新初始化。
         if (WindowsPaths.Exists(staged))
         {
             ReadNotes(staged, area.Id);
@@ -107,10 +141,20 @@ public sealed partial class DesktopWorkspace
                 area = area with { DirectoryName = AvailableNotesDirectory() };
                 SaveNotesArea(area);
             }
+            SaveNotesArea(area);
             Directory.Move(staged, NotesPath);
         }
-        ReadNotes(NotesPath, area.Id);
-        SaveNotesArea(area with { Preparing = false });
+        var document = ReadNotes(NotesPath, area.Id);
+        SaveNotesArea(area with { Phase = NotesAreaPhase.Ready });
+        return document;
+    }
+
+    private static bool IsNotesTemporaryFile(string path)
+    {
+        const string prefix = "notes.json.tmp-";
+        var name = Path.GetFileName(path);
+        return name.StartsWith(prefix, StringComparison.Ordinal) && Guid.TryParseExact(name[prefix.Length..], "N", out _)
+            && (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
     }
 
     private void SaveNotesArea(NotesArea area)

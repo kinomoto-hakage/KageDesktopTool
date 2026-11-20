@@ -576,12 +576,18 @@ internal sealed partial class Runtime : IDisposable
         if (ChangingFolder) { ReportStatus("请先完成或关闭 Folder 操作窗口再退出。"); folderAction?.Activate(); return; }
         if (Moving) { moveDialog?.Cancel(); ReportStatus("正在结束文件移动，请等待逐项结果后再退出。"); return; }
         if (exiting) return;
-        if (NotesPanel is { } notes && !await notes.TryLeaveAsync())
+        if (NotesPanel is not { } notes) await FinishExitAsync();
+        else if (!await notes.TryExitAsync(FinishExitAsync)) notes.ShowPanel(activate: true);
+    }
+
+    private async Task FinishExitAsync()
+    {
+        if (Exiting) return;
+        if (Migrating || ChangingFolder || Moving)
         {
-            notes.ShowPanel(activate: true);
+            ReportStatus("请先完成当前工作区操作，再退出。");
             return;
         }
-        if (Exiting) return;
         CancelLayoutPreview();
         exiting = true;
         refresh.Stop();

@@ -1,9 +1,7 @@
 using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -20,8 +18,11 @@ internal sealed partial class NotesWindow
     private static readonly Brush Ink = Paper(0x352B1C);
     private static readonly Brush MutedInk = Paper(0x60523A);
     private static readonly Brush Rule = Paper(0xE9DFC5);
+    private static readonly Brush BodyRules = CreateBodyRules();
     private static readonly FontFamily BodyFont = CreateBodyFont();
     private static readonly ControlTemplate RowTemplate = CreateRowTemplate();
+    private const double BodyFontSize = 14;
+    private const double BodyLineHeight = 28;
 
     private void ConfigureWindow()
     {
@@ -84,8 +85,12 @@ internal sealed partial class NotesWindow
         var titleRow = new Grid { MinHeight = 38, Margin = new Thickness(12, 8, 15, 0) };
         titleRow.Children.Add(title);
         titleRow.Children.Add(rename);
-        DockPanel.SetDock(titleRow, Dock.Top);
-        main.Children.Add(titleRow);
+        titleFeedback.Margin = new Thickness(12, 0, 15, 2);
+        titleFeedback.Height = 15;
+        titleFeedback.Foreground = Paper(0x8B3B29);
+        var titleArea = new StackPanel { Children = { titleRow, titleFeedback } };
+        DockPanel.SetDock(titleArea, Dock.Top);
+        main.Children.Add(titleArea);
         var footer = new DockPanel
         {
             Background = BodyPaper, MinHeight = 35,
@@ -127,20 +132,43 @@ internal sealed partial class NotesWindow
         {
             AcceptsReturn = true, AcceptsTab = false, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = BodyPaper, Foreground = Ink, CaretBrush = Ink, BorderBrush = BodyPaper, BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 5, 14, 8), FontFamily = BodyFont, FontSize = 14, TabIndex = 3,
+            Background = BodyRules.Clone(), Foreground = Ink, CaretBrush = Ink, BorderBrush = BodyPaper, BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 5, 14, 8), FontFamily = BodyFont, FontSize = BodyFontSize, TabIndex = 3,
             UndoLimit = -1, IsUndoEnabled = false, Text = text
         };
         box.IsUndoEnabled = true;
         AutomationProperties.SetName(box, "便签正文");
         box.IsKeyboardFocusWithinChanged += (_, _) => box.BorderBrush = box.IsKeyboardFocusWithin ? Accent : BodyPaper;
+        var offset = new TranslateTransform();
+        box.Background.Transform = offset;
+        box.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+            offset.Y = -(e.VerticalOffset % BodyLineHeight)));
         return box;
+    }
+
+    private static Brush CreateBodyRules()
+    {
+        var brush = new DrawingBrush(new DrawingGroup
+        {
+            Children =
+            {
+                new GeometryDrawing(BodyPaper, null, new RectangleGeometry(new Rect(0, 0, 1, BodyLineHeight))),
+                new GeometryDrawing(Paper(0xF0E9D7), null, new RectangleGeometry(new Rect(0, 4, 1, 0.66)))
+            }
+        })
+        {
+            TileMode = TileMode.Tile, Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(0, 0, 1, BodyLineHeight), ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(0, 0, 1, BodyLineHeight)
+        };
+        brush.Freeze();
+        return brush;
     }
 
     // WPF 的纯文本编辑器按字体度量布行，度量使用 2 em，字形仍使用系统字体。
     private static FontFamily CreateBodyFont()
     {
-        var family = new FontFamily { LineSpacing = 2, Baseline = 1.3 };
+        var family = new FontFamily { LineSpacing = BodyLineHeight / BodyFontSize, Baseline = 1.3 };
         family.FamilyMaps.Add(new FontFamilyMap { Target = "Microsoft YaHei UI, Segoe UI, Global User Interface" });
         return family;
     }
