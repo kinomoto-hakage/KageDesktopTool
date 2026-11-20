@@ -62,8 +62,7 @@ public sealed partial class DesktopWorkspace
             ImagePlacements = placements.Count == 0 ? null : Array.AsReadOnly(placements.ToArray()) };
         if (!ValidNote(updated)) throw new ArgumentException("请输入非空白的单行标题，并保留有效正文。");
         if (!ValidPlacements(updated)) throw new ArgumentException("便签图片位置、容量或引用无效。");
-        if (body != item.Body && NoteContentLimits.CountCharacters(body) > NoteContentLimits.Characters
-            && NoteContentLimits.CountCharacters(body) > NoteContentLimits.CountCharacters(item.Body))
+        if (NoteContentLimits.IncreasesTextBeyondLimit(item.Body, body))
             throw new ArgumentException("每条便签正文最多 10 万字，本次输入未保存。");
         if (body == item.Body && updated.Title == item.Title && sameImages) return document;
         // 已提交的损坏原图保留原位置。任何新增引用都必须指向已落盘且可读的独立副本。

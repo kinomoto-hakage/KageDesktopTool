@@ -5,10 +5,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -25,6 +25,7 @@ internal static class NotesImageChecks
     private const string WebP = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAHwAAHwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAB8AAB8AANwAAAJWUDhMDwAAAC8fwAcABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAFQBAABWUDhMDwAAAC8fwAcAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAGgBAABWUDhMDwAAAC8fwAcABxDR//4HIqL/AQA=";
     private const string Avif = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGBE/9ogIaDQgMhsUx4eGZQIIIJ5QAAAARdWbC673FksXnw5ij20=";
     private const string Ico = "AAABAAIAEBAAAAAAIABaAAAAJgAAACAgAAAAACAAbgAAAIAAAACJUE5HDQoaCgAAAA1JSERSAAAAEAAAABAIAgAAAJCRaDYAAAAhSURBVHicY/zPQBpgIlE9w6gGYgATUaqQwKgGYgDJoQQAQC4BH1Q8SwkAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAIAgAAAPwY7aMAAAA1SURBVHic7dCxDQAwDMOwtP//3J6gKRt5gA3ovNl1l/fHQZIoSZQkShIliZJESaIkUZJoygejxAE/BhICGwAAAABJRU5ErkJggg==";
+    private const string Apng = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACGFjVEwAAAACAAAAAh2D8lwAAAAaZmNUTAAAAAAAAAAIAAAACAAAAAAAAAAAAAEACgAA8k66YgAAABJJREFUeJxj/M+AHTDhEB+kEgDNQQEP6EHibwAAABpmY1RMAAAAAQAAAAgAAAAIAAAAAAAAAAAAAQAKAABpPVC2AAAAF2ZkQVQAAAACeJxjZPjPgBUwYRcerBIAzEIBD4VMhLYAAAAASUVORK5CYII=";
 
     internal static async Task VerifyAsync(DesktopCheckSession session, Runtime runtime, IDesktopWorkspace workspace, string notesFile,
         Action<string> log, Action<string> capture)
@@ -140,6 +141,8 @@ internal static class NotesImageChecks
             && !panel.ImageImportStatus.StartsWith("图片导入 0/"), "批次可见进度越过首项", attempts: 200, delay: 15);
         log("取消前实测进度 " + panel.ImageImportStatus);
         Require(!await panel.TryHideAsync(), "处理期间保护收回");
+        await session.Input.ClickAsync(Target((ListBoxItem)panel.Index.Items[0]));
+        Require(workspace.Notes.SelectedId != id && panel.CancelImageImport.IsVisible, "处理期间保护目标便签不被切换");
         await runtime.ExitAsync();
         Require(!runtime.Exiting, "处理期间保护退出");
         await session.Input.ClickAsync(Target(panel.CancelImageImport));
@@ -170,6 +173,16 @@ internal static class NotesImageChecks
             Require(animation.Image.Info.Frames == 3 && (await workspace.ReadNoteImageAsync(animation.Image)).SequenceEqual(clipboardAnimation),
                 "剪贴板变化及来源移除后原动画仍完整");
         }
+        using (var tiffStream = new MemoryStream(Encode(new TiffBitmapEncoder())))
+        {
+            var data = new DataObject();
+            data.SetData("image/tiff", tiffStream);
+            data.SetData(DataFormats.Bitmap, staticBitmap);
+            Clipboard.SetDataObject(data, copy: true);
+            await Key(0x56, 0x11);
+            await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.Contains("已插入 0/1"), "剪贴板带 TIFF 原始数据时拒绝静态预览替代");
+            Require(body.ContentSnapshot.Images.Count == 3, "不支持的剪贴板原图保持原正文");
+        }
         await session.Input.ClickAsync(Target((ListBoxItem)panel.Index.Items[0]));
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == id, "重启前选回含七种格式的便签");
 
@@ -182,6 +195,10 @@ internal static class NotesImageChecks
             var method = InputMethod.Current;
             var priorState = method.ImeState;
             var priorMode = method.ImeConversionMode;
+            var restored = false;
+            session.Defer(() => { if (!restored) language.CurrentInputLanguage = priorLanguage; });
+            session.Defer(() => { if (!restored) method.ImeState = priorState; });
+            session.Defer(() => { if (!restored) method.ImeConversionMode = priorMode; });
             try
             {
                 language.CurrentInputLanguage = language.AvailableInputLanguages.OfType<CultureInfo>().Single(item => item.Name == "zh-CN");
@@ -198,9 +215,13 @@ internal static class NotesImageChecks
             }
             finally
             {
-                method.ImeConversionMode = priorMode;
-                method.ImeState = priorState;
-                language.CurrentInputLanguage = priorLanguage;
+                try { method.ImeConversionMode = priorMode; }
+                finally
+                {
+                    try { method.ImeState = priorState; }
+                    finally { language.CurrentInputLanguage = priorLanguage; }
+                }
+                restored = true;
                 log("原输入法及转换模式已恢复。");
             }
         }
@@ -226,6 +247,7 @@ internal static class NotesImageChecks
         Require(NoteImageDecoder.Validate(RepeatGif(1000, 1000), default).Frames == 1000, "1000 帧 × 100 万完整画布像素可导入");
         ExpectReject(() => NoteImageDecoder.Validate(RepeatGif(1001, 99), default), "1000 帧");
         ExpectReject(() => NoteImageDecoder.Validate(RepeatGif(1000, 1001), default), "10 亿");
+        ExpectReject(() => NoteImageDecoder.Validate(Convert.FromBase64String(Apng), default), "多图或序列");
         using var icoSmall = NoteImageDecoder.Open(Convert.FromBase64String(Ico), 16);
         using var icoLarge = NoteImageDecoder.Open(Convert.FromBase64String(Ico), 28);
         Require(icoSmall.Info.Width == 16 && icoLarge.Info.Width == 32, "ICO 按实际目标像素选择尺寸");
@@ -246,6 +268,7 @@ internal static class NotesImageChecks
     private static async Task CheckFileDialogAsync(DesktopCheckSession session, NotesWindow panel, string path)
     {
         var owner = new WindowInteropHelper(panel).Handle;
+        Clipboard.SetText(path);
         var click = session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.ImportImagesButton));
         IntPtr handle = IntPtr.Zero;
         try
@@ -253,27 +276,45 @@ internal static class NotesImageChecks
             await DesktopCheckSession.WaitAsync(() =>
             {
                 handle = WindowsDesktop.GetForegroundWindow();
-                return handle != IntPtr.Zero && handle != owner && GetWindow(handle, 4) == owner;
-            }, "显示导入图片的真实系统文件选择器");
-            await Task.Run(() =>
-            {
-                var picker = AutomationElement.FromHandle(handle);
-                var field = picker.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"))
-                    ?? throw new IOException("文件选择器缺少文件名控件。");
-                var edit = field.Current.ControlType == ControlType.Edit ? field : field.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
-                if (edit?.GetCurrentPattern(ValuePattern.Pattern) is not ValuePattern value) throw new IOException("文件名控件不可写入。");
-                value.SetValue(path);
-                var open = picker.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
-                if (open?.GetCurrentPattern(InvokePattern.Pattern) is not InvokePattern submit) throw new IOException("文件选择器缺少打开按钮。");
-                submit.Invoke();
-            });
+                if (handle == IntPtr.Zero || handle == owner || GetWindow(handle, 4) != owner) return false;
+                return HasVisibleEdit(handle);
+            }, "系统文件选择器已完成加载且显示文件名编辑控件");
             await click;
+            if (!WindowsDesktop.GetWindowRect(handle, out var bounds)) throw new IOException("无法读取文件选择器边界。");
+            var point = new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
+            var target = new DesktopInputTarget(panel.Dispatcher, "导入图片文件选择器", () => Task.FromResult(DialogPoint()),
+                DialogPoint, () => _ = DialogPoint());
+            await session.Input.KeyAsync(target, 0x4E, 0x12);
+            await session.Input.KeyAsync(target, 0x41, 0x11);
+            await session.Input.KeyAsync(target, 0x56, 0x11);
+            await session.Input.KeyAsync(target, 0x0D);
+            await DesktopCheckSession.WaitAsync(() => !WindowsDesktop.IsWindowVisible(handle), "文件选择器接受文件后关闭");
+
+            Point DialogPoint()
+            {
+                if (GetWindow(handle, 4) != owner || WindowsDesktop.GetForegroundWindow() != handle
+                    || GetAncestor(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }), 2) != handle)
+                    throw new IOException("文件选择器已失去当前项目的窗口归属或前台焦点。");
+                return point;
+            }
         }
         finally
         {
             if (handle != IntPtr.Zero && GetWindow(handle, 4) == owner) PostMessage(handle, 0x10, IntPtr.Zero, IntPtr.Zero);
         }
+    }
+
+    private static bool HasVisibleEdit(IntPtr dialog)
+    {
+        var ready = false;
+        EnumChildWindows(dialog, (child, _) =>
+        {
+            var name = new StringBuilder(64);
+            GetClassName(child, name, name.Capacity);
+            ready = WindowsDesktop.IsWindowVisible(child) && name.ToString() == "Edit";
+            return !ready;
+        }, IntPtr.Zero);
+        return ready;
     }
 
     private static async Task CheckDropAsync(DesktopCheckSession session, NotesWindow panel, string path)
@@ -316,7 +357,11 @@ internal static class NotesImageChecks
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, ChildWindowCallback callback, IntPtr parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+    private delegate bool ChildWindowCallback(IntPtr window, IntPtr parameter);
 
     private static byte[] Encode(BitmapEncoder encoder, int width = 32, int height = 32)
     {
@@ -362,11 +407,23 @@ internal static class NotesImageChecks
 
     private static ImageSource? Preview(NotePicture picture) => ((Grid)picture.Children[0]).Children.OfType<Image>().Single().Source;
 
-    private static bool IsBlueFrame(BitmapSource? source)
+    private static bool IsBlueFrame(BitmapSource? source) => HasPrimaryColor(source, channel: 0);
+
+    internal static async Task VerifyRestartPlaybackAsync(NotesWindow panel)
+    {
+        panel.Body.ScrollToEnd();
+        await DesktopCheckSession.WaitAsync(() =>
+        {
+            var visible = FindPictures(panel.Body).Where(item => item.Asset.Info.Frames == 3).ToArray();
+            return visible.Length == 2 && visible.All(item => HasPrimaryColor(Preview(item) as BitmapSource, channel: 2));
+        }, "重启后重新显示 GIF 和 WebP 的首帧", attempts: 150, delay: 10);
+    }
+
+    private static bool HasPrimaryColor(BitmapSource? source, int channel)
     {
         if (source == null || source.Format != PixelFormats.Pbgra32) return false;
         var pixel = new byte[4];
         source.CopyPixels(new Int32Rect(source.PixelWidth / 2, source.PixelHeight / 2, 1, 1), pixel, 4, 0);
-        return pixel[0] > 240 && pixel[1] < 15 && pixel[2] < 15;
+        return pixel[channel] > 240 && pixel[(channel + 1) % 3] < 15 && pixel[(channel + 2) % 3] < 15;
     }
 }

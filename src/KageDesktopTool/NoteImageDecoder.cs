@@ -208,8 +208,8 @@ internal sealed class NoteImageDecoder : IDisposable
             var length = U32(data[(offset + 4)..]);
             if (length + (long)(length & 1) > data.Length - offset - 8) throw InvalidImage();
             if (kind.SequenceEqual("VP8X"u8)) animated = length >= 10 && (data[offset + 8] & 2) != 0;
-            if (kind.SequenceEqual("ANMF"u8) && ++count > 1000)
-                throw new InvalidDataException("动画最多 1000 帧。");
+            if (kind.SequenceEqual("ANMF"u8) && ++count > NoteContentLimits.AnimationFrames)
+                throw new InvalidDataException($"动画最多 {NoteContentLimits.AnimationFrames} 帧。");
             if (kind.SequenceEqual("VP8 "u8) || kind.SequenceEqual("VP8L"u8)) staticImages++;
             offset += 8 + (int)(length + (length & 1));
         }

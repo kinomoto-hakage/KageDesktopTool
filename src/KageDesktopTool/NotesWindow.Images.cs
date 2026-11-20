@@ -11,7 +11,6 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Kage.Workspace;
 using Microsoft.Win32;
@@ -21,8 +20,6 @@ namespace Kage.Desktop;
 internal sealed partial class NotesWindow
 {
     private const string TextLimitMessage = "每条便签正文最多 10 万字，本次输入未插入。";
-    private static readonly string[] EncodedClipboardFormats =
-        ["image/gif", "GIF", "Graphics Interchange Format", "image/webp", "WebP", "image/avif", "AVIF", "image/png", "PNG", "image/jpeg", "JFIF", "JPEG", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"];
     private static readonly HashSet<ICommand> FormattingCommands =
         [EditingCommands.ToggleBold, EditingCommands.ToggleItalic, EditingCommands.ToggleUnderline,
          EditingCommands.ToggleBullets, EditingCommands.ToggleNumbering, EditingCommands.AlignLeft,
@@ -71,7 +68,7 @@ internal sealed partial class NotesWindow
                 Filter = "支持的图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico;*.avif|所有文件|*.*" };
             var start = Body.Selection.Start;
             var end = Body.Selection.End;
-            if (chooser.ShowDialog(this) == true) await ImportAsync(FileSources(chooser.FileNames), start, end);
+            if (chooser.ShowDialog(this) == true) await ImportAsync(NoteImageInput.FromFiles(chooser.FileNames), start, end);
         };
         cancelImport.Click += (_, _) => importCancellation?.Cancel();
         importDetails.Click += (_, _) => ShowBatchDetails();
@@ -160,17 +157,17 @@ internal sealed partial class NotesWindow
         box.PreviewDragOver += (_, e) =>
         {
             e.Handled = true;
-            e.Effects = CanImport && HasImages(e.Data) && (e.AllowedEffects & DragDropEffects.Copy) != 0
+            e.Effects = CanImport && NoteImageInput.HasImages(e.Data) && (e.AllowedEffects & DragDropEffects.Copy) != 0
                 ? DragDropEffects.Copy : DragDropEffects.None;
         };
         box.PreviewDrop += async (_, e) =>
         {
             e.Handled = true;
             e.Effects = DragDropEffects.None;
-            if (!CanImport || !HasImages(e.Data) || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
+            if (!CanImport || !NoteImageInput.HasImages(e.Data) || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
             try
             {
-                var sources = CaptureSources(e.Data);
+                var sources = NoteImageInput.FromData(e.Data);
                 if (sources.Count == 0) return;
                 var insertion = box.GetPositionFromPoint(e.GetPosition(box), snapToText: true) ?? box.CaretPosition;
                 e.Effects = DragDropEffects.Copy;
@@ -185,7 +182,7 @@ internal sealed partial class NotesWindow
 
     private async Task PasteAsync(IDataObject data, NoteBodyEditor box)
     {
-        var sources = CaptureSources(data);
+        var sources = NoteImageInput.FromData(data);
         if (sources.Count > 0)
         {
             await ImportAsync(sources, box.Selection.Start, box.Selection.End);
@@ -210,12 +207,7 @@ internal sealed partial class NotesWindow
         box.Read(box.Document.ContentStart, box.Selection.Start).Text + addition
         + box.Read(box.Selection.End, box.Document.ContentEnd).Text;
 
-    private bool WouldExceedTextLimit(string next)
-    {
-        if (next.Length <= NoteContentLimits.Characters) return false;
-        var count = NoteContentLimits.CountCharacters(next);
-        return count > NoteContentLimits.Characters && count > NoteContentLimits.CountCharacters(CurrentEditor.Accepted.Text);
-    }
+    private bool WouldExceedTextLimit(string next) => NoteContentLimits.IncreasesTextBeyondLimit(CurrentEditor.Accepted.Text, next);
 
     private void RejectBodyEdit()
     {
@@ -239,7 +231,7 @@ internal sealed partial class NotesWindow
         }));
     }
 
-    private async Task ImportAsync(IReadOnlyList<ImageInput> sources, TextPointer start, TextPointer end)
+    private async Task ImportAsync(IReadOnlyList<NoteImageInput> sources, TextPointer start, TextPointer end)
     {
         if (!CanImport || sources.Count == 0) return;
         var editor = CurrentEditor;
@@ -273,10 +265,10 @@ internal sealed partial class NotesWindow
                     var currentBytes = bytesUsed;
                     var staged = await Task.Run(async () =>
                     {
-                        var data = source.Read(cancellation.Token);
+                        var data = await source.Read(cancellation.Token);
                         var limit = NoteContentLimits.ImageLimit(nextCount, currentBytes + data.Length);
                         if (limit != null) throw new InvalidDataException(limit);
-                        RequireImageLength(data.Length);
+                        NoteContentLimits.CheckImageLength(data.Length);
                         var info = NoteImageDecoder.Validate(data, cancellation.Token);
                         return await workspace.StageNoteImageAsync(data, info, cancellation.Token);
                     }, cancellation.Token);
@@ -288,6 +280,7 @@ internal sealed partial class NotesWindow
                 catch (Exception error) { failures.Add($"{processed + 1}. {source.Name}：{error.Message}"); }
                 processed++;
                 UpdateProgress();
+                await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             }
             editor.Box.IsReadOnly = false;
             if (!closing && success.Count > 0) editor.Box.InsertPictures(start, end, success);
@@ -339,87 +332,4 @@ internal sealed partial class NotesWindow
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
         dialog.ShowDialog();
     }
-
-    private static bool HasImages(IDataObject data) => data.GetDataPresent(DataFormats.FileDrop, true)
-        || EncodedClipboardFormats.Any(format => data.GetDataPresent(format, false)) || data.GetDataPresent(DataFormats.Bitmap, true);
-
-    private static IReadOnlyList<ImageInput> CaptureSources(IDataObject data)
-    {
-        if (data.GetData(DataFormats.FileDrop, true) is string[] { Length: > 0 } files) return FileSources(files);
-        foreach (var format in EncodedClipboardFormats)
-        {
-            if (!data.GetDataPresent(format, false)) continue;
-            var value = data.GetData(format, false);
-            if (value is byte[] bytes)
-            {
-                RequireImageLength(bytes.Length);
-                var captured = (byte[])bytes.Clone();
-                return [new("剪贴板图片", _ => captured)];
-            }
-            if (value is Stream stream)
-            {
-                if (stream.CanSeek) stream.Position = 0;
-                var captured = ReadLimited(stream, CancellationToken.None);
-                return [new("剪贴板图片", _ => captured)];
-            }
-        }
-        if (data.GetData(DataFormats.Bitmap, true) is not BitmapSource bitmap) return [];
-        new NoteImageInfo(NoteImageFormat.Png, bitmap.PixelWidth, bitmap.PixelHeight, 1).CheckLimits();
-        var copy = BitmapFrame.Create(bitmap);
-        copy.Freeze();
-        return [new("剪贴板图片", _ => EncodeClipboardBitmap(copy))];
-    }
-
-    private static IReadOnlyList<ImageInput> FileSources(IEnumerable<string> files) => files.Select(path => new ImageInput(
-        Path.GetFileName(path), cancellation =>
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return ReadLimited(stream, cancellation);
-        })).ToArray();
-
-    private static byte[] ReadLimited(Stream stream, CancellationToken cancellation)
-    {
-        if (stream.CanSeek)
-        {
-            var length = stream.Length - stream.Position;
-            RequireImageLength(length);
-            var file = new byte[(int)length];
-            for (var offset = 0; offset < file.Length; offset += 64 * 1024)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                stream.ReadExactly(file.AsSpan(offset, Math.Min(64 * 1024, file.Length - offset)));
-            }
-            return file;
-        }
-        using var buffer = new MemoryStream();
-        var block = new byte[64 * 1024];
-        while (true)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var count = stream.Read(block, 0, block.Length);
-            if (count == 0) break;
-            RequireImageLength(buffer.Length + count);
-            buffer.Write(block, 0, count);
-        }
-        RequireImageLength(buffer.Length);
-        return buffer.ToArray();
-    }
-
-    private static void RequireImageLength(long bytes)
-    {
-        if (bytes is <= 0 or > NoteContentLimits.ImageBytes)
-            throw new InvalidDataException("单张图片原始数据必须大于 0 且不超过 20 MiB。");
-    }
-
-    private static byte[] EncodeClipboardBitmap(BitmapSource bitmap)
-    {
-        using var output = new MemoryStream();
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        encoder.Save(output);
-        RequireImageLength(output.Length);
-        return output.ToArray();
-    }
-
-    private sealed record ImageInput(string Name, Func<CancellationToken, byte[]> Read);
 }

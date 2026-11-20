@@ -13,9 +13,12 @@ namespace Kage.Desktop;
 
 internal sealed class NotePicture : StackPanel
 {
+    private const long RetainedDecodeBudget = 200L * 1024 * 1024;
     private static readonly SemaphoreSlim Decoding = new(1);
+    // 保留正在播放的画布，加快后续帧合成。挤出缓存的图片仍按需播放。
+    private static long retainedBytes;
     private readonly IDesktopWorkspace workspace;
-    private readonly Image image = new() { Stretch = Stretch.Uniform };
+    private readonly Image image = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBlock placeholder = new() { Text = "图片载入中…", TextWrapping = TextWrapping.Wrap };
     private readonly Button playback = new() { Content = "暂停", HorizontalAlignment = HorizontalAlignment.Left };
     private CancellationTokenSource? visible;
@@ -32,14 +35,14 @@ internal sealed class NotePicture : StackPanel
     private long remaining;
     private int previewWidth;
     internal NoteImage Asset { get; }
+    private long DecodeBytes => (long)Asset.Info.Width * Asset.Info.Height * 4 + 2L * Asset.Size;
 
     internal NotePicture(IDesktopWorkspace workspace, NoteImage asset)
     {
         this.workspace = workspace;
         Asset = asset;
         Margin = new Thickness(0, 2, 0, 2);
-        Width = Math.Min(asset.Info.Width, 420);
-        image.Height = Width * asset.Info.Height / asset.Info.Width;
+        Fit(Math.Min(asset.Info.Width, 420));
         var surface = new Grid { ClipToBounds = true, Children = { image, placeholder } };
         Children.Add(surface);
         AutomationProperties.SetName(this, asset.Info.Frames > 1 ? "便签动画" : "便签图片");
@@ -59,8 +62,7 @@ internal sealed class NotePicture : StackPanel
         visible.Cancel();
         visible.Dispose();
         visible = null;
-        decoder?.Dispose();
-        decoder = null;
+        TakeDecoder()?.Dispose();
         image.Source = null;
     }
 
@@ -68,17 +70,13 @@ internal sealed class NotePicture : StackPanel
     {
         if (!editor.IsVisible || !IsVisible || editor.ActualWidth <= 30) { Suspend(); return; }
         var width = Math.Min(Asset.Info.Width, editor.ActualWidth - editor.Padding.Left - editor.Padding.Right - 20);
-        if (width >= 1 && Math.Abs(width - Width) > 0.5)
-        {
-            Width = width;
-            image.Height = width * Asset.Info.Height / Asset.Info.Width;
-        }
+        if (width >= 1 && Math.Abs(width - image.Width) > 0.5) Fit(width);
         var viewport = FindViewport();
         if (viewport == null || !TransformToAncestor(viewport).TransformBounds(new Rect(RenderSize))
             .IntersectsWith(new Rect(viewport.RenderSize))) { Suspend(); return; }
         if (loading || failed) return;
         visible ??= new CancellationTokenSource();
-        var targetPixels = Math.Max(1, (int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX));
+        var targetPixels = Math.Max(1, (int)Math.Ceiling(image.Width * VisualTreeHelper.GetDpi(this).DpiScaleX));
         if (image.Source == null || targetPixels != previewWidth)
         {
             UpdateFrame(frame, loops, targetPixels, advance: false, visible.Token);
@@ -93,8 +91,7 @@ internal sealed class NotePicture : StackPanel
             {
                 finished = true;
                 playback.Content = "播放";
-                decoder?.Dispose();
-                decoder = null;
+                TakeDecoder()?.Dispose();
                 return;
             }
             nextFrame = 0;
@@ -108,6 +105,13 @@ internal sealed class NotePicture : StackPanel
         for (DependencyObject? parent = VisualTreeHelper.GetParent(this); parent != null; parent = VisualTreeHelper.GetParent(parent))
             if (parent is ScrollContentPresenter viewport) return viewport;
         return null;
+    }
+
+    private void Fit(double width)
+    {
+        Width = Math.Max(Asset.Info.Frames > 1 || failed ? 48 : 1, width);
+        image.Width = width;
+        image.Height = width * Asset.Info.Height / Asset.Info.Width;
     }
 
     private void Toggle()
@@ -124,8 +128,7 @@ internal sealed class NotePicture : StackPanel
         {
             remaining = Math.Max(0, due - Stopwatch.GetTimestamp());
             due = 0;
-            decoder?.Dispose();
-            decoder = null;
+            TakeDecoder()?.Dispose();
         }
         else due = Stopwatch.GetTimestamp() + remaining;
         playback.Content = paused ? "播放" : "暂停";
@@ -135,6 +138,7 @@ internal sealed class NotePicture : StackPanel
     {
         loading = true;
         var active = decoder;
+        var charged = active != null;
         decoder = null;
         try
         {
@@ -164,10 +168,12 @@ internal sealed class NotePicture : StackPanel
             placeholder.Visibility = Visibility.Collapsed;
             if (advance || first) remaining = rendered.Duration * Stopwatch.Frequency / 1000;
             if (!paused && (advance || first || due == 0)) due = Stopwatch.GetTimestamp() + remaining;
-            if (Asset.Info.Frames > 1 && !paused && !finished)
+            if (Asset.Info.Frames > 1 && !paused && !finished && (charged || retainedBytes + DecodeBytes <= RetainedDecodeBudget))
             {
                 decoder = active;
+                if (!charged) retainedBytes += DecodeBytes;
                 active = null;
+                charged = false;
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -175,6 +181,7 @@ internal sealed class NotePicture : StackPanel
         {
             if (cancellation.IsCancellationRequested) return;
             failed = true;
+            Fit(image.Width);
             placeholder.Text = "图片不可读";
             placeholder.ToolTip = error.Message;
             placeholder.Visibility = Visibility.Visible;
@@ -182,8 +189,17 @@ internal sealed class NotePicture : StackPanel
         }
         finally
         {
+            if (charged) retainedBytes -= DecodeBytes;
             active?.Dispose();
             loading = false;
         }
+    }
+
+    private NoteImageDecoder? TakeDecoder()
+    {
+        var active = decoder;
+        if (active != null) retainedBytes -= DecodeBytes;
+        decoder = null;
+        return active;
     }
 }

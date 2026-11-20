@@ -205,6 +205,24 @@ internal sealed class DesktopCheckSession : IDisposable
         CopyScreen(graphics, screen.Left, screen.Top, screen.Size); bitmap.Save(path);
     }
 
+    internal static void CaptureWindow(string path, Window window, IEnumerable<FrameworkElement> targets)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero || WindowsDesktop.GetForegroundWindow() != handle)
+            throw new IOException("截图目标不是实际前台窗口。");
+        foreach (var target in targets.Where(item => item.IsVisible))
+            for (var y = 4.0; y < target.ActualHeight - 4; y += 10)
+                for (var x = 4.0; x < target.ActualWidth - 4; x += 10)
+                {
+                    var point = target.PointToScreen(new Point(x, y));
+                    var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+                    if (GetAncestor(hit, 2) != handle) throw new IOException($"截图目标被遮挡：{target.GetType().Name} {point}。");
+                }
+        var start = window.PointToScreen(new Point(0, 0));
+        var end = window.PointToScreen(new Point(window.ActualWidth, window.ActualHeight));
+        SaveScreenshot(path, System.Drawing.Rectangle.FromLTRB((int)start.X, (int)start.Y, (int)end.X, (int)end.Y));
+    }
+
     internal static System.Drawing.Color Pixel(Point point)
     {
         using var bitmap = new System.Drawing.Bitmap(1, 1);

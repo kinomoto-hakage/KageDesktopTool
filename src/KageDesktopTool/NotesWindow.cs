@@ -317,6 +317,11 @@ internal sealed partial class NotesWindow : Window
         try
         {
             var snapshot = workspace.Notes!;
+            if (presentedId != snapshot.SelectedId)
+            {
+                inputFeedback = batchSummary = batchDetails = null;
+                UpdateImportFeedback();
+            }
             presentedId = snapshot.SelectedId;
             foreach (var item in snapshot.Items)
             {

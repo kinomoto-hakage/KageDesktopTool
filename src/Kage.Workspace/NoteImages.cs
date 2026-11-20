@@ -18,7 +18,7 @@ public sealed record NoteImageInfo(NoteImageFormat Format, int Width, int Height
             throw new InvalidDataException("图片画布最多 4000 万像素。");
         if (Frames > 1 && Format is not (NoteImageFormat.Gif or NoteImageFormat.WebP))
             throw new InvalidDataException("此格式不支持导入多图或序列。");
-        if (Frames > 1000 || pixels * Frames > 1_000_000_000)
+        if (Frames > NoteContentLimits.AnimationFrames || pixels * Frames > 1_000_000_000)
             throw new InvalidDataException("动画最多 1000 帧，完整画布累计最多 10 亿像素。");
     }
 }
@@ -34,8 +34,22 @@ public static class NoteContentLimits
     public const int ImageCount = 100;
     public const int ImageBytes = 20 * 1024 * 1024;
     public const long TotalImageBytes = 200L * 1024 * 1024;
+    public const int AnimationFrames = 1000;
 
     public static int CountCharacters(string text) => new StringInfo(text).LengthInTextElements;
+
+    public static bool IncreasesTextBeyondLimit(string current, string next)
+    {
+        if (next.Length <= Characters || next == current) return false;
+        var count = CountCharacters(next);
+        return count > Characters && count > CountCharacters(current);
+    }
+
+    public static void CheckImageLength(long bytes)
+    {
+        if (bytes is <= 0 or > ImageBytes)
+            throw new InvalidDataException("单张图片原始数据必须大于 0 且不超过 20 MiB。");
+    }
 
     public static string? ImageLimit(int count, long bytes) => count > ImageCount ? "每条便签最多 100 处图片。"
         : bytes > TotalImageBytes ? "每条便签的图片原始数据最多 200 MiB。" : null;
@@ -50,8 +64,7 @@ public sealed partial class DesktopWorkspace
         {
             cancellation.ThrowIfCancellationRequested();
             CheckNotesImageArea();
-            if (bytes.Length is <= 0 or > NoteContentLimits.ImageBytes)
-                throw new InvalidDataException("单张图片原始数据必须大于 0 且不超过 20 MiB。");
+            NoteContentLimits.CheckImageLength(bytes.Length);
             info.CheckLimits();
             image = new(Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length, info);
             var path = NoteImagePath(image);

@@ -300,23 +300,9 @@ internal static class NotesEditorChecks
                         Log("便签窗口原输入法和转换模式已恢复。");
                     }
                 }
-                void Capture(string name)
-                {
-                    if (WindowsDesktop.GetForegroundWindow() != handle) throw new IOException("便签不是截图时的真实前台窗口。");
-                    foreach (var element in new FrameworkElement[] { panel.Index, panel.Body, panel.StatusDisplay,
-                        panel.TitleEditor.IsVisible ? panel.TitleEditor : panel.TitleDisplay })
-                        for (var y = 4.0; y < element.ActualHeight - 4; y += 10)
-                            for (var x = 4.0; x < element.ActualWidth - 4; x += 10)
-                            {
-                                var point = element.PointToScreen(new Point(x, y));
-                                if (WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) != handle)
-                                    throw new IOException($"便签截图被遮挡：{element.GetType().Name} {point}。");
-                            }
-                    var topLeft = panel.PointToScreen(new Point(0, 0));
-                    var bottomRight = panel.PointToScreen(new Point(panel.ActualWidth, panel.ActualHeight));
-                    var bounds = System.Drawing.Rectangle.FromLTRB((int)topLeft.X, (int)topLeft.Y, (int)bottomRight.X, (int)bottomRight.Y);
-                    DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name), bounds);
-                }
+                void Capture(string name) => DesktopCheckSession.CaptureWindow(Path.Combine(evidence, name), panel,
+                    [panel.Index, panel.Body, panel.StatusDisplay, panel.ImportImagesButton,
+                     panel.TitleEditor.IsVisible ? panel.TitleEditor : panel.TitleDisplay]);
             }
             catch (Exception error) { Log(error.ToString()); }
             finally
@@ -366,13 +352,32 @@ internal static class NotesEditorChecks
                     throw new IOException("重启后的正文图片顺序与保存记录不一致。");
                 if (mode == "interrupt")
                 {
+                    if (workspace.Notes.Items[0].ImagePlacements is { Count: > 0 } committed)
+                    {
+                        var first = committed[0].Image;
+                        var original = await workspace.ReadNoteImageAsync(first);
+                        var staged = await workspace.StageNoteImageAsync([.. original, 0], first.Info);
+                        var notesFile = Path.Combine(store.Read().State.Root, store.Read().State.NotesArea!.DirectoryName, "notes.json");
+                        using var lease = File.Open(notesFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        panel.Body.InsertPictures(panel.Body.Document.ContentStart, panel.Body.Document.ContentStart, [staged]);
+                        if (await panel.TryLeaveAsync() || !panel.SaveStatus.StartsWith("保存失败") || staged.Digest == first.Digest)
+                            throw new IOException("未能建立原图副本已完成但正文尚未提交的中断状态。");
+                        File.WriteAllText(output, "新原图副本已落盘，正文原子替换被真实文件占用拦截，绕过正常退出结束进程。");
+                        Environment.Exit(41);
+                    }
                     panel.Body.AppendText("模拟中断前的隔离草稿");
                     if (panel.SaveStatus != "待保存" || workspace.Notes!.Items[0].Body == panel.Body.Text)
                         throw new IOException("未能建立尚未提交的草稿。");
                     File.WriteAllText(output, "已有成功版本；窗口进入待保存，绕过正常退出和自动保存结束进程。");
                     Environment.Exit(41);
                 }
-                File.WriteAllText(output, "重启真实窗口正文从顶开始，光标为零，撤销与重做均为空。");
+                var detail = "重启真实窗口正文从顶开始，光标为零，撤销与重做均为空。";
+                if (workspace.Notes.Items[0].ImagePlacements is { Count: > 0 })
+                {
+                    await NotesImageChecks.VerifyRestartPlaybackAsync(panel);
+                    detail += " GIF 和 WebP 均从首帧播放。";
+                }
+                File.WriteAllText(output, detail);
                 await runtime.ExitAsync();
             }
             catch (Exception error)
