@@ -91,6 +91,7 @@ internal sealed partial class NotesWindow
         var titleArea = new StackPanel { Children = { titleRow, titleFeedback } };
         DockPanel.SetDock(titleArea, Dock.Top);
         main.Children.Add(titleArea);
+        AddImageControls(main);
         var footer = new DockPanel
         {
             Background = BodyPaper, MinHeight = 35,
@@ -126,16 +127,17 @@ internal sealed partial class NotesWindow
         }
     }
 
-    private static TextBox CreateBody(string text)
+    private NoteBodyEditor CreateBody(NoteBodyContent content)
     {
-        var box = new TextBox
+        var box = new NoteBodyEditor(CreatePicture)
         {
-            AcceptsReturn = true, AcceptsTab = false, TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true, AcceptsTab = false, IsDocumentEnabled = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Background = BodyRules.Clone(), Foreground = Ink, CaretBrush = Ink, BorderBrush = BodyPaper, BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 5, 14, 8), FontFamily = BodyFont, FontSize = BodyFontSize, TabIndex = 3,
-            UndoLimit = -1, IsUndoEnabled = false, Text = text
+            UndoLimit = -1, IsUndoEnabled = false
         };
+        box.Load(content);
         box.IsUndoEnabled = true;
         AutomationProperties.SetName(box, "便签正文");
         box.IsKeyboardFocusWithinChanged += (_, _) => box.BorderBrush = box.IsKeyboardFocusWithin ? Accent : BodyPaper;

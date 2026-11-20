@@ -1,0 +1,372 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Kage.Workspace;
+
+namespace Kage.Desktop;
+
+internal static class NotesImageChecks
+{
+    // Pillow 生成的 32×32 红／绿／蓝三帧夹具、静态 AVIF 和双尺寸 ICO。
+    private const string Gif = "R0lGODlhIAAgAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEBAAAh+QQAFgAAACwAAAAAIAAgAAAINQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJUmRAACH5BAEiAAEALAAAAAAgACAAgQD/AAAAAAAAAAAAAAg1AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEASQAAQAsAAAAACAAIACBAAD/AAAAAAAAAAAACDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7";
+    private const string WebP = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAHwAAHwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAB8AAB8AANwAAAJWUDhMDwAAAC8fwAcABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAFQBAABWUDhMDwAAAC8fwAcAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAGgBAABWUDhMDwAAAC8fwAcABxDR//4HIqL/AQA=";
+    private const string Avif = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGBE/9ogIaDQgMhsUx4eGZQIIIJ5QAAAARdWbC673FksXnw5ij20=";
+    private const string Ico = "AAABAAIAEBAAAAAAIABaAAAAJgAAACAgAAAAACAAbgAAAIAAAACJUE5HDQoaCgAAAA1JSERSAAAAEAAAABAIAgAAAJCRaDYAAAAhSURBVHicY/zPQBpgIlE9w6gGYgATUaqQwKgGYgDJoQQAQC4BH1Q8SwkAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAIAgAAAPwY7aMAAAA1SURBVHic7dCxDQAwDMOwtP//3J6gKRt5gA3ovNl1l/fHQZIoSZQkShIliZJESaIkUZJoygejxAE/BhICGwAAAABJRU5ErkJggg==";
+
+    internal static async Task VerifyAsync(DesktopCheckSession session, Runtime runtime, IDesktopWorkspace workspace, string notesFile,
+        Action<string> log, Action<string> capture)
+    {
+        var panel = runtime.NotesPanel!;
+        var id = workspace.Notes!.SelectedId;
+        var oldClipboard = Clipboard.GetDataObject();
+        session.Defer(() =>
+        {
+            if (oldClipboard == null) Clipboard.Clear();
+            else Clipboard.SetDataObject(oldClipboard, copy: true);
+            log("原剪贴板已恢复。");
+        });
+        var png = Encode(new PngBitmapEncoder(), 140, 640);
+        var files = new (string Name, NoteImageFormat? Format, byte[] Bytes)[]
+        {
+            ("01.png", NoteImageFormat.Png, png),
+            ("02.tiff", null, Encode(new TiffBitmapEncoder())),
+            ("03.jpg", NoteImageFormat.Jpeg, Encode(new JpegBitmapEncoder())),
+            ("04.bmp", NoteImageFormat.Bmp, Encode(new BmpBitmapEncoder())),
+            ("05.gif", NoteImageFormat.Gif, Convert.FromBase64String(Gif)),
+            ("06.webp", NoteImageFormat.WebP, Convert.FromBase64String(WebP)),
+            ("07.ico", NoteImageFormat.Ico, Convert.FromBase64String(Ico)),
+            ("08.avif", NoteImageFormat.Avif, Convert.FromBase64String(Avif))
+        };
+        var paths = files.Select(item => Save(item.Name, item.Bytes)).ToArray();
+        var elapsed = Stopwatch.StartNew();
+        await Task.Run(() => CheckLimits(log), CancellationToken.None);
+        log($"像素和动画边界夹具总耗时 {elapsed.Elapsed.TotalSeconds:F2} 秒。");
+
+        var body = panel.Body;
+        await session.Input.ClickAsync(Target(body));
+        await Key(0x31);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].Body == "1", "保存图前文字");
+        using (File.Open(notesFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            PutFiles(paths);
+            await Key(0x56, 0x11);
+            await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.Contains("已插入 7/8"), $"七种格式和一项拒绝：{panel.ImageImportStatus}");
+            Require(body.ContentSnapshot.Images.Select(item => item.Image.Info.Format).SequenceEqual(files.Where(item => item.Format != null).Select(item => item.Format!.Value)),
+                "批次按输入顺序保留图片并跳过 TIFF");
+            foreach (var path in paths) File.Delete(path);
+            await DesktopCheckSession.WaitAsync(() => panel.SaveStatus.StartsWith("保存失败"), "原图到手后正文替换仍受真实文件占用保护");
+            Require(!await panel.TryHideAsync() && workspace.Notes.Items[0].ImagePlacements == null, "失败保持编辑现场及上次完整版本");
+        }
+        await session.Input.ClickAsync(Target(panel.RetrySave));
+        await DesktopCheckSession.WaitAsync(() => panel.SaveStatus == "已保存" && workspace.Notes.Items[0].ImagePlacements?.Count == 7, "释放占用后重试保存图文");
+        foreach (var pair in workspace.Notes.Items[0].ImagePlacements!.Zip(files.Where(item => item.Format != null)))
+            Require((await workspace.ReadNoteImageAsync(pair.First.Image)).SequenceEqual(pair.Second.Bytes), $"{pair.Second.Name} 已删除来源，保存字节与原图一致");
+        await Key(0x32);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].Body == "12", "保存图后文字");
+        Require(workspace.Notes.Items[0].ImagePlacements!.All(item => item.Offset == 1), "文字可在完整批次前后输入");
+        await Key(0x5A, 0x11);
+        await Key(0x5A, 0x11);
+        Require(body.Text == "1" && body.ContentSnapshot.Images.Count == 0, "一次撤销移除整个成功批次");
+        await Key(0x59, 0x11);
+        await Key(0x59, 0x11);
+        Require(body.Text == "12" && body.ContentSnapshot.Images.Count == 7, "重做恢复整批完整图片");
+
+        await Key(0x23, 0x11);
+        var animations = FindPictures(body).Where(picture => picture.Asset.Info.Frames == 3).ToArray();
+        Require(animations.Length == 2, "GIF、WebP 均有可交互的动画控件");
+        await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) != null), "真实视口内 GIF 和 WebP 解码显示");
+        var gif = animations[0];
+        var playback = gif.Children.OfType<Button>().Single();
+        await session.Input.ClickAsync(Target(playback));
+        var paused = Preview(gif);
+        await Task.Delay(460);
+        Require(paused != null && ReferenceEquals(paused, Preview(gif)) && Equals(playback.Content, "播放"), "点击暂停时保持显示帧");
+        await session.Input.ClickAsync(Target(playback));
+        await DesktopCheckSession.WaitAsync(() => !ReferenceEquals(paused, Preview(gif)), "播放继续下一帧");
+        capture("图片与动画.png");
+        body.ScrollToHome();
+        await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) == null), "滚出视口释放解码画布");
+        body.ScrollToEnd();
+        await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) != null), "重回视口恢复帧画面");
+        Require(await panel.TryHideAsync() && animations.All(item => Preview(item) == null), "收回暂停动画");
+        panel.ShowPanel(activate: true);
+        await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) != null), "重显继续动画");
+        await DesktopCheckSession.WaitAsync(() => animations.All(item => Equals(item.Children.OfType<Button>().Single().Content, "播放")),
+            "GIF 和 WebP 播完有次数限制的循环后停止");
+        Require(animations.All(item => IsBlueFrame(Preview(item) as BitmapSource)), "动画完成后显示原始最后一帧");
+
+        await session.Input.ClickAsync(Target(panel.AddNote));
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId != id, "新建独立容量样本");
+        body = panel.Body;
+        await session.Input.ClickAsync(Target(body));
+        var exactText = new string('文', 99_998) + "\r\n👩‍💻";
+        Clipboard.SetText(exactText);
+        await Key(0x56, 0x11);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].Body == exactText, "10 万可见字符可保存，CRLF 与合字各算一个");
+        Clipboard.SetText("超过限制");
+        await Key(0x56, 0x11);
+        Require(body.Text == exactText && panel.ImageImportStatus.Contains("10 万字"), "超过文字上限时整次粘贴拒绝");
+        await CheckImeLimitAsync();
+        var staticBitmap = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 17, 37, 213, 255 }, 4);
+        Clipboard.SetImage(staticBitmap);
+        await Key(0x56, 0x11);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 1, "文字满后可粘贴真实剪贴板位图");
+        var clipboardPng = await workspace.ReadNoteImageAsync(workspace.Notes.Items[^1].ImagePlacements![0].Image);
+        using (var decoder = NoteImageDecoder.Open(clipboardPng, 1))
+        {
+            var pixel = new byte[4];
+            decoder.Render(0, 1).CopyPixels(pixel, 4, 0);
+            Require(pixel.SequenceEqual(new byte[] { 17, 37, 213, 255 }), "静态剪贴板 PNG 保留原像素");
+        }
+
+        var shortFile = Save("可保留.png", Encode(new PngBitmapEncoder()));
+        var slowFile = Save("后续大图.png", await Task.Run(() => Encode(new PngBitmapEncoder(), 8000, 5000)));
+        PutFiles([shortFile, .. Enumerable.Repeat(slowFile, 90)]);
+        await Key(0x56, 0x11);
+        await DesktopCheckSession.WaitAsync(() => panel.CancelImageImport.IsVisible && panel.ImageImportStatus.StartsWith("图片导入 ")
+            && !panel.ImageImportStatus.StartsWith("图片导入 0/"), "批次可见进度越过首项", attempts: 200, delay: 15);
+        log("取消前实测进度 " + panel.ImageImportStatus);
+        Require(!await panel.TryHideAsync(), "处理期间保护收回");
+        await runtime.ExitAsync();
+        Require(!runtime.Exiting, "处理期间保护退出");
+        await session.Input.ClickAsync(Target(panel.CancelImageImport));
+        await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.StartsWith("已取消剩余项"), "真实点击取消剩余导入");
+        Require(body.ContentSnapshot.Images.Count is >= 2 and < 92, "取消保留已完成图片并舍弃剩余项");
+        using (var process = Process.GetCurrentProcess())
+            log($"取消批次后工作集 {process.WorkingSet64 / 1048576d:F1} MiB，进程峰值 {process.PeakWorkingSet64 / 1048576d:F1} MiB。");
+        Require(await panel.TryLeaveAsync(), "取消后可完成保存和离开");
+        Require(workspace.Notes.Items.First().ImagePlacements!.Count == 7, "后续便签编辑保留原有图片集合");
+        var second = workspace.Notes.SelectedId;
+        await session.Input.ClickAsync(Target(panel.AddNote));
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId != second, "新建文件选择和 OLE 样本");
+        body = panel.Body;
+        await CheckFileDialogAsync(session, panel, shortFile);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 1, "真实 Windows 文件选择器导入独立原图");
+        await CheckDropAsync(session, panel, Save("拖入.gif", Convert.FromBase64String(Gif)));
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 2, "真实 OLE 拖入 GIF 到正文后保存");
+        var clipboardAnimation = Convert.FromBase64String(WebP);
+        using (var clipboardStream = new MemoryStream(clipboardAnimation))
+        {
+            var data = new DataObject();
+            data.SetData("image/webp", clipboardStream);
+            Clipboard.SetDataObject(data, copy: true);
+            await Key(0x56, 0x11);
+            await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 3, "剪贴板 WebP 原格式数据按动画导入");
+            Clipboard.Clear();
+            var animation = workspace.Notes.Items[^1].ImagePlacements!.Single(item => item.Image.Info.Format == NoteImageFormat.WebP);
+            Require(animation.Image.Info.Frames == 3 && (await workspace.ReadNoteImageAsync(animation.Image)).SequenceEqual(clipboardAnimation),
+                "剪贴板变化及来源移除后原动画仍完整");
+        }
+        await session.Input.ClickAsync(Target((ListBoxItem)panel.Index.Items[0]));
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == id, "重启前选回含七种格式的便签");
+
+        DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(null, panel, element);
+        Task Key(int key, params int[] modifiers) => session.Input.KeyAsync(Target(body), key, modifiers);
+        async Task CheckImeLimitAsync()
+        {
+            var language = InputLanguageManager.Current;
+            var priorLanguage = language.CurrentInputLanguage;
+            var method = InputMethod.Current;
+            var priorState = method.ImeState;
+            var priorMode = method.ImeConversionMode;
+            try
+            {
+                language.CurrentInputLanguage = language.AvailableInputLanguages.OfType<CultureInfo>().Single(item => item.Name == "zh-CN");
+                method.ImeState = InputMethodState.On;
+                method.ImeConversionMode = ImeConversionModeValues.Native;
+                await Key(0x4E);
+                await Key(0x49);
+                await Task.Delay(650);
+                Require(workspace.Notes.Items[^1].Body == exactText && panel.SaveStatus == "待保存", "超限前输入法组合期间不写入正文");
+                await Key(0x20);
+                await DesktopCheckSession.WaitAsync(() => body.Text == exactText && panel.ImageImportStatus.Contains("10 万字")
+                    && panel.SaveStatus == "已保存", "选词提交后整次拒绝超限中文输入");
+                Require(body.CanUndo, "超限输入未清除之前的有效撤销");
+            }
+            finally
+            {
+                method.ImeConversionMode = priorMode;
+                method.ImeState = priorState;
+                language.CurrentInputLanguage = priorLanguage;
+                log("原输入法及转换模式已恢复。");
+            }
+        }
+        string Save(string name, byte[] bytes)
+        {
+            var path = Path.Combine(session.DirectoryPath, name);
+            File.WriteAllBytes(path, bytes);
+            return path;
+        }
+        void Require(bool result, string detail)
+        {
+            if (!result) throw new InvalidOperationException(detail);
+            log("通过：" + detail);
+        }
+    }
+
+    private static void CheckLimits(Action<string> log)
+    {
+        Require(NoteImageDecoder.Validate(Encode(new PngBitmapEncoder(), 32768, 1), default).Width == 32768, "边长 32768 可导入");
+        ExpectReject(() => NoteImageDecoder.Validate(Encode(new PngBitmapEncoder(), 32769, 1), default), "32768");
+        Require(NoteImageDecoder.Validate(Encode(new PngBitmapEncoder(), 8000, 5000), default).Height == 5000, "4000 万完整画布像素可导入");
+        ExpectReject(() => NoteImageDecoder.Validate(Encode(new PngBitmapEncoder(), 8000, 5001), default), "4000 万");
+        Require(NoteImageDecoder.Validate(RepeatGif(1000, 1000), default).Frames == 1000, "1000 帧 × 100 万完整画布像素可导入");
+        ExpectReject(() => NoteImageDecoder.Validate(RepeatGif(1001, 99), default), "1000 帧");
+        ExpectReject(() => NoteImageDecoder.Validate(RepeatGif(1000, 1001), default), "10 亿");
+        using var icoSmall = NoteImageDecoder.Open(Convert.FromBase64String(Ico), 16);
+        using var icoLarge = NoteImageDecoder.Open(Convert.FromBase64String(Ico), 28);
+        Require(icoSmall.Info.Width == 16 && icoLarge.Info.Width == 32, "ICO 按实际目标像素选择尺寸");
+
+        void Require(bool condition, string detail)
+        {
+            if (!condition) throw new InvalidOperationException(detail);
+            log("通过：" + detail);
+        }
+        void ExpectReject(Action inspect, string reason)
+        {
+            try { inspect(); }
+            catch (InvalidDataException error) when (error.Message.Contains(reason)) { log("通过：超限明确拒绝。" + error.Message); return; }
+            throw new InvalidOperationException("超限图被接受或拒绝原因不符。" + reason);
+        }
+    }
+
+    private static async Task CheckFileDialogAsync(DesktopCheckSession session, NotesWindow panel, string path)
+    {
+        var owner = new WindowInteropHelper(panel).Handle;
+        var click = session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.ImportImagesButton));
+        IntPtr handle = IntPtr.Zero;
+        try
+        {
+            await DesktopCheckSession.WaitAsync(() =>
+            {
+                handle = WindowsDesktop.GetForegroundWindow();
+                return handle != IntPtr.Zero && handle != owner && GetWindow(handle, 4) == owner;
+            }, "显示导入图片的真实系统文件选择器");
+            await Task.Run(() =>
+            {
+                var picker = AutomationElement.FromHandle(handle);
+                var field = picker.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"))
+                    ?? throw new IOException("文件选择器缺少文件名控件。");
+                var edit = field.Current.ControlType == ControlType.Edit ? field : field.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+                if (edit?.GetCurrentPattern(ValuePattern.Pattern) is not ValuePattern value) throw new IOException("文件名控件不可写入。");
+                value.SetValue(path);
+                var open = picker.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
+                if (open?.GetCurrentPattern(InvokePattern.Pattern) is not InvokePattern submit) throw new IOException("文件选择器缺少打开按钮。");
+                submit.Invoke();
+            });
+            await click;
+        }
+        finally
+        {
+            if (handle != IntPtr.Zero && GetWindow(handle, 4) == owner) PostMessage(handle, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    private static async Task CheckDropAsync(DesktopCheckSession session, NotesWindow panel, string path)
+    {
+        var source = new Button { Content = "隔离 OLE 来源" };
+        using var owner = new DropFixture(panel, source);
+        var reachedOle = false;
+        var completed = false;
+        var effect = DragDropEffects.None;
+        source.PreviewMouseMove += (_, args) =>
+        {
+            if (args.LeftButton != MouseButtonState.Pressed || reachedOle) return;
+            reachedOle = true;
+            var data = new DataObject();
+            data.SetData(DataFormats.FileDrop, new[] { path });
+            effect = DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
+            completed = true;
+        };
+        await session.Input.HoldPointerAsync(DesktopInputTarget.For(null, owner.Window, source), async hold =>
+        {
+            await hold.MoveAsync(new Point(hold.Start.X + 18, hold.Start.Y + 8));
+            await DesktopCheckSession.WaitAsync(() => reachedOle, "按住真实鼠标进入 OLE 拖放");
+            await hold.MoveAsync(panel.Body.PointToScreen(new Point(60, 30)));
+        });
+        await DesktopCheckSession.WaitAsync(() => completed && effect == DragDropEffects.Copy, "OLE 目标以复制完成放置");
+    }
+
+    private sealed class DropFixture : IDisposable
+    {
+        internal Window Window { get; }
+
+        internal DropFixture(NotesWindow owner, Button source)
+        {
+            Window = new Window { Owner = owner, Width = 155, Height = 75, Left = Math.Max(0, owner.Left - 170), Top = owner.Top,
+                WindowStyle = WindowStyle.ToolWindow, ShowInTaskbar = false, Content = source };
+            Window.Show();
+        }
+
+        public void Dispose() => Window.Close();
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    private static byte[] Encode(BitmapEncoder encoder, int width = 32, int height = 32)
+    {
+        var pixels = new byte[width * height];
+        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, pixels, width);
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    private static byte[] RepeatGif(int frames, ushort width)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("GIF89a"u8);
+        writer.Write(width);
+        writer.Write((ushort)1000);
+        writer.Write(new byte[] { 0x80, 0, 0, 255, 0, 0, 0, 255, 0 });
+        for (var index = 0; index < frames; index++)
+        {
+            // 每帧一个像素，但限额按完整画布计算。
+            writer.Write(new byte[] { 0x21, 0xf9, 4, 4, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2,
+                (byte)(index % 2 == 0 ? 0x44 : 0x4c), 1, 0 });
+        }
+        writer.Write((byte)0x3b);
+        return stream.ToArray();
+    }
+
+    private static void PutFiles(string[] paths)
+    {
+        var data = new DataObject();
+        data.SetData(DataFormats.FileDrop, paths);
+        Clipboard.SetDataObject(data, copy: true);
+    }
+
+    private static IEnumerable<NotePicture> FindPictures(DependencyObject root)
+    {
+        if (root is NotePicture picture) yield return picture;
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            foreach (var child in FindPictures(VisualTreeHelper.GetChild(root, index))) yield return child;
+    }
+
+    private static ImageSource? Preview(NotePicture picture) => ((Grid)picture.Children[0]).Children.OfType<Image>().Single().Source;
+
+    private static bool IsBlueFrame(BitmapSource? source)
+    {
+        if (source == null || source.Format != PixelFormats.Pbgra32) return false;
+        var pixel = new byte[4];
+        source.CopyPixels(new Int32Rect(source.PixelWidth / 2, source.PixelHeight / 2, 1, 1), pixel, 4, 0);
+        return pixel[0] > 240 && pixel[1] < 15 && pixel[2] < 15;
+    }
+}

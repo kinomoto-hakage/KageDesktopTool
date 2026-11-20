@@ -3,6 +3,7 @@
   "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child", "notes-restart-child"],
   "checks": [
     { "name": "notes-editor", "arguments": ["--notes-editor-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
+    { "name": "notes-images", "arguments": ["--notes-images-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
     { "name": "row-snapping", "arguments": ["--row-snapping-check"], "suites": ["folder", "release"], "interactive": true, "changesSystem": false },
     { "name": "row-snapping-smoke", "arguments": ["--row-snapping-check", "--smoke"], "suites": ["folder-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "row-snapping-cases", "arguments": ["--row-snapping-check", "--cases-only"], "suites": ["folder-diagnostic"], "interactive": true, "changesSystem": false },

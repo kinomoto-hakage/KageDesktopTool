@@ -17,7 +17,7 @@ internal static class NotesEditorChecks
     private const string FixturePrefix = "Kage-notes-editor-";
     private const string RestartEvidence = "重启检查.txt";
 
-    internal static int Run()
+    internal static int Run(bool images = false)
     {
         using var session = new DesktopCheckSession("notes-editor");
         var evidence = DesktopCheckSession.EvidenceFor("notes-editor");
@@ -26,6 +26,14 @@ internal static class NotesEditorChecks
         Runtime? runtime = null;
         session.Defer(() => runtime?.Dispose());
         var exit = 1;
+        var dispatcherFailed = false;
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            // 检查进程保留 UI 消息循环，让输入和剪贴板仍能在 finally 中恢复。
+            e.Handled = true;
+            dispatcherFailed = true;
+            Log(e.Exception.ToString());
+        };
         app.Startup += async (_, _) =>
         {
             try
@@ -49,6 +57,23 @@ internal static class NotesEditorChecks
                 Require(app.Windows.OfType<NotesWindow>().Single() == panel, "只有一个真实便签 HWND");
                 var first = workspace.Notes.SelectedId;
                 var file = Path.Combine(root, disk.Read().State.NotesArea!.DirectoryName, "notes.json");
+                if (images)
+                {
+                    await NotesImageChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture);
+                    var committed = workspace.Notes.Items[0];
+                    runtime.Dispose();
+                    await CheckChildAsync("interrupt", 41);
+                    await CheckChildAsync("reopen", 0);
+                    var restored = new DesktopWorkspace(disk, new NoStartup());
+                    await restored.InitializeAsync(displays);
+                    Require((await restored.OpenNotesAsync()).Succeeded && restored.Notes!.Items[0].Body == committed.Body
+                        && restored.Notes.Items[0].ImagePlacements!.SequenceEqual(committed.ImagePlacements!),
+                        "异常重启回到已提交的完整图文及原图引用集合");
+                    foreach (var image in committed.ImagePlacements!)
+                        Require((await restored.ReadNoteImageAsync(image.Image)).Length == image.Image.Size, "异常重启可读完整原图");
+                    exit = 0;
+                    return;
+                }
 
                 await Click(panel.Body);
                 await Key(panel.Body, 0x31);
@@ -63,10 +88,9 @@ internal static class NotesEditorChecks
                 var firstCaret = panel.Body.CaretIndex;
                 var firstOffset = panel.Body.VerticalOffset;
                 Require(firstOffset > 0 && panel.Body.CanUndo, $"记录正文光标 {firstCaret}、滚动 {firstOffset} 及撤销");
-                var lineA = panel.Body.GetRectFromCharacterIndex(panel.Body.GetCharacterIndexFromLineIndex(44));
-                var lineB = panel.Body.GetRectFromCharacterIndex(panel.Body.GetCharacterIndexFromLineIndex(45));
-                Require(!lineA.IsEmpty && !lineB.IsEmpty && Math.Abs(lineB.Y - lineA.Y - 28) < 0.7,
-                    $"正文行距 {lineB.Y - lineA.Y:F2} DIP");
+                var lineA = panel.Body.LineTop(44);
+                var lineB = panel.Body.LineTop(45);
+                Require(Math.Abs(lineB - lineA - 28) < 0.7, $"正文行距 {lineB - lineA:F2} DIP");
 
                 await Click(panel.AddNote);
                 await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items.Count == 2 && panel.Body.IsKeyboardFocusWithin, "加号后选中新便签并聚焦正文");
@@ -299,7 +323,7 @@ internal static class NotesEditorChecks
             {
                 try { await session.RestoreAsync(); Log("应用窗口、输入与光标已恢复。"); }
                 catch (Exception error) { Log(error.ToString()); exit = 1; }
-                app.Shutdown(exit);
+                app.Shutdown(dispatcherFailed ? 1 : exit);
             }
         };
         return app.Run();
@@ -338,6 +362,8 @@ internal static class NotesEditorChecks
                 var panel = runtime.NotesPanel!;
                 if (panel.Body.CaretIndex != 0 || panel.Body.VerticalOffset != 0 || panel.Body.CanUndo || panel.Body.CanRedo || panel.Body.Text.Length == 0)
                     throw new IOException("重启后正文未从顶部开始，或有旧撤销／重做记录。");
+                if (workspace.Notes!.Items[0].ImagePlacements is { } images && !panel.Body.ContentSnapshot.Images.SequenceEqual(images))
+                    throw new IOException("重启后的正文图片顺序与保存记录不一致。");
                 if (mode == "interrupt")
                 {
                     panel.Body.AppendText("模拟中断前的隔离草稿");

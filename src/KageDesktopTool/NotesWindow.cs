@@ -22,7 +22,7 @@ internal sealed partial class NotesWindow : Window
     private readonly Dictionary<Guid, NoteRow> rows = new();
     // 编辑器始终保留在可视树中，切换只改变可见性，WPF 的编辑与撤销历史仍归各自条目。
     private readonly Dictionary<Guid, BodyEditor> editors = new();
-    private readonly Dictionary<TextBox, int> composing = new();
+    private readonly Dictionary<TextBoxBase, int> composing = new();
     private readonly SemaphoreSlim edits = new(1);
     private readonly DispatcherTimer saveTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly TextBlock heading = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -45,11 +45,12 @@ internal sealed partial class NotesWindow : Window
     private DesktopNote Current => workspace.Notes!.Items.Single(item => item.Id == presentedId);
     private BodyEditor CurrentEditor => editors[Current.Id];
     private bool Renaming => rename.Visibility == Visibility.Visible;
-    private bool BodyChanged => Current.Body != CurrentEditor.Box.Text;
+    private bool BodyChanged => Current.Body != CurrentEditor.Accepted.Text
+        || !(Current.ImagePlacements ?? []).SequenceEqual(CurrentEditor.Accepted.Images);
 
     internal ListBox Index { get; } = new();
     internal Button AddNote { get; } = new() { Content = "＋", Width = 32, Height = 28, FontSize = 16 };
-    internal TextBox Body => CurrentEditor.Box;
+    internal NoteBodyEditor Body => CurrentEditor.Box;
     internal TextBox TitleEditor => rename;
     internal Button TitleDisplay => title;
     internal Button RetrySave => retry;
@@ -61,6 +62,7 @@ internal sealed partial class NotesWindow : Window
         this.workspace = workspace;
         ConfigureWindow();
         ConfigureControls();
+        ConfigureImageImport();
         AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
         Index.SelectionChanged += async (_, _) =>
         {
@@ -81,7 +83,7 @@ internal sealed partial class NotesWindow : Window
         {
             if (composing.ContainsKey(rename) || e.Key is not (Key.Enter or Key.Escape)) return;
             e.Handled = true;
-            if (leaving || committingTitle) return;
+            if (leaving || committingTitle || Importing) return;
             if (e.Key == Key.Escape) { EndRename(focusTitle: true); UpdateStatus(); }
             else if (await TryLeaveAsync()) title.Focus();
         };
@@ -120,6 +122,7 @@ internal sealed partial class NotesWindow : Window
             return Task.FromResult(true);
         });
         if (!hidden) RefocusFailedTitle();
+        else SuspendPictures();
         return hidden;
     }
 
@@ -141,6 +144,7 @@ internal sealed partial class NotesWindow : Window
     {
         closing = true;
         saveTimer.Stop();
+        StopImageWork();
         Close();
     }
 
@@ -177,7 +181,7 @@ internal sealed partial class NotesWindow : Window
 
     private async Task<bool> FinishAsync(Func<Task<bool>>? next = null)
     {
-        if (leaving || closing || composing.Count != 0) return false;
+        if (leaving || closing || composing.Count != 0 || Importing || rejectingBody) return false;
         leaving = true;
         saveTimer.Stop();
         var body = Body;
@@ -198,7 +202,7 @@ internal sealed partial class NotesWindow : Window
 
     private async Task TrySaveOnIdleAsync(bool includeTitle)
     {
-        if (leaving || closing || composing.Count != 0) return;
+        if (leaving || closing || composing.Count != 0 || Importing || rejectingBody) return;
         if (!edits.Wait(0))
         {
             if (includeTitle) await edits.WaitAsync();
@@ -206,7 +210,7 @@ internal sealed partial class NotesWindow : Window
         }
         try
         {
-            if (!leaving && !closing && composing.Count == 0
+            if (!leaving && !closing && composing.Count == 0 && !Importing && !rejectingBody
                 && (!includeTitle || !rename.IsKeyboardFocusWithin))
                 await SaveAsync(includeTitle);
         }
@@ -216,7 +220,7 @@ internal sealed partial class NotesWindow : Window
     private async Task<bool> SaveAsync(bool includeTitle)
     {
         var note = Current;
-        var body = Body.Text;
+        var content = CurrentEditor.Accepted;
         var titleDraft = includeTitle && Renaming ? rename.Text : null;
         if (titleDraft != null && string.IsNullOrWhiteSpace(titleDraft))
         {
@@ -224,17 +228,17 @@ internal sealed partial class NotesWindow : Window
             UpdateStatus();
             return false;
         }
-        if (body != note.Body || titleDraft != null && titleDraft != note.Title)
+        if (BodyChanged || titleDraft != null && titleDraft != note.Title)
         {
             if (titleDraft != null) committingTitle = rename.IsReadOnly = true;
             OperationResult result;
-            try { result = await workspace.SaveNoteAsync(note.Id, body, titleDraft); }
+            try { result = await workspace.SaveNoteAsync(note.Id, content.Text, titleDraft, content.Images); }
             finally
             {
                 if (titleDraft != null)
                 {
                     committingTitle = false;
-                    rename.IsReadOnly = leaving;
+                    rename.IsReadOnly = leaving || Importing;
                 }
             }
             if (closing) return false;
@@ -258,7 +262,7 @@ internal sealed partial class NotesWindow : Window
 
     private async void IndexKeyDown(object sender, KeyEventArgs e)
     {
-        if (leaving) { e.Handled = true; return; }
+        if (leaving || Importing) { e.Handled = true; return; }
         if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -282,7 +286,7 @@ internal sealed partial class NotesWindow : Window
 
     private void BeginRename()
     {
-        if (leaving || composing.Count != 0) return;
+        if (leaving || composing.Count != 0 || Importing) return;
         if (!Renaming)
         {
             rename.Text = Current.Title;
@@ -338,18 +342,21 @@ internal sealed partial class NotesWindow : Window
             }
             if (!editors.TryGetValue(Current.Id, out var active))
             {
-                var box = CreateBody(Current.Body);
-                active = new BodyEditor(Current.Id, box);
+                var content = new NoteBodyContent(Current.Body, Current.ImagePlacements ?? []);
+                var box = CreateBody(content);
+                active = new BodyEditor(Current.Id, box, content);
                 TrackComposition(box);
+                TrackBodyCommands(box);
                 box.TextChanged += (_, _) =>
                 {
-                    if (presenting || Current.Id != active.Id || composing.ContainsKey(box)) return;
+                    if (presenting || Current.Id != active.Id || composing.ContainsKey(box) || rejectingBody) return;
                     BodyEdited();
                 };
                 editors.Add(active.Id, active);
                 bodyHost.Children.Add(box);
             }
             active.Box.Visibility = Visibility.Visible;
+            if (active.Accepted.Images.Count > 0) animationTimer.Start();
             SelectRow(Current.Id);
             UpdateTitleAndSummary();
             if (focusBody) active.Box.Focus();
@@ -380,7 +387,7 @@ internal sealed partial class NotesWindow : Window
         }));
     }
 
-    private void TrackComposition(TextBox box)
+    private void TrackComposition(TextBoxBase box)
     {
         void Start(object sender, TextCompositionEventArgs e)
         {
@@ -411,6 +418,16 @@ internal sealed partial class NotesWindow : Window
 
     private void BodyEdited()
     {
+        var next = Body.ContentSnapshot;
+        if (WouldExceedTextLimit(next.Text))
+        {
+            RejectBodyEdit();
+            return;
+        }
+        CurrentEditor.Accepted = next;
+        if (next.Images.Count > 0 && IsVisible) animationTimer.Start();
+        inputFeedback = null;
+        UpdateImportFeedback();
         bodyError = null;
         UpdateTitleAndSummary();
         UpdateStatus();
@@ -424,7 +441,7 @@ internal sealed partial class NotesWindow : Window
         heading.Text = note.Title;
         title.ToolTip = note.Title;
         AutomationProperties.SetName(title, note.Title + "，按 Enter 或 F2 重命名");
-        rows[note.Id].Update(note.Title, Body.Text);
+        rows[note.Id].Update(note.Title, CurrentEditor.Accepted.Text);
     }
 
     private void UpdateStatus()
@@ -443,8 +460,11 @@ internal sealed partial class NotesWindow : Window
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    private sealed record BodyEditor(Guid Id, TextBox Box)
+    private sealed class BodyEditor(Guid id, NoteBodyEditor box, NoteBodyContent accepted)
     {
+        internal Guid Id { get; } = id;
+        internal NoteBodyEditor Box { get; } = box;
+        internal NoteBodyContent Accepted { get; set; } = accepted;
         internal double Offset { get; set; }
     }
 }
