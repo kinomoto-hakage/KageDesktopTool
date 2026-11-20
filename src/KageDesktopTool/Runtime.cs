@@ -530,7 +530,12 @@ internal sealed partial class Runtime : IDisposable
             }
             Render();
             if (Exiting) return;
-            if (result.Succeeded) await RestoreFolderVisibilityAsync();
+            if (result.Succeeded)
+            {
+                var restored = await RestoreFolderVisibilityAsync();
+                if (restored.Outcome is Outcome.Failed or Outcome.Conflict)
+                    result = result with { Message = "Folder 已创建，恢复展示遇到问题。\n" + result.Message + "\n" + restored.Message };
+            }
             Complete("新建 Folder", result);
         }
         finally { creating = false; }

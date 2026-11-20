@@ -2,13 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,7 +19,7 @@ internal static class DesktopVisibilityChecks
         using var session = new DesktopCheckSession("desktop-visibility");
         var evidence = DesktopCheckSession.EvidenceFor("desktop-visibility");
         var log = Path.Combine(evidence, "显隐检查.txt");
-        var journal = restartExplorer ? DesktopRecoveryChecks.CreateJournal(session.DirectoryPath, evidence) : null;
+        var journal = DesktopRecoveryChecks.CreateJournal(session.DirectoryPath, evidence);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
         Window? overlay = null;
@@ -42,10 +37,10 @@ internal static class DesktopVisibilityChecks
                 Require(area.Scale == 1.5, "实际显示缩放为 150%");
                 session.ShowDesktop();
                 var root = Path.Combine(session.DirectoryPath, "内容");
-                FolderRecord[] records = DesktopCheckSession.PlaceRecords([
+                FolderRecord[] records = PlaceFixtures([
                     new(Guid.NewGuid(), "普通显隐夹具", 0, 0, Expanded: true, Opacity: .55),
                     new(Guid.NewGuid(), "毛玻璃显隐夹具", 0, 0, Expanded: true, Frosted: true, Opacity: .25)
-                ], area, Rect.Empty);
+                ], area, Log);
                 foreach (var record in records) Directory.CreateDirectory(Path.Combine(root, record.Name));
                 var file = Path.Combine(root, records[0].Name, "保留.txt");
                 File.WriteAllText(file, "显隐保留内容");
@@ -57,6 +52,7 @@ internal static class DesktopVisibilityChecks
                 IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup());
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "加载隔离工作区");
                 runtime = new Runtime(workspace);
+                runtime.Tray.Text = "Kage 显隐检查 " + Guid.NewGuid().ToString("N")[..8];
                 var plain = runtime.Headers[records[0].Id];
                 var glass = runtime.Headers[records[1].Id];
                 await DesktopCheckSession.WaitAsync(() => glass.FrostedVisible && WindowsDesktop.IsWindowVisible(plain.Handle)
@@ -64,6 +60,11 @@ internal static class DesktopVisibilityChecks
                 var dpi = WindowsDesktop.GetDpiForWindow(plain.Handle);
                 Require(dpi == 144, $"实际 Folder HWND DPI 为 {dpi}");
                 var formal = workspace.Snapshot.Folders.Select(folder => folder.Folder).ToArray();
+                var panelPoints = runtime.Headers.Values.Select(header =>
+                {
+                    var bounds = header.VisibleBounds;
+                    return new WindowsDesktop.POINT { X = (bounds.Left + bounds.Right) / 2, Y = (bounds.Top + bounds.Bottom) / 2 };
+                }).ToArray();
                 var tray = runtime.Tray.ContextMenuStrip!.Items.OfType<Forms.ToolStripMenuItem>()
                     .Single(item => item.Text?.EndsWith("全部 Folder", StringComparison.Ordinal) == true);
                 var blank = await FindBlank(app, area, Log);
@@ -71,9 +72,10 @@ internal static class DesktopVisibilityChecks
                 await session.Input.DoubleClickAsync(blank, interval);
                 await ShowState(false, "真实桌面空白双击隐藏普通与毛玻璃 Folder");
                 Require(!glass.FrostedVisible, "主动隐藏时暂停毛玻璃背景捕获");
+                Require(panelPoints.All(point => WindowsDesktop.IsDesktopIconList(WindowsDesktop.WindowFromPoint(point))), "原头身区域的真实输入到达 Explorer");
                 DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "01-全体隐藏.png"));
 
-                if (journal != null)
+                if (restartExplorer)
                 {
                     var oldList = blank.Observe(null).HitWindow;
                     await DesktopRecoveryChecks.RestartExplorerAsync(journal, async () =>
@@ -99,22 +101,23 @@ internal static class DesktopVisibilityChecks
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 Require(!workspace.Snapshot.FoldersVisible, "普通设置保持隐藏");
                 ContentPointerInput.Descendant<ListBox>(settings)!.SelectedIndex = 1;
+                settings.UpdateLayout();
                 var settingsCheck = settings.DesktopDoubleClick;
-                var toggle = (IToggleProvider)new CheckBoxAutomationPeer(settingsCheck).GetPattern(PatternInterface.Toggle);
+                var settingsTarget = DesktopInputTarget.For(null, settings, settingsCheck, () => new Point(10, 8));
                 store.RejectNext = true;
                 var failureCount = runtime.Feedback.Entries.Count;
-                toggle.Toggle();
+                await session.Input.ClickAsync(settingsTarget);
                 await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.Count > failureCount, "等待开关保存失败结果");
                 Require(workspace.Snapshot is { DesktopDoubleClickEnabled: true, FoldersVisible: false }
                     && settingsCheck.IsChecked == true, "保存失败保留开关、界面与隐藏状态");
-                toggle.Toggle();
+                await session.Input.ClickAsync(settingsTarget);
                 await ShowState(true, "保存关闭开关后恢复全体显示");
                 Require(!workspace.Snapshot.DesktopDoubleClickEnabled, "双击开关已关闭");
                 settings.Close();
                 blank = await FindBlank(app, area, Log);
                 await session.Input.DoubleClickAsync(blank, interval);
                 await RemainsVisible("关闭开关后真实桌面双击不切换");
-                tray.PerformClick();
+                await TraySessionChecks.ClickEntryAsync(runtime, session.Input, tray);
                 await ShowState(false, "双击关闭时托盘仍能隐藏");
                 Require(tray.Text == "显示全部 Folder", "隐藏后托盘提供显示入口");
                 var dialog = runtime.CreateAppearance(records[1].Id) ?? throw new InvalidOperationException("明确打开样式未恢复展示");
@@ -139,6 +142,10 @@ internal static class DesktopVisibilityChecks
                 await RemainsVisible("布局操作完成后无积压切换");
 
                 blank = await FindBlank(app, area, Log);
+                await session.Input.ClickAsync(blank);
+                await Task.Delay(interval + 75);
+                await session.Input.ClickAsync(blank);
+                await RemainsVisible("超过系统双击时限的两次真实点击不切换");
                 foreach (var modifier in new[] { 0x10, 0x11, 0x12 })
                 {
                     await session.Input.ClickAsync(blank, modifier);
@@ -189,7 +196,7 @@ internal static class DesktopVisibilityChecks
                 await DesktopCheckSession.WaitAsync(() => glass.FrostedVisible, "恢复显示后毛玻璃重新挂接");
                 Require(workspace.Snapshot.Folders.Select(folder => folder.Folder).SequenceEqual(formal)
                     && File.ReadAllText(file) == "显隐保留内容", "显隐保留正式布局、展开及实际文件");
-                DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "02-恢复显示.png"));
+                await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "02-恢复显示.png"), () => runtime.Headers.Values, session.ShowDesktop);
 
                 tray.PerformClick();
                 await ShowState(false, "新建前主动隐藏");
@@ -206,12 +213,14 @@ internal static class DesktopVisibilityChecks
                     Window? createDialog = null;
                     await DesktopCheckSession.WaitAsync(() => (createDialog = app.Windows.OfType<Window>()
                         .FirstOrDefault(window => window.Title == "新建 Folder" && window.IsVisible)) != null, "等待新建对话框");
-                    if (name == null) createDialog!.Close();
+                    var panel = (StackPanel)createDialog!.Content;
+                    var input = panel.Children.OfType<TextBox>().Single();
+                    if (name == null)
+                        await session.Input.KeyAsync(DesktopInputTarget.For(null, createDialog, input, () => new Point(15, 10)), 0x73, 0x12);
                     else
                     {
-                        var panel = (StackPanel)createDialog!.Content;
-                        panel.Children.OfType<TextBox>().Single().Text = name;
-                        panel.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        input.Text = name;
+                        await session.Input.ClickAsync(DesktopInputTarget.For(null, createDialog, panel.Children.OfType<Button>().Single(), () => new Point(40, 10)));
                     }
                     await creation;
                 }
@@ -245,7 +254,7 @@ internal static class DesktopVisibilityChecks
                 try
                 {
                     await session.RestoreAsync();
-                    journal?.Checkpoint("Restored");
+                    journal.Checkpoint("Restored");
                     Log("已释放输入、关闭隔离窗口并恢复入口光标。");
                 }
                 catch (Exception e) { Log("恢复失败：" + e); exit = 1; }
@@ -263,34 +272,59 @@ internal static class DesktopVisibilityChecks
         }
     }
 
+    private static FolderRecord[] PlaceFixtures(FolderRecord[] records, DisplayArea area, Action<string> log)
+    {
+        try { return DesktopCheckSession.PlaceRecords(records, area, Rect.Empty); }
+        catch (InvalidOperationException)
+        {
+            // 旧实例回退为 Explorer 子窗口时，窗口外框可能是整屏透明视口。
+            // 此时以实际桌面命中抽样选出无可见窗口遮挡的区域，只放置本次记录。
+            var placed = new List<FolderRecord>();
+            var occupied = new List<Rect>();
+            foreach (var record in records)
+            {
+                var bounds = FolderGeometry.For(record, area.Scale);
+                var location = FindLocation(bounds.Width, bounds.Height);
+                if (location == null) throw;
+                var rect = location.Value;
+                placed.Add(record with { X = (int)rect.X - bounds.X, Y = (int)rect.Y - bounds.Y });
+                rect.Inflate(12, 12);
+                occupied.Add(rect);
+            }
+            log("已核对既有整屏视口下的实际桌面命中，仅在空白区域放置隔离夹具。");
+            return placed.ToArray();
+
+            Rect? FindLocation(int width, int height)
+            {
+                for (var y = area.Y + 80; y + height < area.Y + area.Height; y += 50)
+                    for (var x = area.X + 40; x + width < area.X + area.Width; x += 50)
+                    {
+                        var rect = new Rect(x, y, width, height);
+                        if (!occupied.Any(box => box.IntersectsWith(rect)) && DesktopHitThroughout(x, y, width, height)) return rect;
+                    }
+                return null;
+            }
+
+            static bool DesktopHitThroughout(int left, int top, int width, int height)
+            {
+                for (var y = 0; y <= height + 16; y += 16)
+                    for (var x = 0; x <= width + 16; x += 16)
+                    {
+                        var point = new WindowsDesktop.POINT { X = left + Math.Min(x, width - 1), Y = top + Math.Min(y, height - 1) };
+                        if (!WindowsDesktop.IsDesktopIconList(WindowsDesktop.WindowFromPoint(point))) return false;
+                    }
+                return true;
+            }
+        }
+    }
+
     private static async Task<DesktopInputTarget> FindBlank(Application app, DisplayArea area, Action<string> log)
     {
-        var observed = new HashSet<IntPtr>();
         for (var y = area.Y + area.Height / 3; y < area.Y + area.Height - 40; y += 80)
             for (var x = area.X + area.Width * 2 / 3; x < area.X + area.Width - 40; x += 80)
             {
                 var point = new WindowsDesktop.POINT { X = x, Y = y };
                 var window = WindowsDesktop.WindowFromPoint(point);
-                if (observed.Add(window))
-                {
-                    var classes = new List<string>();
-                    for (var current = window; current != IntPtr.Zero && classes.Count < 6; current = WindowsDesktop.GetParent(current))
-                    {
-                        var name = new StringBuilder(150);
-                        GetClassName(current, name, name.Capacity);
-                        classes.Add($"{name}({current})");
-                    }
-                    var automation = await Task.Run(() =>
-                    {
-                        try
-                        {
-                            var element = AutomationElement.FromPoint(new Point(x, y)).Current;
-                            return $"{element.ControlType.ProgrammaticName}，HWND={element.NativeWindowHandle}，离屏={element.IsOffscreen}，边界={element.BoundingRectangle}";
-                        }
-                        catch (Exception error) { return error.Message; }
-                    });
-                    log($"命中 {x},{y}：{string.Join(" → ", classes)}；UI Automation {automation}。");
-                }
                 if (!WindowsDesktop.IsDesktopIconList(window) || !await Task.Run(() => WindowsDesktop.AreDesktopPointsBlank(window, [point]))) continue;
                 var screen = new Point(x, y);
                 log($"真实桌面空白 {screen}，图标列表 HWND={window}。");
@@ -303,8 +337,6 @@ internal static class DesktopVisibilityChecks
         throw new IOException("没有找到可确认的真实桌面空白。");
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
 
     private sealed class VisibilityCheckStore(IWorkspaceStore store) : IWorkspaceStore
     {

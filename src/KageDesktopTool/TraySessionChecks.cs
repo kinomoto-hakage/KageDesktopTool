@@ -86,27 +86,11 @@ internal static class TraySessionChecks
 
     internal static async Task SelectAsync(Runtime runtime, string key, string evidence)
     {
-        AutomationElement? button = null;
-        var overflowOpened = false;
-        await WaitUntil(() =>
+        var rectangle = await FindTrayButtonAsync(runtime.Tray.Text, overflow =>
         {
-            var buttons = AutomationElement.RootElement.FindAll(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>().ToArray();
-            button = buttons.FirstOrDefault(element => element.Current.Name.Contains(runtime.Tray.Text, StringComparison.Ordinal)
-                && !element.Current.IsOffscreen && element.Current.BoundingRectangle.Width > 0);
-            if (button == null && !overflowOpened)
-            {
-                var overflow = buttons.FirstOrDefault(element => element.Current.Name is "显示隐藏的图标" or "Show hidden icons");
-                if (overflow != null)
-                {
-                    var bounds = overflow.Current.BoundingRectangle;
-                    Click(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
-                    overflowOpened = true;
-                }
-            }
-            return button != null;
-        }, "通知区域实际托盘按钮未在时限内就绪。");
-        var rectangle = button!.Current.BoundingRectangle;
+            Click(Center(overflow));
+            return Task.CompletedTask;
+        });
         var center = new Point(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
         Click(center, right: true);
         var menu = runtime.Tray.ContextMenuStrip!;
@@ -125,6 +109,61 @@ internal static class TraySessionChecks
         graphics.CopyFromScreen((int)rectangle.Left, (int)rectangle.Top, 0, 0, capture.Size);
         capture.Save(Path.Combine(evidence, $"04-真实托盘-{key}.png"));
     }
+
+    internal static async Task ClickEntryAsync(Runtime runtime, IDesktopCheckGestures input, Forms.ToolStripMenuItem item)
+    {
+        var rectangle = await FindTrayButtonAsync(runtime.Tray.Text, overflow => input.ClickAsync(Target("展开通知区域", Center(overflow))));
+        await input.RightClickAsync(Target("实际通知区域 Kage 图标", Center(rectangle)));
+        var menu = runtime.Tray.ContextMenuStrip!;
+        await WaitUntil(() => menu.Visible && menu.IsHandleCreated && WindowsDesktop.IsWindowVisible(menu.Handle), "真实托盘菜单未出现。");
+        await input.ClickAsync(Target(item.Text ?? "托盘命令", Center(menu, item), menu.Handle));
+
+        DesktopInputTarget Target(string description, Point point, IntPtr expected = default)
+        {
+            IntPtr Hit() => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+            if (expected == IntPtr.Zero) expected = Hit();
+            Point Verify()
+            {
+                var hit = Hit();
+                if (hit == IntPtr.Zero || hit != expected && !WindowsDesktop.IsChild(expected, hit))
+                    throw new InvalidOperationException("实际通知区域目标已被遮挡：" + description);
+                return point;
+            }
+            return new(runtime.Controller.Dispatcher, description, () => Task.FromResult(Verify()), Verify,
+                observe: _ => new(point, Hit(), $"目标 HWND={expected}"));
+        }
+    }
+
+    private static async Task<Rect> FindTrayButtonAsync(string caption, Func<Rect, Task> openOverflow)
+    {
+        var overflowOpened = false;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var buttons = new[] { "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }
+                .Select(name => FindWindow(name, null)).Where(WindowsDesktop.IsWindowVisible)
+                .SelectMany(handle => AutomationElement.FromHandle(handle).FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()).ToArray();
+            var button = buttons.FirstOrDefault(element => element.Current.Name.Contains(caption, StringComparison.Ordinal)
+                && !element.Current.IsOffscreen && element.Current.BoundingRectangle.Width > 0);
+            if (button != null) return button.Current.BoundingRectangle;
+            if (!overflowOpened)
+            {
+                var overflow = buttons.FirstOrDefault(element => element.Current.Name is "显示隐藏的图标" or "Show hidden icons");
+                if (overflow != null)
+                {
+                    await openOverflow(overflow.Current.BoundingRectangle);
+                    overflowOpened = true;
+                }
+            }
+            await Task.Delay(80);
+        }
+        throw new InvalidOperationException("通知区域实际托盘按钮未在时限内就绪。");
+    }
+
+    private static Point Center(Rect rectangle) => new(rectangle.X + rectangle.Width / 2, rectangle.Y + rectangle.Height / 2);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string className, string? title);
 
     internal static void Verify(Runtime runtime, string key)
     {

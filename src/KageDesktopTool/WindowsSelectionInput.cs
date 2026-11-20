@@ -5,6 +5,12 @@ using System.Windows.Threading;
 
 namespace Kage.Desktop;
 
+internal enum WindowsMouseMessage
+{
+    Move = 0x200, LeftDown = 0x201, LeftUp = 0x202,
+    RightDown = 0x204, MiddleDown = 0x207, ExtraDown = 0x20B
+}
+
 // 选择和桌面手势共用系统鼠标监听，原始输入继续送往目标窗口。
 internal sealed class WindowsSelectionInput : IDisposable
 {
@@ -59,15 +65,15 @@ internal sealed class WindowsSelectionInput : IDisposable
 
     private IntPtr Mouse(int code, IntPtr message, IntPtr data)
     {
-        var kind = message.ToInt32();
-        if (code >= 0 && !disposed && (keyboardHook != IntPtr.Zero || kind is 0x201 or 0x204 or 0x207 or 0x20B))
+        var kind = (WindowsMouseMessage)message.ToInt32();
+        var press = kind is WindowsMouseMessage.LeftDown or WindowsMouseMessage.RightDown or WindowsMouseMessage.MiddleDown or WindowsMouseMessage.ExtraDown;
+        if (code >= 0 && !disposed && (keyboardHook != IntPtr.Zero || press))
         {
             var input = Marshal.PtrToStructure<MouseInput>(data);
-            var window = kind is 0x201 or 0x202 or 0x204 or 0x207 or 0x20B
+            var window = press || kind == WindowsMouseMessage.LeftUp
                 ? WindowsDesktop.WindowFromPoint(input.Point) : IntPtr.Zero;
             if (keyboardHook != IntPtr.Zero) desktopGesture.Observe(kind, input.Point, input.Time, window);
-            if (kind is 0x201 or 0x204 or 0x207 or 0x20B)
-                if (!InFolder(window) && !selection.OwnsCommandWindow(window)) QueueClear();
+            if (press && !InFolder(window) && !selection.OwnsCommandWindow(window)) QueueClear();
         }
         return CallNextHookEx(mouseHook, code, message, data);
     }
@@ -89,7 +95,7 @@ internal sealed class WindowsSelectionInput : IDisposable
         if (disposed || window == IntPtr.Zero || OnDesktop(window) || selection.OwnsCommandWindow(window)) return;
         if (!WindowsDesktop.IsDesktopRoot(window)) ResetDesktopGesture();
         var (target, from, through) = visibilityForeground;
-        if (runtime.ApplyingFolderVisibility || window == target && unchecked(time - from) <= unchecked(through - from)) return;
+        if (window == target && unchecked(time - from) <= unchecked(through - from)) return;
         QueueClear(window);
     }
 

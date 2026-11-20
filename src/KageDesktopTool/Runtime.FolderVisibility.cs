@@ -41,13 +41,16 @@ internal sealed partial class Runtime
         var blocked = inputBlock ?? FolderVisibilityBlockReason(visible);
         var result = blocked != null ? new OperationResult(Outcome.Conflict, blocked)
             : Workspace.SetFoldersVisible(visible, () => ApplyFolderVisibility(visible));
-        ReportFolderVisibility(result);
+        RememberFolderVisibilityResult(result);
+        if (result.Outcome != Outcome.Skipped) Complete("Folder 显隐", result);
         return result;
     }
 
     internal async Task<OperationResult> SetDesktopDoubleClickAsync(bool enabled)
     {
         if (Exiting || savingDesktopDoubleClick) return new(Outcome.Skipped, "双击显隐设置未改变。");
+        if (!enabled && !Workspace.Snapshot.FoldersVisible && FolderVisibilityBlockReason(visible: true) is { } blocked)
+            return new(Outcome.Conflict, blocked);
         savingDesktopDoubleClick = true;
         selectionInput?.ResetDesktopGesture();
         try
@@ -57,7 +60,11 @@ internal sealed partial class Runtime
             {
                 var restored = await RestoreFolderVisibilityAsync();
                 if (restored.Outcome is Outcome.Failed or Outcome.Conflict)
-                    return new(restored.Outcome, result.Message + restored.Message);
+                {
+                    var reverted = await Workspace.SetDesktopDoubleClickAsync(true);
+                    var message = reverted.Succeeded ? "已恢复原双击开关。" : result.Message + "可从托盘重试展示。";
+                    return new(restored.Outcome, restored.Message + "\n" + message);
+                }
                 if (restored.Succeeded) return new(Outcome.Success, result.Message + restored.Message);
             }
             return result;
@@ -79,18 +86,16 @@ internal sealed partial class Runtime
                 var blocked = FolderVisibilityBlockReason(visible: true);
                 return blocked != null ? new(Outcome.Conflict, blocked) : ApplyFolderVisibility(visible: true);
             });
-            ReportFolderVisibility(result, report: !savingDesktopDoubleClick);
+            RememberFolderVisibilityResult(result);
             return result;
         }
         finally { restoringFolderVisibility = false; }
     }
 
-    private void ReportFolderVisibility(OperationResult result, bool report = true)
+    private void RememberFolderVisibilityResult(OperationResult result)
     {
-        if (result.Outcome == Outcome.Skipped) return;
         if (result.Succeeded) folderVisibilityFailure = null;
         if (result.Outcome == Outcome.Failed) folderVisibilityFailure = result.Message;
-        if (report) Complete("Folder 显隐", result);
     }
 
     private OperationResult ApplyFolderVisibility(bool visible)

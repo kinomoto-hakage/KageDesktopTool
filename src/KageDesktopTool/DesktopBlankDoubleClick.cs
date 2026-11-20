@@ -9,35 +9,40 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
 {
     private Click? first;
     private ClickStart? down;
+    private Task<bool>? pendingProbe;
+    private IntPtr probeList;
     private bool checking;
     private long revision;
 
     private sealed record ClickStart(IntPtr List, IntPtr Monitor, WindowsDesktop.POINT Point, uint Time,
         (int DoubleX, int DoubleY, int DragX, int DragY) Metrics, string? BlockReason);
-    private sealed record Click(ClickStart Down, WindowsDesktop.POINT Up);
+    private sealed record Click(ClickStart Down, WindowsDesktop.POINT Up, Task<bool> Blank);
 
     internal void Reset()
     {
         first = null;
         down = null;
+        checking = false;
         revision++;
     }
 
-    internal void Observe(int message, WindowsDesktop.POINT point, uint time, IntPtr window)
+    internal void Observe(WindowsMouseMessage message, WindowsDesktop.POINT point, uint time, IntPtr window)
     {
-        if (message == 0x200)
+        if (message == WindowsMouseMessage.Move)
         {
             if (down != null && Moved(down, point)) Reset();
             return;
         }
-        if (message is not (0x201 or 0x202) || checking || !runtime.AcceptsDesktopDoubleClick || HasOtherInput())
+        if (checking && !WindowsDesktop.IsWindow(probeList)) Reset();
+        if (message is not (WindowsMouseMessage.LeftDown or WindowsMouseMessage.LeftUp)
+            || checking || !runtime.AcceptsDesktopDoubleClick || HasOtherInput())
         {
             // 已收齐的手势可在下一次独立点击到来前完成；同时只保留一次识别。
             first = null;
             down = null;
             return;
         }
-        if (message == 0x201)
+        if (message == WindowsMouseMessage.LeftDown)
         {
             var monitor = WindowsDesktop.MonitorAt(point);
             if (down != null || monitor == IntPtr.Zero || !WindowsDesktop.IsDesktopIconList(window)) { Reset(); return; }
@@ -53,26 +58,45 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
         var start = down;
         down = null;
         if (start == null || window != start.List || Moved(start, point)) { Reset(); return; }
-        var click = new Click(start, point);
-        if (first == null) { first = click; return; }
         var previous = first;
+        var probe = Probe(start.List, start.Point, point);
+        if (previous == null || !previous.Blank.IsCompletedSuccessfully || !previous.Blank.Result)
+        {
+            first = probe == null ? null : new Click(start, point, probe);
+            return;
+        }
         first = null;
+        if (probe == null) return;
         checking = true;
         var attempt = revision;
         runtime.Controller.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(async () =>
         {
             try
             {
-                var list = start.List;
-                WindowsDesktop.POINT[] points = [previous.Down.Point, previous.Up, start.Point, click.Up];
-                var blank = await Task.Run(() => WindowsDesktop.AreDesktopPointsBlank(list, points.Distinct().ToArray()));
+                var blank = await probe;
+                WindowsDesktop.POINT[] points = [previous.Down.Point, previous.Up, start.Point, point];
                 if (blank && attempt == revision && runtime.AcceptsDesktopDoubleClick
-                    && points.All(p => WindowsDesktop.WindowFromPoint(p) == list))
+                    && points.All(p => WindowsDesktop.WindowFromPoint(p) == start.List))
                     runtime.ToggleFolderVisibility(previous.Down.BlockReason ?? start.BlockReason);
             }
-            catch (Exception) { /* Explorer 或无障碍接口不可用时视为无法确认。 */ }
-            finally { checking = false; }
+            finally { if (attempt == revision) checking = false; }
         }));
+    }
+
+    private Task<bool>? Probe(IntPtr list, WindowsDesktop.POINT downPoint, WindowsDesktop.POINT upPoint)
+    {
+        // 每次松开即开始确认该次点击。旧 Explorer 的慢查询不能堵住新列表。
+        if (probeList == list && pendingProbe is { IsCompleted: false }) return null;
+        probeList = list;
+        return pendingProbe = Task.Run(() =>
+        {
+            try
+            {
+                WindowsDesktop.POINT[] points = downPoint.Equals(upPoint) ? [downPoint] : [downPoint, upPoint];
+                return WindowsDesktop.AreDesktopPointsBlank(list, points);
+            }
+            catch (Exception) { return false; }
+        });
     }
 
     private static bool HasOtherInput() => IsDown(0x10) || IsDown(0x11) || IsDown(0x12)
