@@ -161,16 +161,8 @@ internal static class NotesEditorChecks
 
                 Require(await panel.TryLeaveAsync(), "正常退出前保存");
                 runtime.Dispose();
-                var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
-                start.ArgumentList.Add("--notes-restart-child-check");
-                start.ArgumentList.Add(session.DirectoryPath);
-                using var child = Process.Start(start) ?? throw new IOException("无法启动同包便签重启检查。");
-                Log($"重启进程 PID {child.Id}，启动 {child.StartTime:O}，程序 {start.FileName}");
-                // 外层执行器超时会保留父进程及夹具；只在确认子进程退出后继续恢复。
-                await child.WaitForExitAsync();
-                var restart = File.ReadAllText(Path.Combine(session.DirectoryPath, RestartEvidence));
-                Log(restart);
-                Require(child.ExitCode == 0, $"同包重启退出码 {child.ExitCode}");
+                await CheckChildAsync("interrupt", 41);
+                await CheckChildAsync("reopen", 0);
                 var reopened = new DesktopWorkspace(disk, new NoStartup());
                 await reopened.InitializeAsync(displays);
                 Require((await reopened.OpenNotesAsync()).Succeeded && reopened.Notes!.SelectedId == first
@@ -180,6 +172,19 @@ internal static class NotesEditorChecks
                 DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(null, panel, element);
                 Task Click(FrameworkElement element) => session.Input.ClickAsync(Target(element));
                 Task Key(FrameworkElement element, int key, params int[] modifiers) => session.Input.KeyAsync(Target(element), key, modifiers);
+                async Task CheckChildAsync(string mode, int expectedExit)
+                {
+                    var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+                    start.ArgumentList.Add("--notes-restart-child-check");
+                    start.ArgumentList.Add(session.DirectoryPath);
+                    start.ArgumentList.Add(mode);
+                    using var child = Process.Start(start) ?? throw new IOException("无法启动同包便签重启检查。");
+                    Log($"子进程 {mode}；PID {child.Id}；启动 {child.StartTime:O}；命令 {start.FileName} {string.Join(" ", start.ArgumentList)}");
+                    // 外层执行器超时会保留父进程及夹具；只在确认子进程退出后继续恢复。
+                    await child.WaitForExitAsync();
+                    Log(File.ReadAllText(Path.Combine(session.DirectoryPath, RestartEvidence)));
+                    Require(child.ExitCode == expectedExit, $"子进程 {mode} 退出码 {child.ExitCode}");
+                }
                 Point MenuHit()
                 {
                     if (!menu.IsOpen || PresentationSource.FromVisual(renameCommand) is not HwndSource source)
@@ -237,6 +242,7 @@ internal static class NotesEditorChecks
                         Require(workspace.Notes.Items[0].Body == originalText && panel.SaveStatus == "待保存",
                             $"真实拼音组合停留超过保存间隔，未把临时文本写入磁盘（{language.CurrentInputLanguage}，{input.ImeState}，{input.ImeConversionMode}）");
                         await Key(panel.Body, 0x20);
+                        Log($"选词后即时状态 {panel.SaveStatus}；正文末尾 {panel.Body.Text[^Math.Min(panel.Body.Text.Length, 12)..]}。");
                         await DesktopCheckSession.WaitAsync(() => panel.SaveStatus == "已保存"
                             && panel.Body.Text.Length > originalText.Length && panel.Body.Text[originalText.Length..].Any(c => c is >= '\u4e00' and <= '\u9fff'),
                             "中文输入法选词后保存完整候选内容");
@@ -262,7 +268,10 @@ internal static class NotesEditorChecks
                                 if (WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) != handle)
                                     throw new IOException($"便签截图被遮挡：{element.GetType().Name} {point}。");
                             }
-                    DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name));
+                    var topLeft = panel.PointToScreen(new Point(0, 0));
+                    var bottomRight = panel.PointToScreen(new Point(panel.ActualWidth, panel.ActualHeight));
+                    var bounds = System.Drawing.Rectangle.FromLTRB((int)topLeft.X, (int)topLeft.Y, (int)bottomRight.X, (int)bottomRight.Y);
+                    DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name), bounds);
                 }
             }
             catch (Exception error) { Log(error.ToString()); }
@@ -283,8 +292,9 @@ internal static class NotesEditorChecks
         }
     }
 
-    internal static int RunRestart(string fixture)
+    internal static int RunRestart(string fixture, string mode)
     {
+        if (mode is not ("interrupt" or "reopen")) return 2;
         if (!Path.IsPathFullyQualified(fixture)) return 2;
         fixture = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fixture));
         var name = Path.GetFileName(fixture);
@@ -308,8 +318,16 @@ internal static class NotesEditorChecks
                 var panel = runtime.NotesPanel!;
                 if (panel.Body.CaretIndex != 0 || panel.Body.VerticalOffset != 0 || panel.Body.CanUndo || panel.Body.CanRedo || panel.Body.Text.Length == 0)
                     throw new IOException("重启后正文未从顶部开始，或有旧撤销／重做记录。");
+                if (mode == "interrupt")
+                {
+                    panel.Body.AppendText("模拟中断前的隔离草稿");
+                    if (panel.SaveStatus != "待保存" || workspace.Notes!.Items[0].Body == panel.Body.Text)
+                        throw new IOException("未能建立尚未提交的草稿。");
+                    File.WriteAllText(output, "已有成功版本；窗口进入待保存，绕过正常退出和自动保存结束进程。");
+                    Environment.Exit(41);
+                }
                 File.WriteAllText(output, "重启真实窗口正文从顶开始，光标为零，撤销与重做均为空。");
-                app.Shutdown();
+                await runtime.ExitAsync();
             }
             catch (Exception error)
             {

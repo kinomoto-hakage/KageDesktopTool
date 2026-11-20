@@ -22,7 +22,7 @@ internal sealed partial class NotesWindow : Window
     private readonly Dictionary<Guid, NoteRow> rows = new();
     // 编辑器始终保留在可视树中，切换只改变可见性，WPF 的编辑与撤销历史仍归各自条目。
     private readonly Dictionary<Guid, BodyEditor> editors = new();
-    private readonly Dictionary<TextBox, TextComposition> composing = new();
+    private readonly Dictionary<TextBox, int> composing = new();
     private readonly SemaphoreSlim edits = new(1);
     private readonly DispatcherTimer saveTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly TextBlock heading = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -35,6 +35,7 @@ internal sealed partial class NotesWindow : Window
     private bool presenting;
     private bool leaving;
     private bool closing;
+    private int compositionVersion;
     private string? bodyError;
     private string? titleError;
     private string? navigationError;
@@ -371,18 +372,19 @@ internal sealed partial class NotesWindow : Window
     {
         void Start(object sender, TextCompositionEventArgs e)
         {
-            composing[box] = e.TextComposition;
+            composing[box] = ++compositionVersion;
             saveTimer.Stop();
             UpdateStatus();
         }
         TextCompositionManager.AddPreviewTextInputStartHandler(box, Start);
         TextCompositionManager.AddPreviewTextInputUpdateHandler(box, Start);
-        box.AddHandler(TextInputEvent, new TextCompositionEventHandler((_, e) =>
+        box.AddHandler(TextInputEvent, new TextCompositionEventHandler((_, _) =>
         {
-            if (!composing.TryGetValue(box, out var composition) || composition != e.TextComposition) return;
+            if (!composing.TryGetValue(box, out var version)) return;
+            // WPF 文本服务的开始、更新和提交事件可使用不同对象。仅在没有更新的组合开始时解除保护。
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(async () =>
             {
-                if (closing || !composing.TryGetValue(box, out var current) || current != composition) return;
+                if (closing || !composing.TryGetValue(box, out var current) || current != version) return;
                 composing.Remove(box);
                 if (box == Body) BodyEdited();
                 else

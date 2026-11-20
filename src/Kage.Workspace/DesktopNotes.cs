@@ -71,7 +71,11 @@ public sealed partial class DesktopWorkspace
         if (ReadNotes(NotesPath, area.Id).Revision != current.Revision)
             return new(Outcome.RecoveryRequired, "便签文件已在外部改变，原文件及当前输入均保留。");
         next = next with { Revision = Guid.NewGuid() };
-        WriteNotes(NotesPath, next, replace: true);
+        try { WriteNotes(NotesPath, next, replace: true); }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
+        {
+            return new(Outcome.Failed, "便签文件正在被其他程序占用，请关闭占用后重试。");
+        }
         PublishNotes(next);
         return new(Outcome.Success, "便签已保存。");
     }, preserveLayout: true);

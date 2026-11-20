@@ -197,9 +197,9 @@ internal sealed class DesktopCheckSession : IDisposable
         return placed.ToArray();
     }
 
-    internal static void SaveScreenshot(string path)
+    internal static void SaveScreenshot(string path, System.Drawing.Rectangle? bounds = null)
     {
-        var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
+        var screen = bounds ?? System.Windows.Forms.SystemInformation.VirtualScreen;
         using var bitmap = new System.Drawing.Bitmap(screen.Width, screen.Height);
         using var graphics = System.Drawing.Graphics.FromImage(bitmap);
         CopyScreen(graphics, screen.Left, screen.Top, screen.Size); bitmap.Save(path);
