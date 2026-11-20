@@ -40,6 +40,8 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
     ("便签同名顺序、失败保护与重启", NotesChecks.SaveAndRestart),
+    ("便签原图及正文一同提交，失败后可重试", NotesChecks.SaveImageAndRestart),
+    ("便签字数、位置和原图容量边界分别生效", NotesChecks.ContentLimits),
     ("便签损坏、丢失和离线不补建", NotesChecks.UnavailableArea),
     ("便签初始化中断沿同一份数据恢复", NotesChecks.InterruptedInitialization),
     ("完整行吸附最近容量与一次提交", RowSnappingChecks.NearestCapacity),

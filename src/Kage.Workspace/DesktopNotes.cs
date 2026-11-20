@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace Kage.Workspace;
 
 public sealed record DesktopNote([property: JsonRequired] Guid Id, [property: JsonRequired] string Title,
-    [property: JsonRequired] string Body);
+    [property: JsonRequired] string Body,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NoteImagePlacement>? ImagePlacements = null);
 public sealed record NotesSnapshot(IReadOnlyList<DesktopNote> Items, Guid SelectedId);
 public enum NotesAreaPhase { Reserved, Prepared, Ready }
 public sealed record NotesArea([property: JsonRequired] Guid Id, [property: JsonRequired] string DirectoryName,
@@ -49,16 +50,29 @@ public sealed partial class DesktopWorkspace
         return document with { SelectedId = id };
     });
 
-    public Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null) => ChangeNotesAsync(document =>
+    public Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null,
+        IReadOnlyList<NoteImagePlacement>? images = null) => ChangeNotesAsync(document =>
     {
         var index = FindNote(document, id);
         var item = document.Items[index];
-        var updated = item with { Body = body, Title = title ?? item.Title };
+        var placements = images ?? item.ImagePlacements ?? [];
+        var oldPlacements = item.ImagePlacements ?? [];
+        var sameImages = placements.SequenceEqual(oldPlacements);
+        var updated = item with { Body = body, Title = title ?? item.Title,
+            ImagePlacements = placements.Count == 0 ? null : Array.AsReadOnly(placements.ToArray()) };
         if (!ValidNote(updated)) throw new ArgumentException("请输入非空白的单行标题，并保留有效正文。");
-        if (item == updated) return document;
+        if (!ValidPlacements(updated)) throw new ArgumentException("便签图片位置、容量或引用无效。");
+        if (body != item.Body && NoteContentLimits.CountCharacters(body) > NoteContentLimits.Characters
+            && NoteContentLimits.CountCharacters(body) > NoteContentLimits.CountCharacters(item.Body))
+            throw new ArgumentException("每条便签正文最多 10 万字，本次输入未保存。");
+        if (body == item.Body && updated.Title == item.Title && sameImages) return document;
+        // 已提交的损坏原图保留原位置。任何新增引用都必须指向已落盘且可读的独立副本。
+        var retained = oldPlacements.Select(entry => entry.Image).ToHashSet();
+        foreach (var image in placements.Select(entry => entry.Image).Distinct().Where(image => !retained.Contains(image)))
+            ReadImage(NoteImagePath(image), image);
         var items = document.Items.ToArray();
         items[index] = updated;
-        return document with { Items = items };
+        return document with { Items = items, Version = placements.Count == 0 ? document.Version : 2 };
     });
 
     private Task<OperationResult> ChangeNotesAsync(Func<NotesDocument, NotesDocument> change) => Run(() =>
@@ -207,18 +221,22 @@ public sealed partial class DesktopWorkspace
         CheckAncestors(file);
         using var stream = File.OpenRead(file);
         var document = JsonSerializer.Deserialize<NotesDocument>(stream) ?? throw new InvalidDataException("便签文件为空。");
-        if (document.Version > 1) throw new InvalidDataException("便签由较新版本创建，请更新程序。");
-        if (document.Version != 1 || document.AreaId != id || document.Revision == Guid.Empty
-            || document.Items is not { Length: > 0 } || document.Items.Any(item => item == null || !ValidNote(item))
+        if (document.Version > 2) throw new InvalidDataException("便签由较新版本创建，请更新程序。");
+        if (document.Version is not (1 or 2) || document.AreaId != id || document.Revision == Guid.Empty
+            || document.Items is not { Length: > 0 } || document.Items.Any(item => item == null || !ValidNote(item) || !ValidPlacements(item)
+                || document.Version == 1 && item.ImagePlacements is { Count: > 0 })
             || document.Items[0].Id != document.DefaultId || !document.Items.Any(item => item.Id == document.SelectedId)
             || document.Items.Select(item => item.Id).Distinct().Count() != document.Items.Length)
             throw new InvalidDataException("便签版本、归属、默认项或索引无效。");
-        return document;
+        return document with { Items = document.Items.Select(item => item.ImagePlacements is { Count: > 0 } placements
+            ? item with { ImagePlacements = Array.AsReadOnly(placements.ToArray()) } : item with { ImagePlacements = null }).ToArray() };
     }
 
-    private static void WriteNotes(string area, NotesDocument document, bool replace)
+    private static void WriteNotes(string area, NotesDocument document, bool replace) =>
+        WriteNotesFile(NotesFile(area), stream => JsonSerializer.Serialize(stream, document), replace);
+
+    private static void WriteNotesFile(string file, Action<Stream> write, bool replace)
     {
-        var file = NotesFile(area);
         var temporary = file + ".tmp-" + Guid.NewGuid().ToString("N");
         var created = false;
         try
@@ -226,7 +244,7 @@ public sealed partial class DesktopWorkspace
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             {
                 created = true;
-                JsonSerializer.Serialize(stream, document);
+                write(stream);
                 stream.Flush(flushToDisk: true);
             }
             if (replace) File.Replace(temporary, file, null);

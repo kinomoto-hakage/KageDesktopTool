@@ -79,7 +79,9 @@ public interface IDesktopWorkspace
     Task<OperationResult> OpenNotesAsync();
     Task<OperationResult> CreateNoteAsync();
     Task<OperationResult> SelectNoteAsync(Guid id);
-    Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null);
+    Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null, IReadOnlyList<NoteImagePlacement>? images = null);
+    Task<NoteImage> StageNoteImageAsync(byte[] bytes, NoteImageInfo info, CancellationToken cancellation = default);
+    Task<byte[]> ReadNoteImageAsync(NoteImage image, CancellationToken cancellation = default);
     Task<OperationResult> SelectRootAsync(string root);
     Task<OperationResult> MigrateRootAsync(string root, IProgress<RootMigrationProgress>? progress = null, CancellationToken cancellation = default);
     Task<OperationResult> RecoverRootMigrationAsync(IProgress<RootMigrationProgress>? progress = null);

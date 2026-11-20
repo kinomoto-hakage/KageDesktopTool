@@ -72,6 +72,66 @@ internal static class NotesChecks
             && workspace.Notes.Items[0] == new DesktopNote(first, "默认已改名", ""), "默认便签可以清空正文，仍在首项");
     }
 
+    internal static async Task SaveImageAndRestart()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        Require(opened.Succeeded, opened.Message);
+        var id = workspace.Notes!.SelectedId;
+        Require((await workspace.SaveNoteAsync(id, "上\r\n下")).Succeeded, "建立上次完整版本");
+        var original = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=");
+        var image = await workspace.StageNoteImageAsync(original, new(NoteImageFormat.Png, 1, 1, 1));
+        var placement = new NoteImagePlacement(3, image);
+        Array.Clear(original);
+        using (File.Open(Path.Combine(opened.ActualPath!, "notes.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Require(!(await workspace.SaveNoteAsync(id, "前\r\n后", images: [placement])).Succeeded, "正文提交失败");
+            var reopened = await OpenWorkspace(fixture);
+            Require((await reopened.OpenNotesAsync()).Succeeded && reopened.Notes!.Items[0] == new DesktopNote(id, "默认便签", "上\r\n下"),
+                "中断重开只读到上次完整正文及其资源集合");
+        }
+        Require((await workspace.SaveNoteAsync(id, "前\r\n后", images: [placement])).Succeeded, "独立副本保留供重试");
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items[0].ImagePlacements!.SequenceEqual([placement]),
+            "重启保留图文顺序及引用");
+        var restored = await workspace.ReadNoteImageAsync(image);
+        Require(Convert.ToBase64String(restored) == "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=",
+            "恢复完整独立原始数据");
+    }
+
+    internal static async Task ContentLimits()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded, "加载便签区");
+        var id = workspace.Notes!.SelectedId;
+        var text = new string('字', 99_998) + "\r\n👩‍💻";
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=");
+        var small = await workspace.StageNoteImageAsync(png, new(NoteImageFormat.Png, 1, 1, 1));
+        var exact = Enumerable.Repeat(new NoteImagePlacement(0, small), 100).ToArray();
+        Require((await workspace.SaveNoteAsync(id, text, images: exact)).Succeeded, "100 个重复位置、10 万可见字符可同时提交");
+        Require(!(await workspace.SaveNoteAsync(id, text, images: [.. exact, exact[0]])).Succeeded, "第 101 处被拒绝");
+        Require(!(await workspace.SaveNoteAsync(id, text + "超", images: [])).Succeeded, "删除图不放宽文字上限");
+        Require((await workspace.SaveNoteAsync(id, text[..^"👩‍💻".Length], images: exact)).Succeeded, "图片已满仍可删除文字");
+
+        var fullSize = new byte[20 * 1024 * 1024];
+        png.CopyTo(fullSize, 0);
+        var large = await workspace.StageNoteImageAsync(fullSize, new(NoteImageFormat.Png, 1, 1, 1));
+        try
+        {
+            await workspace.StageNoteImageAsync(new byte[fullSize.Length + 1], large.Info);
+            throw new InvalidOperationException("超过 20 MiB 的图片被接受");
+        }
+        catch (IOException error) when (error.Message.Contains("20 MiB")) { }
+        var ten = Enumerable.Repeat(new NoteImagePlacement(0, large), 10).ToArray();
+        Require((await workspace.SaveNoteAsync(id, "", images: ten)).Succeeded, "20 MiB 原图重复十处恰好达到 200 MiB");
+        Require(!(await workspace.SaveNoteAsync(id, "", images: [.. ten, exact[0]])).Succeeded, "已复用的文件仍按各处完整原始数据计费");
+        Require((await workspace.SaveNoteAsync(id, "仍可写文字", images: ten)).Succeeded, "图片累计容量用满仍可增加正文文字");
+        Require((await workspace.SaveNoteAsync(id, "仍可写文字", images: ten[1..])).Succeeded
+            && (await workspace.ReadNoteImageAsync(large)).SequenceEqual(fullSize), "删除一处仍可完整读取其他位置的原图");
+    }
+
     internal static async Task UnavailableArea()
     {
         using var fixture = new Fixture();
