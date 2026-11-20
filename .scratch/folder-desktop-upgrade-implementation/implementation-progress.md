@@ -7,7 +7,7 @@
 
 ## 当前任务图
 
-以 [实施票据计划](ticket-plan.md) 及各票据的直接前置为准。01 与 15 独立推进；01 的工程验收、恢复和用户检查完成前，不启动 02，也不越过其后的依赖链。
+以 [实施票据计划](ticket-plan.md) 及各票据的直接前置为准。09 已关闭，下一张可领取的工单是 [10 图片管理、回收站与容量反馈](issues/10-note-resources-and-capacity.md)。
 
 | 票据 | 实施分支 | 状态 |
 | --- | --- | --- |
@@ -16,7 +16,10 @@
 | [02 统一任务可行性](issues/02-verify-unified-task-feasibility.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved；用户确认的有限例外下，candidate24 同包七项、真实锁屏／解锁、CI、双轴审查和最终恢复审计完成，见[验收结论](unified-task-feasibility-20261113.md) |
 | [03 几何、缩放与恢复](issues/03-geometry-resize-recovery.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved；2026-11-15 完整95项业务、CI、双轴审查与18项同包检查完成，进程及恢复闭合，硬件未测范围和自动Win+D兼容性独立记录；见[工程验收记录](../../docs/verification/folder-geometry-resize-recovery.md) |
 | [04 三视图与基础外观](issues/04-views-and-base-appearance.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved；最终源码 `8d6d3d1` 的98项业务、CI、双轴审查与14项同包Windows检查完成，576帧另经目视复核，进程和恢复闭合；见[本票记录](../../docs/verification/folder-views-base-appearance.md) |
-| 05–14、16 | 尚未开始 | 仍按各自直接前置及阶段用户检查顺序推进，不表示正式统一任务功能已完成 |
+| [05 完整行吸附](issues/05-row-snapping-and-folder-handoff.md)、[06 分类样式](issues/06-categorized-style-dialog.md)、[07 全体显隐](issues/07-desktop-visibility-toggle.md)、[08 便签编辑与保存](issues/08-notes-editor-and-saving.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved，各票保留验收和交接记录 |
+| [09 图片、动画与批次导入](issues/09-note-images-and-animation.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved。工程包 `b46aa32` 通过完整 CI、109 项业务检查和本机 150% 实窗检查，用户确认 `7ea4e62` 人工包检查完毕。首轮剪贴板恢复缺口继续留档。[验收记录](../../docs/verification/notes-images-and-animation.md) |
+| [10 图片管理、回收站与容量反馈](issues/10-note-resources-and-capacity.md) | 尚未领取 | 09 前置已解除，`ready-for-agent` |
+| 11–14、16 | 尚未开始 | 按各自直接前置和阶段用户检查顺序推进 |
 
 ## 会话与历史现场核对
 

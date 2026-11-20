@@ -1,6 +1,6 @@
 # 便签图片、动画与批次导入内部验收
 
-09 号工单的实现已提交到 `codex/folder-desktop-upgrade-integration`。实施基点为 `8ed3c79`，冻结候选为 `b46aa32e5e57f040d337bf540255f038e219c0d6`，构建与最终实窗检查均使用干净工作区。最终候选通过工程检查。首次撤销崩溃前的剪贴板内容无法恢复，工单保留待核定状态。
+09 号工单的实现已提交到 `codex/folder-desktop-upgrade-integration`。实施基点为 `8ed3c79`，冻结候选为 `b46aa32e5e57f040d337bf540255f038e219c0d6`，构建与最终实窗检查均使用干净工作区。最终候选通过工程检查。2026-11-20 用户确认人工检查完毕并勾选剩余验收项，工单关闭。首次撤销崩溃前的剪贴板内容无法恢复，原始证据与恢复缺口继续留档。
 
 ## 受检包和环境
 
@@ -22,6 +22,8 @@
 - 后续独立候选保留了窗口遮挡、文件选择器加载时机和重启滚动时机的失败。冻结结果另建运行记录。[上一候选及独立重试](../../.scratch/check-runs/20261120T225610-b4bdb92d/run.json) · [冻结候选](../../.scratch/check-runs/20261120T230031-2f2de5ac/run.json)
 
 ## 后续交接
+
+用户人工检查使用 `7ea4e62` 的隔离人工包。完整包 SHA256 为 `1A0070589A98071D228218645A22640A671247BA76C74CE44317B0956F3A7058`，EXE SHA256 为 `492C9DB53433B08EE55DEA986F27B2437E9785F565077D56A11ACC0674E7CD30`。工程检查证据归属于上文的 `b46aa32` 冻结包。[人工包身份](../../.scratch/manual-review/notes-09-interactive.json)
 
 人工检查包位于 `.scratch/manual-review/notes-09-interactive/`。双击同目录的 `打开便签检查.cmd`，或给 `KageDesktopTool.exe` 传入 `--notes-manual-check`，即可打开便签。收回后，从托盘的「Kage 便签人工检查」选「打开便签区」，也可以再次双击启动器。测试重启时，从同一托盘菜单选「退出便签检查」后重新启动。检查数据按包路径独立保存，退出后保留。[启动器](../../.scratch/manual-review/notes-09-interactive/打开便签检查.cmd)
 
