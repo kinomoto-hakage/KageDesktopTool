@@ -35,6 +35,7 @@ internal sealed partial class NotesWindow : Window
     private bool presenting;
     private bool leaving;
     private bool closing;
+    private bool committingTitle;
     private int compositionVersion;
     private string? bodyError;
     private string? titleError;
@@ -78,8 +79,9 @@ internal sealed partial class NotesWindow : Window
         TrackComposition(rename);
         rename.PreviewKeyDown += async (_, e) =>
         {
-            if (composing.ContainsKey(rename) || e.Key is not (Key.Enter or Key.Escape) || leaving) return;
+            if (composing.ContainsKey(rename) || e.Key is not (Key.Enter or Key.Escape)) return;
             e.Handled = true;
+            if (leaving || committingTitle) return;
             if (e.Key == Key.Escape) { EndRename(focusTitle: true); UpdateStatus(); }
             else if (await TryLeaveAsync()) title.Focus();
         };
@@ -224,7 +226,17 @@ internal sealed partial class NotesWindow : Window
         }
         if (body != note.Body || titleDraft != null && titleDraft != note.Title)
         {
-            var result = await workspace.SaveNoteAsync(note.Id, body, titleDraft);
+            if (titleDraft != null) committingTitle = rename.IsReadOnly = true;
+            OperationResult result;
+            try { result = await workspace.SaveNoteAsync(note.Id, body, titleDraft); }
+            finally
+            {
+                if (titleDraft != null)
+                {
+                    committingTitle = false;
+                    rename.IsReadOnly = leaving;
+                }
+            }
             if (closing) return false;
             if (!result.Succeeded)
             {
@@ -239,7 +251,7 @@ internal sealed partial class NotesWindow : Window
         else bodyError = null;
         // 保存期间可能重新聚焦并继续编辑标题。只有已提交的输入才离开编辑态。
         if (titleDraft != null && Renaming && rename.Text == titleDraft && !composing.ContainsKey(rename))
-            EndRename(focusTitle: false);
+            EndRename(focusTitle: rename.IsKeyboardFocusWithin);
         UpdateStatus();
         return true;
     }

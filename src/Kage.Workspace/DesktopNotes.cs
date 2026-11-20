@@ -123,6 +123,8 @@ public sealed partial class DesktopWorkspace
         var staged = StagedNotesPath(area.Id);
         if (area.Phase == NotesAreaPhase.Reserved)
         {
+            // 创建暂存目录前，让主配置和备份都能找回同一个事务。
+            SaveNotesArea(area);
             if (!Directory.Exists(staged)) WindowsPaths.CreateExclusive(staged);
             CheckAncestors(staged);
             if (!File.Exists(NotesFile(staged)))

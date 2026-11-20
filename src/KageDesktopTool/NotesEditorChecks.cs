@@ -244,9 +244,29 @@ internal static class NotesEditorChecks
                         await Key(panel.Body, 0x20);
                         Log($"选词后即时状态 {panel.SaveStatus}；正文末尾 {panel.Body.Text[^Math.Min(panel.Body.Text.Length, 12)..]}。");
                         await DesktopCheckSession.WaitAsync(() => panel.SaveStatus == "已保存"
-                            && panel.Body.Text.Length > originalText.Length && panel.Body.Text[originalText.Length..].Any(c => c is >= '\u4e00' and <= '\u9fff'),
+                            && panel.Body.Text.Length > originalText.Length && HasHan(panel.Body.Text[originalText.Length..]),
                             "中文输入法选词后保存完整候选内容");
                         Require(workspace.Notes.Items[0].Body == panel.Body.Text, "中文组合提交后磁盘内容一致");
+                        var bodyAfterIme = panel.Body.Text;
+                        var titleBeforeIme = workspace.Notes.Items[0].Title;
+                        await session.Input.DoubleClickAsync(Target(panel.TitleDisplay), checked((int)WindowsDesktop.GetDoubleClickTime()));
+                        await DesktopCheckSession.WaitAsync(() => panel.TitleEditor.IsKeyboardFocusWithin, "聚焦标题输入法场景");
+                        await Key(panel.TitleEditor, 0x4E);
+                        await Key(panel.TitleEditor, 0x49);
+                        await Task.Delay(650);
+                        Require(workspace.Notes.Items[0].Title == titleBeforeIme && panel.SaveStatus == "待保存", "标题拼音组合未提前提交");
+                        await Key(panel.TitleEditor, 0x1B);
+                        Require(panel.TitleEditor.IsVisible && workspace.Notes.Items[0].Title == titleBeforeIme, "首次 Esc 取消输入法组合，保留标题编辑");
+                        await Key(panel.TitleEditor, 0x41, 0x11);
+                        await Key(panel.TitleEditor, 0x4E);
+                        await Key(panel.TitleEditor, 0x49);
+                        await Key(panel.TitleEditor, 0x20);
+                        await DesktopCheckSession.WaitAsync(() => HasHan(panel.TitleEditor.Text) && panel.TitleEditor.IsVisible, "标题选词后仍等待显式提交");
+                        var confirmedTitle = panel.TitleEditor.Text;
+                        await Key(panel.TitleEditor, 0x0D);
+                        await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].Title == confirmedTitle && !panel.TitleEditor.IsVisible,
+                            "确认标题完整输入法结果");
+                        Require(panel.Body.Text == bodyAfterIme, "标题中文输入及取消均保留正文");
                     }
                     finally
                     {
@@ -339,6 +359,7 @@ internal static class NotesEditorChecks
     }
 
     private static JsonWorkspaceStore Store(string fixture) => new(Path.Combine(fixture, "状态"));
+    private static bool HasHan(string text) => text.Any(c => c is >= '\u4e00' and <= '\u9fff');
 
     private sealed class NoStartup : IStartupRegistration
     {

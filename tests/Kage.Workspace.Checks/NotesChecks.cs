@@ -68,6 +68,8 @@ internal static class NotesChecks
         Require((await workspace.OpenNotesAsync()).Succeeded, "再次打开");
         Require(workspace.Notes!.SelectedId == second && workspace.Notes.Items[0].Body == "第一行\r\n第二行"
             && workspace.Notes.Items[2] is { Title: "待改名", Body: "草稿" }, "重启恢复内容及选中项，Folder 删除无影响");
+        Require((await workspace.SaveNoteAsync(first, "")).Succeeded
+            && workspace.Notes.Items[0] == new DesktopNote(first, "默认已改名", ""), "默认便签可以清空正文，仍在首项");
     }
 
     internal static async Task UnavailableArea()
@@ -95,19 +97,32 @@ internal static class NotesChecks
     {
         using var fixture = new Fixture();
         var workspace = await OpenWorkspace(fixture);
-        var failing = new InterruptStore(fixture.Store);
-        workspace = await OpenWorkspace(fixture, failing);
+        var config = Path.Combine(fixture.Home, "状态", "workspace.json");
+        workspace = await OpenWorkspace(fixture, new InterruptStore(fixture.Store, NotesAreaPhase.Prepared));
+        Require(!(await workspace.OpenNotesAsync()).Succeeded && workspace.Notes == null, "暂存写完但登记失败不发布便签");
+        var reservation = fixture.Store.Read().State.NotesArea!;
+        var staged = Directory.EnumerateDirectories(fixture.Content).Single();
+        Require(reservation.Phase == NotesAreaPhase.Reserved && File.Exists(Path.Combine(staged, "notes.json")), "首条内容已写入已登记的暂存目录");
+        await RestoreDamagedConfig(reservation);
+
+        workspace = await OpenWorkspace(fixture, new InterruptStore(fixture.Store, NotesAreaPhase.Ready));
         Require(!(await workspace.OpenNotesAsync()).Succeeded && workspace.Notes == null, "最终登记失败不发布便签");
         var intent = fixture.Store.Read().State.NotesArea!;
-        Require(intent.Phase == NotesAreaPhase.Prepared && Directory.Exists(Path.Combine(fixture.Content, intent.DirectoryName)), "已登记同一份暂存数据");
-        File.WriteAllText(Path.Combine(fixture.Home, "状态", "workspace.json"), "{中断后损坏");
-        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
-        Require(!(await workspace.InitializeAsync(Displays)).Succeeded && (await workspace.RestoreBackupAsync()).Succeeded,
-            "主工作区配置损坏后显式恢复已登记的备份");
+        Require(intent.Id == reservation.Id && intent.Phase == NotesAreaPhase.Prepared
+            && !Directory.Exists(staged) && Directory.Exists(Path.Combine(fixture.Content, intent.DirectoryName)), "只提升原事务的暂存目录");
+        await RestoreDamagedConfig(intent);
         var result = await workspace.OpenNotesAsync();
         Require(result.Succeeded && fixture.Store.Read().State.NotesArea == intent with { Phase = NotesAreaPhase.Ready }
             && workspace.Notes!.Items.Count == 1 && Directory.EnumerateDirectories(fixture.Content).Count() == 1,
             "重启完成同一份数据，只有一个默认条目和数据区域");
+
+        async Task RestoreDamagedConfig(NotesArea expected)
+        {
+            File.WriteAllText(config, "{中断后损坏");
+            workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+            Require(!(await workspace.InitializeAsync(Displays)).Succeeded && (await workspace.RestoreBackupAsync()).Succeeded
+                && fixture.Store.Read().State.NotesArea == expected, "主配置损坏后从备份找回同一事务");
+        }
     }
 
     private static async Task<IDesktopWorkspace> OpenWorkspace(Fixture fixture, IWorkspaceStore? store = null)
@@ -127,12 +142,12 @@ internal static class NotesChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private sealed class InterruptStore(IWorkspaceStore disk) : IWorkspaceStore
+    private sealed class InterruptStore(IWorkspaceStore disk, NotesAreaPhase stopAt) : IWorkspaceStore
     {
         public StateRead Read() => disk.Read();
         public void Save(WorkspaceState state)
         {
-            if (state.NotesArea is { Phase: NotesAreaPhase.Ready }) throw new IOException("最终便签登记失败");
+            if (state.NotesArea?.Phase == stopAt) throw new IOException("模拟便签数据区域登记失败");
             disk.Save(state);
         }
         public void RestoreBackup() => disk.RestoreBackup();
