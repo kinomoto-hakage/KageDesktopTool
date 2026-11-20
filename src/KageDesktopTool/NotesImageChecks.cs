@@ -158,8 +158,10 @@ internal static class NotesImageChecks
         body = panel.Body;
         await CheckFileDialogAsync(session, panel, shortFile);
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 1, "真实 Windows 文件选择器导入独立原图");
+        log("通过：真实 Windows 文件选择器导入独立原图。");
         await CheckDropAsync(session, panel, Save("拖入.gif", Convert.FromBase64String(Gif)));
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.Count == 2, "真实 OLE 拖入 GIF 到正文后保存");
+        log("通过：真实 OLE 拖入 GIF 到正文后保存。");
         var clipboardAnimation = Convert.FromBase64String(WebP);
         using (var clipboardStream = new MemoryStream(clipboardAnimation))
         {
@@ -411,11 +413,16 @@ internal static class NotesImageChecks
 
     internal static async Task VerifyRestartPlaybackAsync(NotesWindow panel)
     {
+        // 初次布局时图片锚点可能尚未获得实际高度，滚动前先等待长图撑开正文视口。
+        await DesktopCheckSession.WaitAsync(() => panel.Body.ExtentHeight > panel.Body.ViewportHeight
+            && FindPictures(panel.Body).Count(item => item.Asset.Info.Frames == 3) == 2, "重启后图片完成布局");
         panel.Body.ScrollToEnd();
+        var firstFrames = new HashSet<NoteImageFormat>();
         await DesktopCheckSession.WaitAsync(() =>
         {
-            var visible = FindPictures(panel.Body).Where(item => item.Asset.Info.Frames == 3).ToArray();
-            return visible.Length == 2 && visible.All(item => HasPrimaryColor(Preview(item) as BitmapSource, channel: 2));
+            foreach (var item in FindPictures(panel.Body).Where(item => item.Asset.Info.Frames == 3))
+                if (HasPrimaryColor(Preview(item) as BitmapSource, channel: 2)) firstFrames.Add(item.Asset.Info.Format);
+            return firstFrames.SetEquals([NoteImageFormat.Gif, NoteImageFormat.WebP]);
         }, "重启后重新显示 GIF 和 WebP 的首帧", attempts: 150, delay: 10);
     }
 
