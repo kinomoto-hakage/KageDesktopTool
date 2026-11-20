@@ -50,12 +50,13 @@ internal sealed class FolderDisplay(IDesktopWorkspace workspace, Guid folderId,
         var current = workspace.Snapshot.Folders.FirstOrDefault(folder => folder.Folder.Id == folderId);
         if (current == null) return;
         var edit = appearance();
-        var preview = edit is { Closed: false } && edit.FolderId == folderId;
+        var draft = edit is { Closed: false } && edit.FolderId == folderId ? edit.TryGetPreview() : null;
+        var preview = draft != null;
         var moving = layout?.Invoke()?.Folders.FirstOrDefault(folder => folder.Folder.Id == folderId);
         if (moving != null) moving = moving with { Entries = current.Entries, FileCount = current.FileCount,
             ActualPath = current.ActualPath, Notice = current.Notice };
         // Error 表示当前文本不合法；Preview 仍由工作区返回最后有效草稿或过期回退。
-        var application = new FolderDisplayApplication(preview ? edit!.Preview : moving ?? current,
+        var application = new FolderDisplayApplication(draft ?? moving ?? current,
             preview ? FolderDisplaySource.Appearance : moving != null ? FolderDisplaySource.Layout : FolderDisplaySource.Formal, purpose)
         { Preview = purpose != FolderDisplayPurpose.FullRefresh && (preview || moving != null || purpose == FolderDisplayPurpose.Preview) };
         if (purpose is FolderDisplayPurpose.EnvironmentRetry or FolderDisplayPurpose.EnvironmentRecreate or FolderDisplayPurpose.DpiReprojection

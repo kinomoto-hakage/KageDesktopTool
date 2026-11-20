@@ -136,16 +136,18 @@ internal static class EffectiveDisplayTransitionChecks
                 await LivePixels("新WPF保留活动草稿");
                 dialog.Close(); dialog = null;
 
+                var beforeOwnerClose = workspace.Snapshot.Folders.Single().Folder;
                 var ownerSession = runtime.BeginInteraction(record.Id)!;
                 Require(ownerSession != null && runtime.CurrentLayoutForDisplay == ownerSession, "当前布局绑定真实原拥有窗口");
                 var owner = header; var ownerDisplay = owner.Display;
                 owner.Close();
-                Require(runtime.Interacting && runtime.CurrentLayoutForDisplay == null && !owner.NativeHost.ForegroundValid,
-                    "当前字典仍指向旧owner时，关闭和原生失效也使布局显示来源无效");
+                Require(ownerSession!.Closed && !runtime.Interacting && runtime.CurrentLayoutForDisplay == null && !owner.NativeHost.ForegroundValid,
+                    "原拥有窗口关闭时取消布局事务，旧前景和显示来源一同失效");
                 await runtime.CommitInteractionAsync(ownerSession!);
                 header = runtime.Headers[record.Id];
                 ownerDisplay.Preview(); ownerDisplay.RefreshEnvironment(true);
-                Require(!ReferenceEquals(header, owner) && header.Record == workspace.Snapshot.Folders.Single().Folder,
+                Require(!ReferenceEquals(header, owner) && header.Record == beforeOwnerClose
+                    && workspace.Snapshot.Folders.Single().Folder == beforeOwnerClose,
                     "原owner结束后新窗口只读取当前业务状态，不沿历史布局来源");
 
                 // 删除必须通过正式创建获得目录归属标识，不能删除仅用于几何的手工种子记录。

@@ -80,6 +80,7 @@ internal static partial class ContentInputChecks
                     var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(dialog).DpiScaleX;
                     dialog.Left = (area.X + 20) / dpi; dialog.Top = (area.Y + 20) / dpi;
                     await Task.Delay(150);
+                    await StyleDialogChecks.SelectCategoryAsync(inputSession.Input, runtime, dialog, dialog.LayoutTab);
                 }
                 async Task Choose(HeaderPosition direction)
                 {
@@ -93,8 +94,12 @@ internal static partial class ContentInputChecks
                         throw new IOException("样式键盘目标已失去前台，停止发送输入。");
                     Key(key);
                 }
+                // 原位改名可正式保存保序信息。样式事务应以改名后的完整记录为起点。
+                var beforeAppearance = Saved();
                 await OpenStyle(); await Choose(HeaderPosition.Right);
                 var expected = header.Record;
+                Check(expected.HeaderPosition == HeaderPosition.Right && expected == dialog!.Interaction.Draft,
+                    "头部布局分类已实际预览右侧方向");
                 var transient = new List<string>();
                 var source = HwndSource.FromHwnd(header.Handle);
                 HwndSourceHook hook = (IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled) =>
@@ -110,13 +115,13 @@ internal static partial class ContentInputChecks
                     await runtime.RefreshDisplayEnvironmentAsync();
                     File.WriteAllText(Path.Combine(root, target.Name, "预览期间新增.txt"), "真实内容");
                     await Task.Delay(6500);
-                    Check(transient.Count == 0 && header.Record == expected && Saved() == target,
+                    Check(transient.Count == 0 && header.Record == expected && Saved() == beforeAppearance,
                         $"待应用预览跨周期不回切正式方向，瞬时回切次数={transient.Count}");
                     Check(header.Contents.Items.Items.Count == 2, "样式预览期间仍能刷新真实目录内容");
                 }
                 finally { source.RemoveHook(hook); }
                 dialog!.Close(); dialog = null; await Task.Delay(150);
-                Check(header.Record == target && Saved() == target, "取消预览恢复正式几何与样式");
+                Check(header.Record == beforeAppearance && Saved() == beforeAppearance, "取消预览恢复正式几何与样式");
                 foreach (var direction in Enum.GetValues<HeaderPosition>())
                 {
                     await OpenStyle(); await Choose(direction);

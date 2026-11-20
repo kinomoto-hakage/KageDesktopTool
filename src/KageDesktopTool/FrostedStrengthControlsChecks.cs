@@ -1,12 +1,11 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Kage.Workspace;
+using static Kage.Desktop.StyleDialogChecks;
 
 namespace Kage.Desktop;
 
@@ -58,16 +57,22 @@ internal static class FrostedStrengthControlsChecks
                 await session.Input.ClickAsync(DesktopInputTarget.For(null, entry, launch));
                 var dialog = opened ?? throw new IOException("真实点击未打开样式检查窗口。");
                 entry.Hide(); await Task.Delay(300);
-                Require(dialog.Hex.IsKeyboardFocused, "窗口打开时键盘焦点仍在颜色输入框");
+                Require(dialog.ColorTab.IsKeyboardFocused && !dialog.Hex.IsVisible, "窗口打开时焦点在默认分类，自定义输入折叠");
+                await Press(0x27);
+                await DesktopCheckSession.WaitAsync(() => dialog.MaterialTab.IsSelected && dialog.MaterialTab.IsKeyboardFocused,
+                    "分类标题聚焦时右方向键尚未切换到背景材质");
                 await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.FrostedStrength));
                 await DesktopCheckSession.WaitAsync(() => PresentationSource.CurrentSources.Cast<PresentationSource>()
                     .Any(source => source.RootVisual is DependencyObject rootVisual && Descendants<TextBlock>(rootVisual)
                         .Any(text => text.IsVisible && text.Text == Hint)), "真实悬停没有显示完整中文键盘用法", attempts: 50);
-                Require(dialog.Hex.IsKeyboardFocused, "真实鼠标悬停显示说明但不转移键盘焦点");
+                Require(dialog.MaterialTab.IsKeyboardFocused, "真实鼠标悬停显示说明但不转移键盘焦点");
                 await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "02-真实悬浮说明.png"), () => [header], () => dialog.Activate());
-                await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex));
+                await session.Input.HoverAsync(DesktopInputTarget.For(runtime, dialog, dialog.MaterialTab));
                 await Press(0x26);
                 Require(header.Record.FrostedStrength == 75, "滑块没有焦点时方向键不修改强度");
+                await FocusStrength();
+                await session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.MaterialTab), 0x09, 0x10);
+                Require(!dialog.FrostedStrength.IsKeyboardFocusWithin, "Shift+Tab 从强度返回上一控件");
                 await FocusStrength();
                 foreach (var step in new (byte Key, int Value)[] {
                     (0x27, 76), (0x25, 75), (0x26, 76), (0x28, 75), (0x21, 85), (0x22, 75),
@@ -128,14 +133,20 @@ internal static class FrostedStrengthControlsChecks
                     "全部键盘和默认操作不影响其他 Folder、内容和布局");
                 exit = 0;
 
-                Button ResetButton() => Descendants<Button>(dialog).Single(button => Equals(button.Content, "恢复默认"));
+                Button ResetButton() => dialog.ResetStrengthButton;
                 async Task FocusStrength()
                 {
+                    await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
                     for (var tab = 0; tab < 40 && !dialog.FrostedStrength.IsKeyboardFocusWithin; tab++) await Press(0x09);
                     Require(dialog.FrostedStrength.IsKeyboardFocusWithin, "真实 Tab 可将焦点移到强度滑块");
                 }
-                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
-                Task Press(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
+                async Task Click(FrameworkElement element)
+                {
+                    if (element == dialog.ResetStrengthButton || element == dialog.Frosted)
+                        await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
+                    await session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
+                }
+                Task Press(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.ColorTab), key, alt ? [0x12] : []);
                 Task Apply(bool succeeds = true) => StyleDialogChecks.ApplyAsync(session.Input, runtime, dialog, workspace, succeeds);
                 void CheckPreview(int strength, string message)
                 {
@@ -155,6 +166,7 @@ internal static class FrostedStrengthControlsChecks
                 StyleDialog ShowStyle()
                 {
                     var result = runtime.CreateAppearance(id)!; result.WindowStartupLocation = WindowStartupLocation.Manual;
+                    result.Width = 430;
                     result.Left = area.X / area.Scale + 20; result.Top = area.Y / area.Scale + 20;
                     result.Show(); result.Activate(); return result;
                 }
@@ -171,12 +183,6 @@ internal static class FrostedStrengthControlsChecks
         void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); File.AppendAllText(log, "通过：" + message + "\n"); }
     }
 
-    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
-    {
-        if (root is T match) yield return match;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            foreach (var child in Descendants<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
-    }
     private sealed class NoStartup : IStartupRegistration
     { public string LaunchCommand => "隔离检查不注册自启"; public string? ReadCommand() => null; public void WriteCommand(string? command) => throw new InvalidOperationException(); }
     private sealed class FaultStore(IWorkspaceStore inner) : IWorkspaceStore

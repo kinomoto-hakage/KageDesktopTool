@@ -55,7 +55,8 @@ internal static class FrostedStrengthChecks
                 var original = workspace.Snapshot.Folders.First().Folder;
                 var statePath = Path.Combine(session.DirectoryPath, "状态", "workspace.json"); var originalJson = File.ReadAllBytes(statePath);
                 var dialog = ShowStyle();
-                Require(!dialog.FrostedStrength.IsEnabled && dialog.FrostedStrength.Value == 50 && dialog.StrengthValue.Text == "50%",
+                await Material();
+                Require(dialog.FrostedStrength.IsVisible && !dialog.FrostedStrength.IsEnabled && dialog.FrostedStrength.Value == 50 && dialog.StrengthValue.Text == "50%",
                     "正式窗口默认强度 50，关闭开关时滑块可见且置灰");
                 await Click(dialog.Frosted); await DesktopCheckSession.WaitAsync(() => header.FrostedVisible, "实时 GPU 背景未恢复");
                 Require(dialog.FrostedStrength.IsEnabled, "勾选后强度可以编辑");
@@ -108,7 +109,8 @@ internal static class FrostedStrengthChecks
                 await DesktopCheckSession.WaitAsync(() => header.Record.Expanded && workspace.Snapshot.Folders.First().Folder.Expanded,
                     "真实展开尚未完成保存与正式展示更新。");
                 Require(header.Record.Expanded && header.Record.FrostedStrength == 75 && header.FrostedVisible, "真实展开后头部和展示部分继续统一 75% 强度");
-                dialog = ShowStyle(); Require(dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
+                dialog = ShowStyle(); await Material();
+                Require(dialog.FrostedStrength.IsVisible && dialog.FrostedStrength.Value == 75, "重新打开显示已保存强度");
                 await DragSlider(dialog.FrostedStrength, 25); await Key(0x73, alt: true); await Task.Delay(300);
                 Require(!dialog.IsVisible && header.Record.FrostedStrength == 75 && workspace.Snapshot.Folders.First().Folder.FrostedStrength == 75,
                     "真实 Alt+F4 关闭窗口撤销尚未应用的修改");
@@ -137,7 +139,9 @@ internal static class FrostedStrengthChecks
                 runtime.Dispose(); runtime = null;
                 runtime = new Runtime(workspace, frostedCapability: () => false); header = runtime.Headers[id];
                 dialog = ShowStyle();
-                Require(dialog.FrostedStrength.IsEnabled && !header.FrostedVisible && dialog.FrostedStatus.Text == "当前环境无法显示毛玻璃",
+                await Material();
+                Require(dialog.FrostedStrength.IsEnabled && !header.FrostedVisible && dialog.FrostedStatus.IsVisible
+                    && dialog.FrostedStatus.Text == "当前环境无法显示毛玻璃",
                     "平台不可用时保留原因提示，已勾选强度仍可编辑");
                 await DragSlider(dialog.FrostedStrength, 75); await Apply();
                 runtime.Dispose(); runtime = null; workspace = new DesktopWorkspace(store, new NoStartup()); await workspace.InitializeAsync(displays);
@@ -149,11 +153,21 @@ internal static class FrostedStrengthChecks
                 StyleDialog ShowStyle()
                 {
                     var result = runtime.CreateAppearance(id)!; result.WindowStartupLocation = WindowStartupLocation.Manual;
+                    result.Width = 430;
                     result.Left = area.X / area.Scale + 20; result.Top = area.Y / area.Scale + 20; result.Show(); result.Activate(); return result;
                 }
-                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
-                Task DragSlider(Slider slider, int value) => session.Input.DragSliderAsync(runtime, dialog, slider, value);
-                Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.Hex), key, alt ? [0x12] : []);
+                Task Material() => StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
+                async Task Click(FrameworkElement element)
+                {
+                    await Material();
+                    await session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
+                }
+                async Task DragSlider(Slider slider, int value)
+                {
+                    await Material();
+                    await session.Input.DragSliderAsync(runtime, dialog, slider, value);
+                }
+                Task Key(int key, bool alt = false) => session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.MaterialTab), key, alt ? [0x12] : []);
                 Task Apply(bool succeeds = true) => StyleDialogChecks.ApplyAsync(session.Input, runtime, dialog, workspace, succeeds);
             }
             catch (Exception error) { File.AppendAllText(log, "失败：" + error + "\n"); }

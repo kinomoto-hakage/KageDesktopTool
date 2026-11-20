@@ -298,6 +298,7 @@ internal sealed class Runtime : IDisposable
             }
             header.Display.Refresh();
         }
+        appearance?.RefreshFrostedStatus();
         settings?.Refresh();
     }
 

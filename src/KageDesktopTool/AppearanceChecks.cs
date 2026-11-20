@@ -4,11 +4,15 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Kage.Workspace;
+using static Kage.Desktop.StyleDialogChecks;
 using Forms = System.Windows.Forms;
 
 namespace Kage.Desktop;
@@ -18,7 +22,8 @@ internal static class AppearanceChecks
 {
     internal static int Run()
     {
-        var fixture = Path.Combine(Path.GetTempPath(), "Kage-appearance-" + Guid.NewGuid().ToString("N"));
+        using var session = new DesktopCheckSession("appearance");
+        var fixture = session.DirectoryPath;
         var evidence = DesktopCheckSession.EvidenceFor("desktop-folder");
         Directory.CreateDirectory(fixture);
         Directory.CreateDirectory(evidence);
@@ -26,7 +31,7 @@ internal static class AppearanceChecks
         File.WriteAllText(log, "06 外观、图标及调色盘 Windows 会话检查\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
-        FileDrag.GetCursorPos(out var originalCursor);
+        session.Defer(() => runtime?.Dispose());
         var result = 1;
         app.Startup += async (_, _) =>
         {
@@ -52,6 +57,8 @@ internal static class AppearanceChecks
                 other.BeginDrag(0, 0); other.DragTo(600, 300); other.EndDrag();
                 Check((await workspace.CommitLayoutAsync(other)).Succeeded, "隔离第二个 Folder 留出展示空位");
                 Check((await workspace.ToggleFolderAsync(first.Folder.Id)).Succeeded, "真实隔离展示部分展开成功");
+                session.ShowDesktop();
+                await Task.Delay(650);
                 runtime = new Runtime(workspace);
                 var header = runtime.Headers[first.Folder.Id];
                 Check(header.Host != IntPtr.Zero && WindowsDesktop.IsWindowVisible(header.Handle), "真实桌面透明窗口可见");
@@ -62,15 +69,45 @@ internal static class AppearanceChecks
                 dialog.Show();
                 dialog.Activate();
                 await Task.Delay(250);
-                Check(dialog.Hex.IsKeyboardFocused, "外观窗口 HEX 输入取得焦点");
+                var dpi = VisualTreeHelper.GetDpi(dialog);
+                File.AppendAllText(log, $"Windows={Environment.OSVersion.Version}；会话={System.Diagnostics.Process.GetCurrentProcess().SessionId}；窗口 DPI={dpi.PixelsPerInchX}；工作区={string.Join("；", displays.AsEnumerable())}。\n");
+                Check(dialog.ResizeMode == ResizeMode.CanResize && dialog.Width == Math.Min(820, dialog.MaxWidth)
+                    && dialog.Height == Math.Min(660, dialog.MaxHeight)
+                    && !dialog.Hex.IsVisible && !dialog.Hex.IsKeyboardFocused, "样式窗口可缩放，自定义颜色初始折叠");
+                var colors = Descendants<RadioButton>(dialog).ToArray();
+                Check(colors.Select(AutomationProperties.GetName).SequenceEqual(new[]
+                {
+                    "珊瑚红 #A55B63", "琥珀黄 #C89B4B", "暖沙黄 #B69A67", "可可棕 #59514C",
+                    "青瓷绿 #367F79", "松叶绿 #607C4A", "晴空蓝 #4679AB", "靛青蓝 #4B5973",
+                    "藤萝紫 #785C96", "岩石灰 #666666", "雾银灰 #959BA3", "石墨灰 #3D434B"
+                }) && colors.All(button => AutomationProperties.GetName(button).EndsWith((string)button.ToolTip, StringComparison.Ordinal))
+                    && colors.Single(button => button.IsChecked == true) == colors[9],
+                    "十二色名称、顺序、精确悬停与读屏名称完整，打开时准确选中原岩石灰");
+                await Click(colors[1]);
+                Check(header.Record.Color == "#C89B4B" && colors[1].IsChecked == true, "真实点击琥珀黄同步 Folder 预览与色板选中");
+                var peer = new RadioButtonAutomationPeer(colors[2]);
+                ((ISelectionItemProvider)peer.GetPattern(PatternInterface.SelectionItem)!).Select();
+                Check(header.Record.Color == "#B69A67" && colors[2].IsChecked == true, "UI Automation 选色同步 Folder 预览和草稿");
+                await Click(dialog.CustomColor);
                 dialog.Hex.Text = "#1A2B3C";
-                Check(dialog.Rgb.Select(field => field.Text).SequenceEqual(new[] { "26", "43", "60" }), "真实 HEX 输入同步 RGB");
+                Check(dialog.Rgb.Select(field => field.Text).SequenceEqual(new[] { "26", "43", "60" }), "HEX 控件同步 RGB");
+                Check(colors.All(button => button.IsChecked != true)
+                    && Descendants<TextBlock>(dialog).Any(text => text.Text.Contains("自定义  #1A2B3C")), "非精确匹配显示自定义");
                 dialog.Rgb[0].Text = "255";
-                Check(dialog.Hex.Text == "#FF2B3C", "真实 RGB 输入同步 HEX");
+                Check(dialog.Hex.Text == "#FF2B3C", "RGB 控件同步 HEX");
                 dialog.Hex.Text = "#GG0000";
-                Check(!dialog.ApplyButton.IsEnabled && dialog.Error.Text.Length != 0, "无效颜色清楚提示并禁用应用");
-                dialog.SelectColor("#4679AB");
-                Check(dialog.ApplyButton.IsEnabled && dialog.Rgb[0].Text == "70", "调色盘颜色同步并清除输入错误");
+                Check(!dialog.ApplyButton.IsEnabled && AutomationProperties.GetItemStatus(dialog.Hex).Length != 0
+                    && header.Record.Color == "#FF2B3C", "无效颜色保留真实有效预览，行内提示并禁用应用");
+                await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
+                Check(dialog.Error.Text.Contains("HEX") && !dialog.ApplyButton.IsEnabled, "切换分类后仍显示错误并禁止应用");
+                await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.ColorTab);
+                Check(dialog.CustomColor.IsExpanded && dialog.Hex.Text == "#GG0000" && !dialog.ApplyButton.IsEnabled,
+                    "回到颜色保留展开状态和待修正文本");
+                await Click(colors[6]);
+                Check(dialog.ApplyButton.IsEnabled && dialog.Rgb[0].Text == "70", "色板颜色同步并清除输入错误");
+                dialog.Rgb[1].Text = "";
+                await Click(colors[6]);
+                Check(dialog.ApplyButton.IsEnabled && dialog.Rgb[1].Text == "121", "重新选择已选色可显式修正不完整的 RGB");
                 dialog.Transparency.Value = 100;
                 Check(((SolidColorBrush)header.Surface.Background).Color.A == 0, "滑块即时完全透明背景");
                 Check(header.Opacity == 1 && header.Surface.Opacity == 1 && header.Contents.Opacity == 1, "透明度只作用于背景画刷");
@@ -94,11 +131,7 @@ internal static class AppearanceChecks
                 Render(dialog, "06-外观设置.png");
 
                 var owner = new WindowInteropHelper(dialog).Handle;
-                // 模拟用户点击标题后打开调色盘，关闭前次验收留下的托盘溢出弹层。
-                WindowsDesktop.GetWindowRect(owner, out var ownerBounds);
-                var titlePoint = new Point(ownerBounds.Left + 80, ownerBounds.Top + 12);
-                await FileMoveChecks.PhysicalDrag(titlePoint, titlePoint);
-                Check(GetForegroundWindow() == owner, "真实鼠标点击外观窗口后取得前台");
+                Check(GetForegroundWindow() == owner, "真实鼠标操作后样式窗口保持前台");
                 var nativeFocused = false;
                 var owned = false;
                 var ticks = 0;
@@ -116,13 +149,37 @@ internal static class AppearanceChecks
                         PostMessage(popup, 0x111, new IntPtr(2), IntPtr.Zero);
                     };
                     timer.Start();
-                    dialog.ChooseColor();
+                    await Click(dialog.ColorPicker);
+                    await DesktopCheckSession.WaitAsync(() => owned && nativeFocused && dialog.ColorPicker.IsKeyboardFocused,
+                        "原生调色盘关闭后未恢复按钮焦点。");
                     timer.Stop();
                 }
                 Check(owned && nativeFocused, "原生调色盘正确拥有 owner 并取得前台焦点");
                 Check(dialog.Interaction.Color == "#4679AB", "取消原生调色盘保留草稿颜色");
-                dialog.Close();
-                Check(((SolidColorBrush)header.Surface.Background).Color.A == 173 && header.Record == original, "关闭外观窗口恢复打开前外观");
+
+                dialog.Width = 340;
+                dialog.Height = 475;
+                dialog.UpdateLayout();
+                var preview = Descendants<StyleFolderPreview>(dialog).Single();
+                var settings = (ScrollViewer)dialog.ColorTab.Content;
+                Check(Math.Abs(preview.ActualHeight - 115) <= 2 && settings.ScrollableHeight > 0 && dialog.ApplyButton.IsVisible,
+                    "实际 DPI 下窄短窗口压缩预览且只滚动设置区域");
+                settings.ScrollToBottom();
+                dialog.UpdateLayout();
+                WindowsDesktop.GetWindowRect(owner, out var shortBounds);
+                var cancel = Descendants<Button>(dialog).Single(button => button.IsCancel);
+                Check(new[] { dialog.ApplyButton, cancel }.All(button =>
+                {
+                    var topLeft = button.PointToScreen(new Point());
+                    var bottomRight = button.PointToScreen(new Point(button.ActualWidth, button.ActualHeight));
+                    return button.IsVisible && topLeft.X >= shortBounds.Left && topLeft.Y >= shortBounds.Top
+                        && bottomRight.X <= shortBounds.Right && bottomRight.Y <= shortBounds.Bottom;
+                }), "滚动设置后应用和取消完整留在实际窗口范围内");
+                Check(GetForegroundWindow() == owner, "短窄截图时样式窗口保持前台");
+                await DesktopCheckSession.CaptureAsync(Path.Combine(evidence, "06-短窄窗口-物理.png"), () => [header], () => dialog.Activate());
+                await session.Input.KeyAsync(DesktopInputTarget.For(runtime, dialog, dialog.ColorTab), 0x1B);
+                Check(!dialog.IsVisible && ((SolidColorBrush)header.Surface.Background).Color.A == 173 && header.Record == original,
+                    "真实 Esc 恢复打开前外观及几何");
 
                 dialog = runtime.CreateAppearance(header.FolderId)!;
                 dialog.Show();
@@ -150,15 +207,14 @@ internal static class AppearanceChecks
                 Check(File.ReadAllText(Path.Combine(first.ActualPath, "Windows 原生文件图标.txt")) == "保留实际内容", "内容字节保留");
                 result = 0;
                 File.AppendAllText(log, "全部检查通过。\n");
+
+                Task Click(FrameworkElement element) => session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, element));
             }
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); }
             finally
             {
-                runtime?.Dispose();
-                SetCursorPos(originalCursor.X, originalCursor.Y);
-                var full = Path.GetFullPath(fixture);
-                if (full.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)
-                    && Path.GetFileName(full).StartsWith("Kage-appearance-", StringComparison.Ordinal)) Directory.Delete(full, true);
+                try { await session.RestoreAsync(); File.AppendAllText(log, "恢复完成：窗口、隔离夹具和鼠标。\n"); }
+                catch (Exception error) { result = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
                 app.Shutdown();
             }
         };
@@ -192,7 +248,6 @@ internal static class AppearanceChecks
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);

@@ -73,10 +73,12 @@ internal static class FrostedInputChecks
                 var header = runtime.Headers[id];
                 var original = workspace.Snapshot.Folders.Single().Folder;
                 var dialog = runtime.CreateAppearance(id)!;
+                dialog.Width = 430;
                 dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = 25; dialog.Top = 25;
                 dialog.Show(); dialog.Activate();
                 await Task.Delay(300);
+                await Click(dialog.MaterialTab);
                 await Click(dialog.Frosted);
                 if (unavailable)
                 {
@@ -95,8 +97,10 @@ internal static class FrostedInputChecks
                         && header.Record.Opacity == original.Opacity && File.ReadAllText(file) == "实际内容保持不变",
                         "不可用状态重启保留开启意图和完整旧样式、内容");
                     dialog = runtime.CreateAppearance(id)!;
+                    dialog.Width = 430;
                     dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = 25; dialog.Top = 25;
                     dialog.Show();
+                    await Click(dialog.MaterialTab);
                     await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
                     await Task.Delay(350);
                     Screenshot("01-不可用保留意图.png");
@@ -134,10 +138,12 @@ internal static class FrostedInputChecks
                 Require(!header.FrostedVisible && workspace.Snapshot.Folders.Single().Folder == original,
                     "真实 Esc 撤销完整样式并释放效果");
                 dialog = runtime.CreateAppearance(id)!;
+                dialog.Width = 430;
                 dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = 25; dialog.Top = 25;
                 dialog.Show(); dialog.Activate();
                 await Task.Delay(200);
+                await Click(dialog.MaterialTab);
                 await Click(dialog.Frosted);
                 store.FailNext = true;
                 await Click(dialog.ApplyButton);

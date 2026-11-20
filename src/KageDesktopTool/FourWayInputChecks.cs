@@ -118,11 +118,12 @@ internal static partial class ContentInputChecks
                 }
                 async Task OpenStyle()
                 {
-                    dialog = runtime.CreateAppearance(target.Id)!; dialog.Show(); dialog.Activate();
+                    dialog = runtime.CreateAppearance(target.Id)!; dialog.Width = 430; dialog.Show(); dialog.Activate();
                     dialog.MaxHeight = Math.Min(dialog.MaxHeight, 620);
                     var dpi = VisualTreeHelper.GetDpi(dialog).DpiScaleX;
                     dialog.Left = (area.X + area.Width - 450 * dpi) / dpi; dialog.Top = (area.Y + 20) / dpi;
                     await Task.Delay(180);
+                    await StyleDialogChecks.SelectCategoryAsync(inputSession.Input, runtime, dialog, dialog.LayoutTab);
                     var buttonPoint = Center(dialog.ApplyButton);
                     Require(buttonPoint.Y < area.Y + area.Height && buttonPoint.Y > area.Y, "较矮样式窗口的应用按钮始终可见");
                 }

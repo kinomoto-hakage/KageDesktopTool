@@ -19,6 +19,8 @@ internal sealed class FrostedBackdrop : IDisposable
     internal IntPtr Handle { get; private set; }
     internal IntPtr DesktopHost { get; }
     internal bool Frosted { get; }
+    // 本机 150% 条纹实测以 32 为原固定效果的观感基准，0 保持清晰，增强端为 96。
+    internal static float BlurAmount(int strength) => strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50;
     private Compositor? compositor;
     private DesktopWindowTarget? target;
     private SpriteVisual? visual;
@@ -136,10 +138,8 @@ internal sealed class FrostedBackdrop : IDisposable
                     generation++; geometryReady = true;
                     sampleWidth = width; sampleHeight = height;
                     sampleX = x - rootBounds.Left; sampleY = y - rootBounds.Top;
-                    // 本机 150% 的多频条纹实测，以 32 为原固定效果的观感基准；
-                    // 0 保持清晰，增强端 96。百分比不是物理像素半径。
                     var blurScale = (float)Math.Min(scale / 1.5, 250d / 96);
-                    blur.BlurAmount = (strength <= 50 ? 32f * strength / 50 : 32f + 64f * (strength - 50) / 50) * blurScale;
+                    blur.BlurAmount = BlurAmount(strength) * blurScale;
                     source.RenderCurrent(renderer);
                     if (renderFailed) return false;
                 }

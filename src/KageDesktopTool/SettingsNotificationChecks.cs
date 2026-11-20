@@ -113,12 +113,14 @@ internal static class SettingsNotificationChecks
                 Check(Descendants<Expander>(settings).Single(row => Equals(row.Tag, reading.Id)).IsExpanded,
                     "再次查看同一通知重新展开对应详情，普通刷新仍保留阅读位置");
                 var style = runtime.CreateAppearance(folder.Folder.Id)!;
-                style.Show(); style.UpdateLayout();
-                Check(style.Title == "Folder 样式", "样式统一标题");
+                style.Show();
+                style.Categories.SelectedItem = style.MaterialTab;
+                style.UpdateLayout();
+                Check(style.Title == $"Folder 样式 · {folder.Folder.Name}", "样式标题标明目标 Folder");
                 var percent = Descendants<TextBlock>(style).Single(text => text.Text == "32%");
-                var endpoint = Descendants<TextBlock>(style).Single(text => text.Text == "完全透明");
+                var endpoint = Descendants<TextBlock>(style).Single(text => text.Text == "0% 不透明 · 100% 完全透明");
                 Check(percent.PointToScreen(new Point()).X >= style.Transparency.PointToScreen(new Point(style.Transparency.ActualWidth, 0)).X
-                    && endpoint.ActualWidth > 0, "实际 DPI 的百分比与完全透明标签位于滑块右侧");
+                    && endpoint.IsVisible, "实际 DPI 的百分比位于滑块右侧，透明度两端含义可见");
                 style.Transparency.Value = 75;
                 style.SelectColor("#123456");
                 store.FailNext = true;

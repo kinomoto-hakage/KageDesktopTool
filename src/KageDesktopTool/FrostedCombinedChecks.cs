@@ -82,8 +82,10 @@ internal static class FrostedCombinedChecks
                 var statePath = Path.Combine(fixture, "状态", "workspace.json");
                 var originalJson = File.ReadAllBytes(statePath);
                 dialog = runtime.CreateAppearance(previewId)!; dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+                dialog.Width = 430;
                 dialog.Left = (area.X + 1600) / scale; dialog.Top = (area.Y + 80) / scale;
                 dialog.Show(); dialog.Activate(); await Task.Delay(250);
+                await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog, dialog.Frosted,
                     () => new Point(15, dialog.Frosted.ActualHeight / 2)));
                 await Wait(() => runtime.Headers.Values.All(h => h.FrostedVisible), "真实开关使第四个实例即时预览，四向同时显示");
@@ -115,7 +117,9 @@ internal static class FrostedCombinedChecks
                 Require(workspace.Snapshot.Folders.Single(f => f.Folder.Id == previewId).Folder is { Frosted: true, FrostedStrength: 100 }
                     && !runtime.Headers[previewId].FrostedVisible, "真实暂停期间应用保存100%，继续保留系统回退");
                 dialog = runtime.CreateAppearance(previewId)!; dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+                dialog.Width = 430;
                 dialog.Left = (area.X + 1600) / scale; dialog.Top = (area.Y + 80) / scale; dialog.Show(); dialog.Activate();
+                await StyleDialogChecks.SelectCategoryAsync(session.Input, runtime, dialog, dialog.MaterialTab);
                 await Click(dialog.ResetStrengthButton);
                 Require(dialog.StrengthValue.Text == "50%" && dialog.FrostedStatus.Text.Contains("透明效果"), "真实暂停期间恢复默认仍可预览50%并显示原因");
                 await KeyboardStrength25();

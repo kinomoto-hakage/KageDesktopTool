@@ -216,6 +216,7 @@ internal static class FrostedSystemChecks
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.Left = 10; dialog.Top = 10;
         dialog.Show();
+        dialog.Categories.SelectedItem = dialog.MaterialTab;
         var contrastChanged = false;
         try
         {
@@ -231,6 +232,7 @@ internal static class FrostedSystemChecks
             Require(runtime.Workspace.Snapshot.Folders.Single().Folder.FrostedStrength == 75 && !header.FrostedVisible,
                 "真实暂停期间整体保存75%而不绕过系统设置");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             Screenshot("03-真实透明效果关闭.png");
             key.SetValue("EnableTransparency", 1, RegistryValueKind.DWord);
             await Task.Run(Broadcast);
@@ -249,6 +251,7 @@ internal static class FrostedSystemChecks
             Require(header.Record.FrostedStrength == 75 && !header.FrostedVisible && SystemParameters.HighContrast,
                 "真实暂停期间取消恢复正式75%，不会撤销当前系统高对比设置");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             await Task.Delay(2500);
             Screenshot("03-真实高对比度开启.png");
             Require(await Task.Run(() => SystemParametersInfo(0x43, originalHighContrast.Size, ref originalHighContrast, 3)), "Windows 恢复原高对比度设置");
@@ -305,6 +308,7 @@ internal static class FrostedSystemChecks
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.Left = 10; dialog.Top = 10;
         dialog.Show();
+        dialog.Categories.SelectedItem = dialog.MaterialTab;
         AutomationElement? window = null;
         AutomationElement? toggle = null;
         ToggleState? original = null;
@@ -376,6 +380,7 @@ internal static class FrostedSystemChecks
             Require(runtime.Workspace.Snapshot.Folders.Single().Folder.FrostedStrength == 75 && !header.FrostedVisible,
                 "真实节能暂停期间可保存75%并继续尊重系统限制");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             Screenshot("03-真实节能模式开启.png");
             ShowWindow(new IntPtr(window.Current.NativeWindowHandle), 9);
             await Task.Delay(300);

@@ -508,9 +508,10 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             : new(Outcome.Success, "头部布局已预览。");
     }
 
-    internal FolderSnapshot AppearancePreview(AppearanceInteraction interaction)
+    internal FolderSnapshot? AppearancePreview(AppearanceInteraction interaction)
     {
-        var current = snapshot.Folders.Single(f => f.Folder.Id == interaction.FolderId);
+        var current = snapshot.Folders.FirstOrDefault(f => f.Folder.Id == interaction.FolderId);
+        if (current == null) return null;
         if (!ValidateAppearance(interaction).Succeeded) return current;
         var draft = MergeAppearance(current.Folder, interaction);
         return current with { Folder = draft, DisplayScale = HeaderLayout.DisplayFor(draft, displays)?.Scale ?? current.DisplayScale };
