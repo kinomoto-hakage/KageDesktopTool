@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 namespace Kage.Desktop;
 
-internal sealed class Runtime : IDisposable
+internal sealed partial class Runtime : IDisposable
 {
     internal static Runtime Current { get; private set; } = null!;
     internal static BitmapImage ApplicationIcon => Current?.applicationIcon ?? IconChoices.Image("d");
@@ -35,6 +35,8 @@ internal sealed class Runtime : IDisposable
     internal bool DesktopAvailable => WindowsDesktop.Host() != IntPtr.Zero
         && Headers.Values.All(h => h.NativeHost.Attached);
     internal string SessionStatus => (HotkeyRegistered ? "Ctrl+Alt+K 已启用。" : "Ctrl+Alt+K 注册失败，可能被占用；可从托盘创建。")
+        + (Workspace.Snapshot.FoldersVisible ? "" : "\n已主动隐藏全部 Folder，可通过托盘恢复显示。")
+        + (folderVisibilityFailure == null ? "" : "\n" + folderVisibilityFailure)
         + (DesktopAvailable ? "" : "\n桌面展示暂不可用，头部和展示部分等待恢复；内容及配置保留，可在设置中打开实际目录。");
     internal Window Controller { get; }
     internal bool HotkeyRegistered { get; }
@@ -122,6 +124,7 @@ internal sealed class Runtime : IDisposable
             if (message == 0x312 && wp.ToInt32() == 1) { _ = CreateAsync(); handled = true; }
             if (message == WindowsDesktop.TaskbarCreated)
             {
+                selectionInput?.ResetDesktopGesture();
                 taskbarRestarted = true;
                 Dispatch(async () => await RefreshDesktopSessionAsync());
             }
@@ -147,6 +150,12 @@ internal sealed class Runtime : IDisposable
             iconMenu.Add(option.Key, item);
         }
         menu.Items.Add(icons);
+        var visibility = new Forms.ToolStripMenuItem();
+        void UpdateVisibilityLabel() => visibility.Text = Workspace.Snapshot.FoldersVisible ? "隐藏全部 Folder" : "显示全部 Folder";
+        UpdateVisibilityLabel();
+        menu.Opening += (_, _) => UpdateVisibilityLabel();
+        visibility.Click += (_, _) => { ToggleFolderVisibility(); UpdateVisibilityLabel(); };
+        menu.Items.Add(visibility);
         menu.Items.Add("退出", null, (_, _) => Dispatch(async () => await ExitAsync()));
         Tray.ContextMenuStrip = menu;
         Tray.DoubleClick += (_, _) => Dispatch(ShowSettings);
@@ -212,9 +221,11 @@ internal sealed class Runtime : IDisposable
 
     internal async Task<OperationResult?> RefreshDisplayEnvironmentAsync(bool report = false)
     {
-        if (refreshing || Exiting || Moving || ChangingFolder || ContentInputActive) return null;
+        if (refreshing || Exiting || Moving || ChangingFolder || ContentInputActive || ApplyingFolderVisibility) return null;
         var displays = WindowsDesktop.Displays();
-        var changed = displayRefreshPending || !displayEnvironment.SequenceEqual(displays);
+        var differentDisplays = !displayEnvironment.SequenceEqual(displays);
+        if (differentDisplays) selectionInput?.ResetDesktopGesture();
+        var changed = displayRefreshPending || differentDisplays;
         if (Interacting)
         {
             if (changed) CancelLayoutPreview();
@@ -274,7 +285,7 @@ internal sealed class Runtime : IDisposable
     {
         if (activeInteraction is { Closed: true }) { CancelLayoutPreview(); return; }
         FinalizeNativeHosts();
-        if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles) return;
+        if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles || ApplyingFolderVisibility) return;
         var snapshot = Workspace.Snapshot;
         ApplyIcons(snapshot.IconChoice);
         foreach (var obsolete in Headers.Keys.Where(id => !snapshot.Folders.Any(folder => folder.Folder.Id == id)).ToArray())
@@ -318,7 +329,7 @@ internal sealed class Runtime : IDisposable
                 taskbarRestarted = false;
             }
             // 不在文件移动、迁移或鼠标捕获期间重新挂接窗口。
-            if (Interacting || Moving || ChangingFolder || refreshing || ContentInputActive) return;
+            if (Interacting || Moving || ChangingFolder || refreshing || ContentInputActive || ApplyingFolderVisibility) return;
             if (!DesktopAvailable || reportedAvailability != DesktopAvailable) Render();
             var available = DesktopAvailable;
             if (reportedAvailability == available) return;
@@ -382,6 +393,15 @@ internal sealed class Runtime : IDisposable
         if (appearance != null) return appearance;
         var interaction = Workspace.BeginAppearance(id);
         if (interaction == null) { ReportStatus("工作区正在恢复或 Folder 不存在，暂不能修改外观。"); return null; }
+        if (!Workspace.Snapshot.FoldersVisible)
+        {
+            var restored = ChangeFolderVisibility(visible: true);
+            if (!restored.Succeeded)
+            {
+                Workspace.CancelAppearance(interaction);
+                return null;
+            }
+        }
         var name = Workspace.Snapshot.Folders.Single(folder => folder.Folder.Id == id).Folder.Name;
         appearance = new StyleDialog(this, interaction, name);
         return appearance;
@@ -510,6 +530,7 @@ internal sealed class Runtime : IDisposable
             }
             Render();
             if (Exiting) return;
+            if (result.Succeeded) await RestoreFolderVisibilityAsync();
             Complete("新建 Folder", result);
         }
         finally { creating = false; }

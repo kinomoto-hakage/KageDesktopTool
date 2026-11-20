@@ -27,6 +27,8 @@ internal sealed partial class FolderContents : DockPanel
     internal bool NamesExpanded => snapshot?.Folder.View != ContentView.List;
     internal Guid FolderId => id;
     internal bool InputActive => input.Active;
+    private ContextMenu? viewMenu;
+    internal bool ViewMenuOpen => viewMenu?.IsOpen == true;
     internal bool OwnsCommandWindow(IntPtr window) => input.OwnsCommandWindow(window);
     private FolderSnapshot? snapshot;
     private double scale;
@@ -264,6 +266,8 @@ internal sealed partial class FolderContents : DockPanel
         Option(sorting, "降序", folder.SortDescending, folder.View, currentSize, folder.SortKey, true, reapplySort: true);
         menu.Items.Add(sorting);
         menu.PlacementTarget = view;
+        viewMenu = menu;
+        menu.Closed += (_, _) => { if (viewMenu == menu) viewMenu = null; };
         menu.IsOpen = true;
     }
 

@@ -42,6 +42,19 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
     internal IntPtr Background => backdrop?.Handle ?? IntPtr.Zero;
     internal bool Retained => retained && backdrop != null;
     internal bool Finalized => disposed && backdrop == null && !releasing;
+    internal bool ReceivingFiles => dropTarget?.ReceivingFiles == true || pendingDrops != 0;
+    private int pendingDrops;
+
+    internal bool MatchesVisibility(bool visible) => WindowsDesktop.HasVisibleStyle(Foreground) == visible
+        && (backdrop == null || WindowsDesktop.HasVisibleStyle(backdrop.Handle) == visible)
+        && (!visible || Attached);
+
+    internal void Hide()
+    {
+        bridge.Dispatcher.VerifyAccess();
+        if (ForegroundValid) bridge.SetVisible(false);
+        backdrop?.Hide();
+    }
 
     internal bool OwnsInputWindow(IntPtr window) => Attached && window != IntPtr.Zero
         && (window == Foreground || WindowsDesktop.IsChild(Foreground, window)
@@ -79,7 +92,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
             Attach(needsWindow, useBackdrop, needsWindow && backdropFailed && host == IntPtr.Zero && refresh == NativeFolderRefresh.Geometry);
         if (retained || disposed) return;
         if (!display.Visible || Host == IntPtr.Zero)
-        { bridge.SetVisible(false); backdrop?.Hide(); return; }
+        { Hide(); return; }
         if (backdrop != null && (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionBackground, backdrop.Handle)
             || !backdrop.Position(display.X, display.Y, display.Width, display.Height, display.Scale, display.Strength)))
             FallBack(needsWindow);
@@ -92,7 +105,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
             if (retained || disposed) return;
             if (NativeFolderFailures.Reject(this, NativeFolderFailure.PositionFallback, Foreground)
                 || !WindowsDesktop.Position(Foreground, host, viewport.X, viewport.Y, viewport.Width, viewport.Height))
-            { host = IntPtr.Zero; bridge.SetVisible(false); }
+            { host = IntPtr.Zero; Hide(); }
         }
         if (display.Moving && backdrop != null) RaiseWithinFolders();
     }
@@ -249,8 +262,15 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         ? IntPtr.Zero : WindowsDesktop.Attach(Foreground);
     private bool AcceptDrop(BackdropDropTarget target) => ReferenceEquals(dropTarget, target)
         && Attached && backdrop != null && bridge.Active() && FileDrag.CanReceive;
-    private void QueueDrop(BackdropDropTarget target, string[] paths) => bridge.Dispatcher.BeginInvoke(async () =>
-    { if (AcceptDrop(target)) await FileDrag.ReceiveAsync(folderId, paths); });
+    private void QueueDrop(BackdropDropTarget target, string[] paths)
+    {
+        pendingDrops++;
+        bridge.Dispatcher.BeginInvoke(async () =>
+        {
+            try { if (AcceptDrop(target)) await FileDrag.ReceiveAsync(folderId, paths); }
+            finally { pendingDrops--; }
+        });
+    }
     [DllImport("ole32.dll")] private static extern int RegisterDragDrop(IntPtr hwnd, IBackdropDropTarget target);
     [DllImport("ole32.dll")] private static extern int RevokeDragDrop(IntPtr hwnd);
     [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
@@ -275,6 +295,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
     private sealed class BackdropDropTarget(NativeFolderHost owner) : IBackdropDropTarget
     {
         private bool files;
+        internal bool ReceivingFiles => files && owner.AcceptDrop(this);
         private static System.Runtime.InteropServices.ComTypes.FORMATETC Format => new()
         { cfFormat = 15, dwAspect = System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
             lindex = -1, tymed = System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL };

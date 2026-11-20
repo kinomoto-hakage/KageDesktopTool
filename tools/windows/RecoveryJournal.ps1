@@ -8,7 +8,7 @@ function Get-DesktopRecoveryPlan([string]$ManifestPath) {
     $record = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.schemaVersion -ne 1 -or $record.kind -ne 'desktop-recovery' -or $record.token -notmatch '^[a-f0-9]{32}$') { throw '恢复清单版本或身份无效。' }
     $fixture = Assert-VerificationPath $record.fixture ([IO.Path]::GetTempPath())
-    if ([IO.Path]::GetDirectoryName($fixture) -ne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -or [IO.Path]::GetFileName($fixture) -notmatch '^Kage-(desktop-recovery|frosted-combined|unified-task-probe)-[a-f0-9]{32}$') { throw '拒绝核验非本检查夹具。' }
+    if ([IO.Path]::GetDirectoryName($fixture) -ne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -or [IO.Path]::GetFileName($fixture) -notmatch '^Kage-(desktop-recovery|desktop-visibility|frosted-combined|unified-task-probe)-[a-f0-9]{32}$') { throw '拒绝核验非本检查夹具。' }
     $exists = Test-Path -LiteralPath $fixture
     if ($exists) {
         $marker = Get-Content -LiteralPath (Join-Path $fixture '.kage-check-owner.json') -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -63,6 +63,8 @@
     { "name": "notification-click", "arguments": ["--settings-notification-check", "--notification-only"], "suites": ["notification-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "move-progress", "arguments": ["--move-progress-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "tray-session", "arguments": ["--tray-session-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
+    { "name": "desktop-visibility", "arguments": ["--desktop-visibility-check"], "suites": ["release", "desktop-visibility"], "interactive": true, "changesSystem": false },
+    { "name": "desktop-visibility-recovery", "arguments": ["--desktop-visibility-check", "--explorer-recovery"], "suites": ["release", "desktop-visibility", "system"], "interactive": true, "changesSystem": true },
     { "name": "file-move", "arguments": ["--file-move-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "folder-action", "arguments": ["--folder-action-check"], "suites": ["release"], "interactive": true, "changesSystem": false },
     { "name": "root-migration", "arguments": ["--root-migration-check"], "suites": ["release"], "interactive": true, "changesSystem": false },

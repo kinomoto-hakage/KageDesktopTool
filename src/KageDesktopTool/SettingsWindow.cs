@@ -21,6 +21,7 @@ internal sealed class SettingsWindow : Window
     private readonly Dictionary<string, StackPanel> sections = new();
     private readonly ListBox navigation = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly CheckBox notifications = new() { Content = "接收操作结果消息提示", Margin = new Thickness(0, 12, 0, 12) };
+    internal CheckBox DesktopDoubleClick { get; } = new() { Content = "双击桌面空白处隐藏／显示全部 Folder", Margin = new Thickness(0, 0, 0, 8) };
     private readonly StackPanel results = new();
     private readonly TextBlock notificationStatus = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
     private Guid? selectedResult;
@@ -120,6 +121,9 @@ internal sealed class SettingsWindow : Window
         storage.Children.Add(new TextBlock { Text = "更换目录会迁移全部活动及保留内容，并更新工具生成的快捷方式；取消时尝试恢复原位置。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
         general.Children.Add(startup);
         AddButton(general, "应用自启选择", async () => { await Apply(() => runtime.Workspace.SetStartupAsync(startup.IsChecked == true)); startupEdited = false; Refresh(); });
+        folderSection.Children.Add(DesktopDoubleClick);
+        DesktopDoubleClick.Checked += SaveDesktopDoubleClick;
+        DesktopDoubleClick.Unchecked += SaveDesktopDoubleClick;
         var actions = new WrapPanel { Margin = new Thickness(0, 15, 0, 12) };
         AddButton(actions, "新建 Folder", async () => await runtime.CreateAsync());
         AddButton(actions, "刷新展示", async () => await runtime.RefreshDisplayEnvironmentAsync(report: true));
@@ -166,6 +170,11 @@ internal sealed class SettingsWindow : Window
         Refresh();
     }
 
+    private async void SaveDesktopDoubleClick(object sender, RoutedEventArgs args)
+    {
+        if (!refreshingUi) await Apply(() => runtime.SetDesktopDoubleClickAsync(DesktopDoubleClick.IsChecked == true));
+    }
+
     private async System.Threading.Tasks.Task Apply(Func<System.Threading.Tasks.Task<Kage.Workspace.OperationResult>> operation)
     {
         controls.IsEnabled = false;
@@ -190,6 +199,8 @@ internal sealed class SettingsWindow : Window
         if (!startupEdited) startup.IsChecked = snapshot.StartupEnabled;
         if (!notificationsEdited) notifications.IsChecked = snapshot.NotificationsEnabled;
         notifications.IsEnabled = !snapshot.RecoveryRequired;
+        DesktopDoubleClick.IsChecked = snapshot.DesktopDoubleClickEnabled;
+        DesktopDoubleClick.IsEnabled = !snapshot.RecoveryRequired;
         refreshingUi = false;
         status.Text = string.Join("\n", new[] { runtime.SessionStatus }.Concat(snapshot.Notices));
         recovery.Children.Clear();
@@ -216,7 +227,9 @@ internal sealed class SettingsWindow : Window
         foreach (var folder in snapshot.Folders)
         {
             var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-            row.Children.Add(new TextBlock { Text = $"{folder.Folder.Name} · {(folder.Visible && runtime.DesktopAvailable ? "已展示" : "暂未展示")}", FontWeight = FontWeights.SemiBold });
+            var display = !snapshot.FoldersVisible ? "已主动隐藏" : !folder.Visible ? "暂未展示"
+                : !runtime.DesktopAvailable ? "等待桌面宿主" : "已展示";
+            row.Children.Add(new TextBlock { Text = $"{folder.Folder.Name} · {display}", FontWeight = FontWeights.SemiBold });
             row.Children.Add(new TextBlock { Text = folder.ActualPath + (folder.Notice == null ? "" : "\n" + folder.Notice), TextWrapping = TextWrapping.Wrap });
             AddButton(row, "打开内容文件夹", () => Runtime.Open(folder.ActualPath));
             AddButton(row, "样式…", () => runtime.ShowAppearance(folder.Folder.Id));

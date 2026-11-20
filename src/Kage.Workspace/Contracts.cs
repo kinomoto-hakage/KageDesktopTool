@@ -64,6 +64,8 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     IReadOnlyList<FolderSnapshot> Folders, bool RecoveryRequired, IReadOnlyList<string> Notices)
 {
     public bool DesktopAvailable { get; init; }
+    public bool FoldersVisible { get; init; } = true;
+    public bool DesktopDoubleClickEnabled { get; init; } = true;
     public bool NotificationsEnabled { get; init; } = true;
     public PendingRootMigration? RootMigration { get; init; }
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
@@ -81,10 +83,13 @@ public interface IDesktopWorkspace
     Task<OperationResult> DeleteFolderAsync(Guid id, FolderDeleteChoice choice, ConflictChoice conflict = ConflictChoice.Ask, CancellationToken cancellation = default);
     Task<OperationResult> SetStartupAsync(bool enabled);
     Task<OperationResult> SetNotificationsAsync(bool enabled);
+    Task<OperationResult> SetDesktopDoubleClickAsync(bool enabled);
     Task<OperationResult> RestoreBackupAsync();
     Task<OperationResult> ConfirmPendingCreateAsync();
     Task<OperationResult> RefreshAsync(IReadOnlyList<DisplayArea> displays);
     Task<OperationResult> ReportDesktopAvailabilityAsync(bool available);
+    OperationResult SetFoldersVisible(bool visible, Func<OperationResult> apply);
+    Task<OperationResult> RestoreFoldersVisibleAsync(Func<OperationResult> apply);
     Task<OperationResult> ToggleFolderAsync(Guid id);
     LayoutInteraction? BeginLayout(Guid id);
     Task<OperationResult> CommitLayoutAsync(LayoutInteraction interaction);
@@ -141,6 +146,7 @@ public sealed record WorkspaceState
     public PendingContentRename? PendingContentRename { get; init; }
     public RetainedFolder[] RetainedFolders { get; init; } = [];
     public bool NotificationsEnabled { get; init; } = true;
+    public bool DesktopDoubleClickEnabled { get; init; } = true;
     public PendingRootMigration? PendingRootMigration { get; init; }
 }
 

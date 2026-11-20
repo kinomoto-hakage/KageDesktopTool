@@ -137,12 +137,14 @@ var tests = new (string Name, Func<Task> Run)[]
     ("中断迁移真实进程退出及重复恢复", MigrationRecoveryChecks.ProcessInterruptions),
     ("中断迁移逐项失败及配置保存后重试", MigrationRecoveryChecks.RetryFailures),
     ("中断迁移不同字节及归属冲突保留证据", MigrationRecoveryChecks.ConflictingContents),
+    ("全体显隐保留占位、失败回退与会话状态", DesktopVisibilityChecks.Session),
+    ("全体显隐开关兼容旧状态与保存失败", DesktopVisibilityChecks.Preference),
     ("桌面会话不可用保留内容及恢复状态", DesktopSessionChecks.Availability),
     ("桌面会话恢复不打断或重复文件移动", DesktopSessionChecks.DuringMove)
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

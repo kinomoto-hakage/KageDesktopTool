@@ -35,6 +35,8 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     internal FolderRecord Record { get; private set; }
     internal bool FrostedVisible => NativeHost.FrostedAttached;
     internal bool OwnsInputWindow(IntPtr window) => NativeHost.OwnsInputWindow(window);
+    internal bool MenuOpen => ContextMenu?.IsOpen == true || Contents.ViewMenuOpen;
+    internal bool ReceivingFiles { get; set; }
     internal string FrostedUnavailableReason => !Record.Frosted ? ""
         : runtime.FrostedEnvironment.Reason.Length != 0 ? runtime.FrostedEnvironment.Reason
         : !FrostedVisible ? "当前环境无法显示毛玻璃" : "";
@@ -584,7 +586,15 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         Contents.Update(folder, displayScale);
     }
 
-    private void ApplyGeometry(FolderSnapshot folder, NativeFolderRefresh refresh, bool updateContentsOnScale)
+    internal void ApplySessionVisibility(FolderSnapshot folder, bool visible)
+    {
+        if (!visible) NativeHost.Hide();
+        // 主动隐藏后不再捕获桌面背景；先隐藏头身，再沿原生宿主路径释放毛玻璃资源。
+        if (visible || NativeHost.FrostedAttached)
+            ApplyGeometry(folder, NativeFolderRefresh.Retry, updateContentsOnScale: false, sessionVisibility: visible);
+    }
+
+    private void ApplyGeometry(FolderSnapshot folder, NativeFolderRefresh refresh, bool updateContentsOnScale, bool? sessionVisibility = null)
     {
         if (closed) return;
         var scaleChanged = displayScale != folder.DisplayScale;
@@ -617,8 +627,10 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         positioning = true;
         try
         {
+            var sessionVisible = sessionVisibility ?? runtime.FoldersVisibleForDisplay;
             NativeHost.Display(new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                displayScale, folder.Visible, Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted,
+                displayScale, folder.Visible && sessionVisible,
+                Record.Frosted, Record.FrostedStrength, runtime.SupportsFrosted && sessionVisible,
                 CaptureTransparentInput: true, Moving: interaction != null && resizePoint == null), refresh);
         }
         finally { positioning = false; }

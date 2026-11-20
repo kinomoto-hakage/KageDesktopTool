@@ -26,6 +26,47 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         return new(Outcome.Success, enabled ? "消息提示已开启。" : "消息提示已关闭，结果详情仍可在设置查看。");
     });
 
+    public Task<OperationResult> SetDesktopDoubleClickAsync(bool enabled) => Run(() =>
+    {
+        if (blocked) return Locked();
+        if (state.DesktopDoubleClickEnabled == enabled) return new(Outcome.Skipped, "双击显隐设置未改变。");
+        var next = state with { DesktopDoubleClickEnabled = enabled };
+        store.Save(next);
+        state = next;
+        snapshot = snapshot with { DesktopDoubleClickEnabled = enabled };
+        return new(Outcome.Success, enabled ? "桌面空白双击显隐已开启。" : "桌面空白双击显隐已关闭。");
+    }, preserveLayout: true);
+
+    // 用户触发的显隐当场完成或拒绝，不能等文件／布局事务结束后再切换。
+    public OperationResult SetFoldersVisible(bool visible, Func<OperationResult> apply)
+    {
+        if (!operations.Wait(0)) return new(Outcome.Conflict, "工作区操作进行中，请稍后重试。");
+        try { return ApplyFolderVisibility(visible, apply); }
+        finally { operations.Release(); }
+    }
+
+    // 已成功保存设置或创建 Folder 后，恢复展示是同一用户操作的后续步骤。
+    public async Task<OperationResult> RestoreFoldersVisibleAsync(Func<OperationResult> apply)
+    {
+        await operations.WaitAsync();
+        try { return ApplyFolderVisibility(true, apply); }
+        finally { operations.Release(); }
+    }
+
+    private OperationResult ApplyFolderVisibility(bool visible, Func<OperationResult> apply)
+    {
+        if (snapshot.Folders.Count == 0 || snapshot.FoldersVisible == visible)
+            return new(Outcome.Skipped, "全体显示状态未改变。");
+        if (activeLayout is { Closed: false }) return new(Outcome.Conflict, "Folder 布局操作进行中，请稍后重试。");
+        try
+        {
+            var result = apply();
+            if (result.Succeeded) snapshot = snapshot with { FoldersVisible = visible };
+            return result;
+        }
+        catch (Exception e) { return new(Outcome.Failed, "Folder 显隐切换失败：" + e.Message); }
+    }
+
     // 会话展示状态不写入配置，也不触发文件恢复；重启须重新核对宿主。
     public Task<OperationResult> ReportDesktopAvailabilityAsync(bool available) => Run(() =>
     {
@@ -623,6 +664,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             messages.Add($"迁移清单已按实际位置核对：{recovery.Count(item => !item.Restored)} 项尚未恢复。查看下方原位置、迁移位置和实际快捷方式目标。");
         snapshot = new(state.Root, state.StartupEnabled, state.IconChoice, rendered.AsReadOnly(), blocked, messages.AsReadOnly())
             { DesktopAvailable = desktopAvailable, NotificationsEnabled = state.NotificationsEnabled,
+                FoldersVisible = snapshot.FoldersVisible, DesktopDoubleClickEnabled = state.DesktopDoubleClickEnabled,
                 RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery) };
     }
 }
