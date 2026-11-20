@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -9,7 +10,7 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
 {
     private Click? first;
     private ClickStart? down;
-    private Task<bool>? pendingProbe;
+    private readonly List<Task<bool>> pendingProbes = [];
     private IntPtr probeList;
     private bool checking;
     private long revision;
@@ -60,7 +61,7 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
         if (start == null || window != start.List || Moved(start, point)) { Reset(); return; }
         var previous = first;
         var probe = Probe(start.List, start.Point, point);
-        if (previous == null || !previous.Blank.IsCompletedSuccessfully || !previous.Blank.Result)
+        if (previous == null || previous.Blank.IsCompletedSuccessfully && !previous.Blank.Result)
         {
             first = probe == null ? null : new Click(start, point, probe);
             return;
@@ -73,7 +74,7 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
         {
             try
             {
-                var blank = await probe;
+                var blank = await previous.Blank && await probe;
                 WindowsDesktop.POINT[] points = [previous.Down.Point, previous.Up, start.Point, point];
                 if (blank && attempt == revision && runtime.AcceptsDesktopDoubleClick
                     && points.All(p => WindowsDesktop.WindowFromPoint(p) == start.List))
@@ -85,10 +86,16 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
 
     private Task<bool>? Probe(IntPtr list, WindowsDesktop.POINT downPoint, WindowsDesktop.POINT upPoint)
     {
-        // 每次松开即开始确认该次点击。旧 Explorer 的慢查询不能堵住新列表。
-        if (probeList == list && pendingProbe is { IsCompleted: false }) return null;
-        probeList = list;
-        return pendingProbe = Task.Run(() =>
+        // 每次松开时独立确认落点。给同一列表保留一对查询和一个尚未返回的旧调用，
+        // 防止 Explorer 不响应时连续点击堆积线程。新列表独立开始确认。
+        if (probeList != list)
+        {
+            pendingProbes.Clear();
+            probeList = list;
+        }
+        pendingProbes.RemoveAll(probe => probe.IsCompleted);
+        if (pendingProbes.Count >= 3) return null;
+        var native = Task.Run(() =>
         {
             try
             {
@@ -97,6 +104,14 @@ internal sealed class DesktopBlankDoubleClick(Runtime runtime)
             }
             catch (Exception) { return false; }
         });
+        pendingProbes.Add(native);
+        return WithDeadline(native);
+    }
+
+    private static async Task<bool> WithDeadline(Task<bool> probe)
+    {
+        try { return await probe.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+        catch (TimeoutException) { return false; }
     }
 
     private static bool HasOtherInput() => IsDown(0x10) || IsDown(0x11) || IsDown(0x12)

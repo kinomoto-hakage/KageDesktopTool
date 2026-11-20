@@ -130,6 +130,16 @@ internal static class DesktopVisibilityChecks
                     && glass.Record.Color == "#13579B" && workspace.Snapshot.Folders[1].Folder == formal[1], "样式草稿打开时拒绝隐藏，草稿和正式状态独立");
                 dialog.Close();
                 Require((await runtime.SetDesktopDoubleClickAsync(true)).Succeeded, "重新开启双击");
+                tray.PerformClick();
+                await ShowState(false, "恢复故障注入前先隐藏");
+                using (NativeFolderFailures.Inject(glass.NativeHost, NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback))
+                {
+                    var result = await runtime.SetDesktopDoubleClickAsync(false);
+                    Require(result.Outcome == Outcome.Failed && workspace.Snapshot is { DesktopDoubleClickEnabled: true, FoldersVisible: false }
+                        && disk.Read().State.DesktopDoubleClickEnabled, "关闭开关后原生恢复失败，回退窗口并恢复原开关");
+                }
+                tray.PerformClick();
+                await ShowState(true, "恢复故障解除后可通过托盘展示");
 
                 await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, plain, plain.HeaderInput,
                     () => new Point(64, 18)), async _ =>
@@ -205,6 +215,16 @@ internal static class DesktopVisibilityChecks
                 await CreateFolder("显隐新建夹具");
                 await ShowState(true, "成功新建后恢复全体显示");
                 Require(workspace.Snapshot.Folders.Count == 3 && Directory.Exists(Path.Combine(root, "显隐新建夹具")), "新建走真实目录流程");
+                tray.PerformClick();
+                await ShowState(false, "再次隐藏以验证新建恢复失败的结果");
+                using (NativeFolderFailures.Inject(glass.NativeHost, NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback))
+                {
+                    await CreateFolder("显隐新建恢复失败夹具");
+                    await ShowState(false, "新建成功但窗口恢复失败时回退到隐藏");
+                    Require(workspace.Snapshot.Folders.Count == 4 && Directory.Exists(Path.Combine(root, "显隐新建恢复失败夹具"))
+                        && runtime.Feedback.Entries[0].Summary.Contains("Folder 已创建，恢复展示遇到问题", StringComparison.Ordinal),
+                        "新建数据保留并反馈展示失败");
+                }
                 exit = 0;
 
                 async Task CreateFolder(string? name)
