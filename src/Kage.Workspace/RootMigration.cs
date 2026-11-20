@@ -19,6 +19,8 @@ public sealed partial class DesktopWorkspace
             if (cancellation.IsCancellationRequested) return new(Outcome.Cancelled, "迁移开始前已取消，原配置及内容保留。", state.Root);
             var target = WindowsPaths.Root(root);
             if (SamePath(target, state.Root)) return new(Outcome.Success, "存储根目录未改变。", state.Root);
+            if (state.NotesArea != null)
+                return new(Outcome.Conflict, "当前存储根目录含便签数据，便签迁移功能尚未开放，原配置及内容保留。", state.Root);
             cancellation.ThrowIfCancellationRequested();
             var items = state.Folders.Select(folder => new RootMigrationItem(folder.Id, ContentPath(folder), Path.Combine(target, folder.Name), null))
                 .Concat(state.RetainedFolders.Select(folder => new RootMigrationItem(folder.FolderId, folder.ContentPath,

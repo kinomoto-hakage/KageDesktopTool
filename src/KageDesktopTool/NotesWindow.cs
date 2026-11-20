@@ -1,0 +1,421 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Kage.Workspace;
+
+namespace Kage.Desktop;
+
+internal sealed partial class NotesWindow : Window
+{
+    private readonly IDesktopWorkspace workspace;
+    private readonly Grid bodyHost = new();
+    private readonly Dictionary<Guid, NoteRow> rows = new();
+    // 编辑器始终保留在可视树中，切换只改变可见性，WPF 的编辑与撤销历史仍归各自条目。
+    private readonly Dictionary<Guid, BodyEditor> editors = new();
+    private readonly Dictionary<TextBox, TextComposition> composing = new();
+    private readonly SemaphoreSlim edits = new(1);
+    private readonly DispatcherTimer saveTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly TextBlock heading = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock status = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button retry = new() { Content = "重试", Visibility = Visibility.Collapsed, MinWidth = 48 };
+    private readonly Button title = new() { Background = Brushes.Transparent, BorderThickness = new(0), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBox rename = new() { Visibility = Visibility.Collapsed, FontSize = 17, VerticalContentAlignment = VerticalAlignment.Center };
+    private bool updatingList;
+    private bool presenting;
+    private bool leaving;
+    private bool closing;
+    private string? bodyError;
+    private string? titleError;
+    private string? navigationError;
+    private Func<Task>? retryNavigation;
+    private DesktopNote Current => workspace.Notes!.Items.Single(item => item.Id == workspace.Notes.SelectedId);
+    private BodyEditor CurrentEditor => editors[Current.Id];
+    private bool Renaming => rename.Visibility == Visibility.Visible;
+    private bool BodyChanged => Current.Body != CurrentEditor.Box.Text;
+
+    internal ListBox Index { get; } = new();
+    internal Button AddNote { get; } = new() { Content = "＋", Width = 32, Height = 28, FontSize = 16 };
+    internal TextBox Body => CurrentEditor.Box;
+    internal TextBox TitleEditor => rename;
+    internal Button TitleDisplay => title;
+    internal Button RetrySave => retry;
+    internal string SaveStatus => status.Text;
+
+    internal NotesWindow(IDesktopWorkspace workspace)
+    {
+        this.workspace = workspace;
+        ConfigureWindow();
+        ConfigureControls();
+        AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
+        Index.SelectionChanged += async (_, _) =>
+        {
+            if (updatingList || Index.SelectedItem is not NoteRow requested) return;
+            SelectRow(Current.Id, scroll: false);
+            await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
+        };
+        Index.PreviewKeyDown += IndexKeyDown;
+        title.PreviewMouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left) BeginRename(); };
+        title.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.F2) || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            BeginRename();
+        };
+        TrackComposition(rename);
+        rename.PreviewKeyDown += async (_, e) =>
+        {
+            if (composing.ContainsKey(rename) || e.Key is not (Key.Enter or Key.Escape) || leaving) return;
+            e.Handled = true;
+            if (e.Key == Key.Escape) { EndRename(focusTitle: true); UpdateStatus(); }
+            else if (await TryLeaveAsync()) title.Focus();
+        };
+        rename.TextChanged += (_, _) => { if (Renaming) UpdateStatus(); };
+        rename.LostKeyboardFocus += (_, _) =>
+        {
+            var id = Current.Id;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+            {
+                if (!closing && IsVisible && Renaming && Current.Id == id && !rename.IsKeyboardFocusWithin && !leaving)
+                    await TrySaveOnIdleAsync(includeTitle: true);
+            }));
+        };
+        retry.Click += async (_, _) =>
+        {
+            if (retryNavigation is { } again) await again();
+            else if (await TryLeaveAsync()) Body.Focus();
+            else RefocusFailedTitle();
+        };
+        saveTimer.Tick += async (_, _) => { saveTimer.Stop(); await TrySaveOnIdleAsync(includeTitle: false); };
+        Closing += async (_, e) =>
+        {
+            if (closing) return;
+            e.Cancel = true;
+            await TryHideAsync();
+        };
+        PresentSelection(focusBody: false, focusIndex: false);
+    }
+
+    internal async Task<bool> TryHideAsync()
+    {
+        if (!await TryLeaveAsync())
+        {
+            RefocusFailedTitle();
+            return false;
+        }
+        CurrentEditor.Offset = Body.VerticalOffset;
+        Hide();
+        return true;
+    }
+
+    internal void ShowPanel(bool activate)
+    {
+        var wasHidden = !IsVisible;
+        if (!IsVisible)
+        {
+            Show();
+            RestoreScroll(CurrentEditor);
+        }
+        if (!activate) return;
+        Activate();
+        if (Renaming) rename.Focus();
+        else if (wasHidden) Body.Focus();
+    }
+
+    internal void CloseForDisposal()
+    {
+        closing = true;
+        saveTimer.Stop();
+        Close();
+    }
+
+    internal Task<bool> TryLeaveAsync() => FinishAsync();
+
+    private async Task NavigateAsync(Func<Task<OperationResult>> change, bool focusBody = false, bool focusIndex = false)
+    {
+        await FinishAsync(async () =>
+        {
+            var result = await change();
+            if (!result.Succeeded)
+            {
+                navigationError = result.Message;
+                retryNavigation = () => NavigateAsync(change, focusBody, focusIndex);
+                UpdateStatus();
+                return false;
+            }
+            navigationError = null;
+            retryNavigation = null;
+            PresentSelection(focusBody, focusIndex);
+            return true;
+        });
+        RefocusFailedTitle();
+    }
+
+    private Task SelectAsync(Guid id, bool focusIndex = false) => id == Current.Id
+        ? Task.CompletedTask : NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
+
+    private async Task<bool> FinishAsync(Func<Task<bool>>? next = null)
+    {
+        if (leaving || closing || composing.Count != 0) return false;
+        leaving = true;
+        saveTimer.Stop();
+        var body = Body;
+        body.IsReadOnly = rename.IsReadOnly = true;
+        await edits.WaitAsync();
+        try
+        {
+            if (closing || !await SaveAsync(includeTitle: true)) return false;
+            return next == null || await next();
+        }
+        finally
+        {
+            body.IsReadOnly = rename.IsReadOnly = false;
+            leaving = false;
+            edits.Release();
+        }
+    }
+
+    private async Task TrySaveOnIdleAsync(bool includeTitle)
+    {
+        if (leaving || closing || composing.Count != 0) return;
+        if (!edits.Wait(0))
+        {
+            if (includeTitle) await edits.WaitAsync();
+            else { saveTimer.Start(); return; }
+        }
+        try
+        {
+            if (!leaving && !closing && composing.Count == 0
+                && (!includeTitle || !rename.IsKeyboardFocusWithin))
+                await SaveAsync(includeTitle);
+        }
+        finally { edits.Release(); }
+    }
+
+    private async Task<bool> SaveAsync(bool includeTitle)
+    {
+        var note = Current;
+        var body = Body.Text;
+        var titleDraft = includeTitle && Renaming ? rename.Text : null;
+        if (titleDraft != null && string.IsNullOrWhiteSpace(titleDraft))
+        {
+            titleError = "请输入非空白标题。";
+            UpdateStatus();
+            return false;
+        }
+        if (body != note.Body || titleDraft != null && titleDraft != note.Title)
+        {
+            var result = await workspace.SaveNoteAsync(note.Id, body, titleDraft);
+            if (closing) return false;
+            if (!result.Succeeded)
+            {
+                if (titleDraft != null) titleError = result.Message;
+                else bodyError = result.Message;
+                UpdateStatus();
+                return false;
+            }
+            bodyError = null;
+            UpdateTitleAndSummary();
+        }
+        else bodyError = null;
+        // 保存期间可能重新聚焦并继续编辑标题。只有已提交的输入才离开编辑态。
+        if (titleDraft != null && Renaming && rename.Text == titleDraft && !composing.ContainsKey(rename))
+            EndRename(focusTitle: false);
+        UpdateStatus();
+        return true;
+    }
+
+    private async void IndexKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            BeginRename();
+        }
+        else if ((e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift || e.Key == Key.Apps)
+            && rows[Current.Id].ContextMenu is { } menu)
+        {
+            e.Handled = true;
+            menu.PlacementTarget = rows[Current.Id];
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+        else if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            var index = Math.Clamp(Index.SelectedIndex + (e.Key == Key.Up ? -1 : 1), 0, Index.Items.Count - 1);
+            await SelectAsync(((NoteRow)Index.Items[index]).Id, focusIndex: true);
+        }
+    }
+
+    private void BeginRename()
+    {
+        if (leaving || composing.Count != 0) return;
+        if (!Renaming)
+        {
+            rename.Text = Current.Title;
+            rename.Visibility = Visibility.Visible;
+            title.Visibility = Visibility.Collapsed;
+            rename.SelectAll();
+        }
+        rename.Focus();
+        UpdateStatus();
+    }
+
+    private void EndRename(bool focusTitle)
+    {
+        titleError = null;
+        title.Visibility = Visibility.Visible;
+        rename.Visibility = Visibility.Collapsed;
+        if (focusTitle) title.Focus();
+    }
+
+    private void RefocusFailedTitle()
+    {
+        if (Renaming && titleError != null) rename.Focus();
+    }
+
+    private void PresentSelection(bool focusBody, bool focusIndex)
+    {
+        presenting = true;
+        try
+        {
+            foreach (var item in workspace.Notes!.Items)
+            {
+                if (rows.ContainsKey(item.Id)) continue;
+                var row = new NoteRow(item.Id);
+                row.Update(item.Title, item.Body);
+                var command = new MenuItem { Header = "重命名" };
+                command.Click += async (_, _) =>
+                {
+                    await SelectAsync(item.Id);
+                    if (Current.Id == item.Id) BeginRename();
+                };
+                row.ContextMenu = new ContextMenu();
+                row.ContextMenu.Items.Add(command);
+                rows.Add(item.Id, row);
+                Index.Items.Add(row);
+            }
+            foreach (var editor in editors.Values)
+            {
+                if (editor.Box.Visibility != Visibility.Visible || editor.Id == Current.Id) continue;
+                editor.Offset = editor.Box.VerticalOffset;
+                editor.Box.Visibility = Visibility.Collapsed;
+            }
+            if (!editors.TryGetValue(Current.Id, out var active))
+            {
+                var box = CreateBody(Current.Body);
+                active = new BodyEditor(Current.Id, box);
+                TrackComposition(box);
+                box.TextChanged += (_, _) =>
+                {
+                    if (presenting || Current.Id != active.Id || composing.ContainsKey(box)) return;
+                    BodyEdited();
+                };
+                editors.Add(active.Id, active);
+                bodyHost.Children.Add(box);
+            }
+            active.Box.Visibility = Visibility.Visible;
+            SelectRow(Current.Id);
+            UpdateTitleAndSummary();
+            if (focusBody) active.Box.Focus();
+            if (focusIndex) rows[Current.Id].Focus();
+            RestoreScroll(active);
+        }
+        finally { presenting = false; }
+        UpdateStatus();
+    }
+
+    private void SelectRow(Guid id, bool scroll = true)
+    {
+        updatingList = true;
+        try
+        {
+            Index.SelectedItem = rows[id];
+            if (scroll) Index.ScrollIntoView(rows[id]);
+        }
+        finally { updatingList = false; }
+    }
+
+    private void RestoreScroll(BodyEditor editor)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (!closing && IsVisible && Current.Id == editor.Id)
+                editor.Box.ScrollToVerticalOffset(editor.Offset);
+        }));
+    }
+
+    private void TrackComposition(TextBox box)
+    {
+        void Start(object sender, TextCompositionEventArgs e)
+        {
+            composing[box] = e.TextComposition;
+            saveTimer.Stop();
+            UpdateStatus();
+        }
+        TextCompositionManager.AddPreviewTextInputStartHandler(box, Start);
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(box, Start);
+        box.AddHandler(TextInputEvent, new TextCompositionEventHandler((_, e) =>
+        {
+            if (!composing.TryGetValue(box, out var composition) || composition != e.TextComposition) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(async () =>
+            {
+                if (closing || !composing.TryGetValue(box, out var current) || current != composition) return;
+                composing.Remove(box);
+                if (box == Body) BodyEdited();
+                else
+                {
+                    UpdateStatus();
+                    if (Renaming && !rename.IsKeyboardFocusWithin) await TrySaveOnIdleAsync(includeTitle: true);
+                }
+                if (BodyChanged && composing.Count == 0) saveTimer.Start();
+            }));
+        }), handledEventsToo: true);
+    }
+
+    private void BodyEdited()
+    {
+        bodyError = null;
+        UpdateTitleAndSummary();
+        UpdateStatus();
+        saveTimer.Stop();
+        if (BodyChanged && composing.Count == 0) saveTimer.Start();
+    }
+
+    private void UpdateTitleAndSummary()
+    {
+        var note = Current;
+        heading.Text = note.Title;
+        title.ToolTip = note.Title;
+        AutomationProperties.SetName(title, note.Title + "，按 Enter 或 F2 重命名");
+        rows[note.Id].Update(note.Title, Body.Text);
+    }
+
+    private void UpdateStatus()
+    {
+        var error = titleError ?? bodyError ?? navigationError;
+        var next = error != null ? "保存失败：" + error
+            : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : "已保存";
+        retry.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
+        if (status.Text == next) return;
+        status.Text = next;
+        status.ToolTip = error == null ? null : next;
+        AutomationProperties.SetName(status, "便签保存状态，" + next);
+        UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    private sealed record BodyEditor(Guid Id, TextBox Box)
+    {
+        internal double Offset { get; set; }
+    }
+}

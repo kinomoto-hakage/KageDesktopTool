@@ -85,7 +85,7 @@ internal sealed partial class Runtime : IDisposable
     internal BatchMoveResult? LastMoveResult { get; private set; }
 
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
-        Func<FrostedEnvironment>? frostedEnvironment = null)
+        Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false)
     {
         Current = this;
         frostedThemeRecovery.Tick += (_, _) =>
@@ -156,6 +156,7 @@ internal sealed partial class Runtime : IDisposable
         menu.Opening += (_, _) => UpdateVisibilityLabel();
         visibility.Click += (_, _) => { ToggleFolderVisibility(); UpdateVisibilityLabel(); };
         menu.Items.Add(visibility);
+        if (enableNotes) menu.Items.Add("打开便签区", null, (_, _) => Dispatch(async () => await OpenNotesPanelAsync(activate: true)));
         menu.Items.Add("退出", null, (_, _) => Dispatch(async () => await ExitAsync()));
         Tray.ContextMenuStrip = menu;
         Tray.DoubleClick += (_, _) => Dispatch(ShowSettings);
@@ -171,6 +172,7 @@ internal sealed partial class Runtime : IDisposable
         try { selectionInput = new WindowsSelectionInput(this, Selection); }
         catch (Exception e) { ReportStatus("外部选择清除暂不可用：" + e.Message); }
         _ = RefreshDesktopSessionAsync();
+        if (enableNotes) Dispatch(async () => await OpenNotesPanelAsync(activate: false));
         if (!HotkeyRegistered) ReportStatus("Ctrl+Alt+K 注册失败，可能被其他程序占用；仍可从托盘创建 Folder。");
     }
 
@@ -574,6 +576,12 @@ internal sealed partial class Runtime : IDisposable
         if (ChangingFolder) { ReportStatus("请先完成或关闭 Folder 操作窗口再退出。"); folderAction?.Activate(); return; }
         if (Moving) { moveDialog?.Cancel(); ReportStatus("正在结束文件移动，请等待逐项结果后再退出。"); return; }
         if (exiting) return;
+        if (NotesPanel is { } notes && !await notes.TryLeaveAsync())
+        {
+            notes.ShowPanel(activate: true);
+            return;
+        }
+        if (Exiting) return;
         CancelLayoutPreview();
         exiting = true;
         refresh.Stop();
@@ -658,6 +666,7 @@ internal sealed partial class Runtime : IDisposable
         settings?.Close();
         appearance?.Close();
         folderAction?.Close();
+        NotesPanel?.CloseForDisposal();
         foreach (var header in Headers.Values.ToArray()) CloseHeader(header);
         Headers.Clear();
         // 全部前景 Close 返回后同步复查，不依赖已经停止的计时器。

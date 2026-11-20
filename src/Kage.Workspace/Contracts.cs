@@ -74,7 +74,12 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
 public interface IDesktopWorkspace
 {
     WorkspaceSnapshot Snapshot { get; }
+    NotesSnapshot? Notes { get; }
     Task<OperationResult> InitializeAsync(IReadOnlyList<DisplayArea> displays);
+    Task<OperationResult> OpenNotesAsync();
+    Task<OperationResult> CreateNoteAsync();
+    Task<OperationResult> SelectNoteAsync(Guid id);
+    Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null);
     Task<OperationResult> SelectRootAsync(string root);
     Task<OperationResult> MigrateRootAsync(string root, IProgress<RootMigrationProgress>? progress = null, CancellationToken cancellation = default);
     Task<OperationResult> RecoverRootMigrationAsync(IProgress<RootMigrationProgress>? progress = null);
@@ -148,6 +153,8 @@ public sealed record WorkspaceState
     public bool NotificationsEnabled { get; init; } = true;
     public bool DesktopDoubleClickEnabled { get; init; } = true;
     public PendingRootMigration? PendingRootMigration { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NotesArea? NotesArea { get; init; }
 }
 
 public sealed record StateRead(WorkspaceState State, bool NeedsBackupRestore = false, string? Notice = null);

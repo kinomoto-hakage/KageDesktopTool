@@ -91,6 +91,17 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
                 || folder.Color == null || !System.Text.RegularExpressions.Regex.IsMatch(folder.Color, "^#[0-9a-fA-F]{6}$"))
                 throw new InvalidDataException("Folder 尺寸或外观无效。");
         }
+        if (state.NotesArea is { } notes)
+        {
+            WindowsPaths.Name(notes.DirectoryName);
+            var path = Path.Combine(WindowsPaths.Root(state.Root), notes.DirectoryName);
+            bool Same(string other) => string.Equals(path, WindowsPaths.Root(other), StringComparison.OrdinalIgnoreCase);
+            if (notes.Id == Guid.Empty || state.PendingRootMigration != null
+                || state.Folders.Any(folder => Same(Path.Combine(folder.ContentRoot ?? state.Root, folder.Name)))
+                || state.RetainedFolders.Any(folder => Same(folder.ContentPath))
+                || state.PendingCreate is { } pending && Same(Path.Combine(pending.ContentRoot ?? state.Root, pending.Name)))
+                throw new InvalidDataException("便签数据区域的标识或目录归属无效。");
+        }
         if (state.PendingRootMigration is { } migration) ValidateMigration(state, migration);
     }
 

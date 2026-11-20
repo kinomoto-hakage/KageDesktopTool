@@ -165,6 +165,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     {
         if (blocked) return Locked();
         var full = WindowsPaths.Root(root);
+        if (state.NotesArea != null && !SamePath(full, state.Root))
+            return new(Outcome.Conflict, "当前存储根目录含便签数据，需完成整体迁移后才能更换。", state.Root);
         var folders = state.Folders;
         if ((state.Folders.Length != 0 || state.RetainedFolders.Length != 0) && !string.Equals(full, WindowsPaths.Root(state.Root), StringComparison.OrdinalIgnoreCase))
         {
@@ -190,7 +192,9 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         WindowsPaths.Name(name);
         WindowsPaths.CheckRoot(state.Root, true);
         var path = Path.Combine(state.Root, name);
-        if (WindowsPaths.Exists(path) || state.Folders.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+        bool Taken() => IsNotesArea(path) || WindowsPaths.Exists(path)
+            || state.Folders.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (Taken())
         {
             if (conflict == ConflictChoice.Ask) return new(Outcome.Conflict, "同名目录或文件已存在，请选择保留两份、跳过或取消。", path);
             if (conflict == ConflictChoice.Skip) return new(Outcome.Skipped, "已跳过；现有内容未改变。", path);
@@ -200,7 +204,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 name = $"{original} ({number})";
                 WindowsPaths.Name(name);
                 path = Path.Combine(state.Root, name);
-                if (!WindowsPaths.Exists(path) && !state.Folders.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))) break;
+                if (!Taken()) break;
             }
         }
         var folder = new FolderRecord(Guid.NewGuid(), name);

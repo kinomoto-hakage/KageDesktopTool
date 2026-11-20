@@ -38,6 +38,10 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
+    ("便签同名顺序、失败保护与重启", NotesChecks.SaveAndRestart),
+    ("便签损坏、丢失和离线不补建", NotesChecks.UnavailableArea),
+    ("便签初始化中断沿同一份数据恢复", NotesChecks.InterruptedInitialization),
     ("完整行吸附最近容量与一次提交", RowSnappingChecks.NearestCapacity),
     ("完整行吸附四向固定边同距与碰撞", RowSnappingChecks.FixedEdgesAndLimits),
     ("完整行吸附触发取消刷新与保存回退", RowSnappingChecks.TriggersAndTransactions),
@@ -144,7 +148,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(NotesChecks), typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }
