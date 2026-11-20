@@ -96,6 +96,8 @@ internal static partial class ContentInputChecks
                 }
                 // 原位改名可正式保存保序信息。样式事务应以改名后的完整记录为起点。
                 var beforeAppearance = Saved();
+                var afterContentRefresh = beforeAppearance;
+                const string addedName = "预览期间新增.txt";
                 await OpenStyle(); await Choose(HeaderPosition.Right);
                 var expected = header.Record;
                 Check(expected.HeaderPosition == HeaderPosition.Right && expected == dialog!.Interaction.Draft,
@@ -113,15 +115,23 @@ internal static partial class ContentInputChecks
                 {
                     // 两个完整的三秒周期，另外主动刷新以稳定捕获瞬时还原。
                     await runtime.RefreshDisplayEnvironmentAsync();
-                    File.WriteAllText(Path.Combine(root, target.Name, "预览期间新增.txt"), "真实内容");
+                    File.WriteAllText(Path.Combine(root, target.Name, addedName), "真实内容");
                     await Task.Delay(6500);
-                    Check(transient.Count == 0 && header.Record == expected && Saved() == beforeAppearance,
+                    var added = workspace.Snapshot.Folders.Single().Entries.Single(entry => entry.Name == addedName);
+                    var refreshedOrder = Saved().RenameOrder;
+                    Check(refreshedOrder != null && refreshedOrder.SequenceEqual(
+                        beforeAppearance.RenameOrder!.Append(new ContentOrderItem(added.Name, added.Identity))),
+                        "真实目录刷新只在原位改名顺序后附加新文件");
+                    // 刷新可独立持久化新文件顺序，样式预览和取消都应保留这次正式变化。
+                    afterContentRefresh = beforeAppearance with { RenameOrder = refreshedOrder };
+                    Check(transient.Count == 0 && header.Record == expected with { RenameOrder = refreshedOrder }
+                        && Saved() == afterContentRefresh,
                         $"待应用预览跨周期不回切正式方向，瞬时回切次数={transient.Count}");
                     Check(header.Contents.Items.Items.Count == 2, "样式预览期间仍能刷新真实目录内容");
                 }
                 finally { source.RemoveHook(hook); }
                 dialog!.Close(); dialog = null; await Task.Delay(150);
-                Check(header.Record == beforeAppearance && Saved() == beforeAppearance, "取消预览恢复正式几何与样式");
+                Check(header.Record == afterContentRefresh && Saved() == afterContentRefresh, "取消预览恢复正式几何与样式");
                 foreach (var direction in Enum.GetValues<HeaderPosition>())
                 {
                     await OpenStyle(); await Choose(direction);
