@@ -24,6 +24,8 @@ internal static class NotesResourceChecks
         var panel = runtime.NotesPanel!;
         // 只调整隔离夹具的层级。真实输入仍逐次核对窗口命中。
         panel.Topmost = true;
+        panel.Left = SystemParameters.WorkArea.Right - panel.Width - 20;
+        panel.Top = SystemParameters.WorkArea.Top + 70;
         panel.Activate();
         session.Defer(() => panel.Topmost = false);
         var clipboard = DesktopClipboardChecks.Capture();
@@ -184,7 +186,12 @@ internal static class NotesResourceChecks
         async Task VerifyDirectoryAsync(string button)
         {
             var before = new HashSet<IntPtr>();
-            EnumWindows((handle, _) => { before.Add(handle); return true; }, IntPtr.Zero);
+            // Explorer 可能将预建的隐藏窗口用于新目录。只把已显示的窗口视为已有浏览窗口。
+            EnumWindows((handle, _) =>
+            {
+                if (WindowsDesktop.IsWindowVisible(handle)) before.Add(handle);
+                return true;
+            }, IntPtr.Zero);
             session.Defer(CloseOpenedDirectory);
             await Click(details, ButtonNamed(details, button));
             await DesktopCheckSession.WaitAsync(() => FileMoveChecks.ExplorerWindow(area) != IntPtr.Zero, button + "打开隔离便签实际路径");
