@@ -22,6 +22,10 @@ internal static class NotesResourceChecks
         string notesFile, Action<string> log, Action<string> capture)
     {
         var panel = runtime.NotesPanel!;
+        // 只调整隔离夹具的层级。真实输入仍逐次核对窗口命中。
+        panel.Topmost = true;
+        panel.Activate();
+        session.Defer(() => panel.Topmost = false);
         var clipboard = DesktopClipboardChecks.Capture();
         session.Defer(() =>
         {
