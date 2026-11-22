@@ -317,7 +317,7 @@ internal sealed partial class NotesWindow
         try
         {
             if (!result.Succeeded) throw new IOException(result.Message);
-            using var launched = Process.Start(new ProcessStartInfo(result.ActualPath!) { UseShellExecute = true });
+            using var launched = Process.Start(new ProcessStartInfo(result.ActualPath!) { UseShellExecute = true, Verb = "opennewwindow" });
         }
         catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
