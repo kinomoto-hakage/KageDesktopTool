@@ -35,6 +35,8 @@ internal sealed class NotePicture : StackPanel
     private long remaining;
     private int previewWidth;
     internal NoteImage Asset { get; }
+    internal bool Failed => failed;
+    internal int DisplayedFrame => frame;
     private long DecodeBytes => (long)Asset.Info.Width * Asset.Info.Height * 4 + 2L * Asset.Size;
 
     internal NotePicture(IDesktopWorkspace workspace, NoteImage asset)
@@ -45,6 +47,7 @@ internal sealed class NotePicture : StackPanel
         Fit(Math.Min(asset.Info.Width, 420));
         var surface = new Grid { ClipToBounds = true, Children = { image, placeholder } };
         Children.Add(surface);
+        Focusable = true;
         AutomationProperties.SetName(this, asset.Info.Frames > 1 ? "便签动画" : "便签图片");
         if (asset.Info.Frames > 1)
         {
@@ -52,6 +55,15 @@ internal sealed class NotePicture : StackPanel
             playback.Click += (_, _) => Toggle();
         }
         Unloaded += (_, _) => Suspend();
+    }
+
+    internal void Retry()
+    {
+        if (!failed) return;
+        failed = false;
+        placeholder.Text = "图片载入中…";
+        placeholder.ToolTip = null;
+        playback.IsEnabled = true;
     }
 
     internal void Suspend()
@@ -109,7 +121,7 @@ internal sealed class NotePicture : StackPanel
 
     private void Fit(double width)
     {
-        Width = Math.Max(Asset.Info.Frames > 1 || failed ? 48 : 1, width);
+        Width = Math.Max(failed ? 108 : Asset.Info.Frames > 1 ? 48 : 1, width);
         image.Width = width;
         image.Height = width * Asset.Info.Height / Asset.Info.Width;
     }
@@ -182,7 +194,7 @@ internal sealed class NotePicture : StackPanel
             if (cancellation.IsCancellationRequested) return;
             failed = true;
             Fit(image.Width);
-            placeholder.Text = "图片不可读";
+            placeholder.Text = "图片不可读\n右键可修复";
             placeholder.ToolTip = error.Message;
             placeholder.Visibility = Visibility.Visible;
             playback.IsEnabled = false;

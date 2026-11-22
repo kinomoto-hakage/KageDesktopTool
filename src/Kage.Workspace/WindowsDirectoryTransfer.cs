@@ -196,7 +196,7 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
         }
     }
 
-    private static Dictionary<string, long> NamedStreams(string path)
+    internal static Dictionary<string, long> NamedStreams(string path)
     {
         var streams = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var handle = FindFirstStream(path, 0, out var data, 0);

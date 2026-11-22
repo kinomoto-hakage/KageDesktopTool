@@ -20,6 +20,7 @@ namespace Kage.Desktop;
 internal sealed partial class NotesWindow
 {
     private const string TextLimitMessage = "每条便签正文最多 10 万字，本次输入未插入。";
+    private const string NoteImageFileFilter = "支持的图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico;*.avif|所有文件|*.*";
     private static readonly HashSet<ICommand> FormattingCommands =
         [EditingCommands.ToggleBold, EditingCommands.ToggleItalic, EditingCommands.ToggleUnderline,
          EditingCommands.ToggleBullets, EditingCommands.ToggleNumbering, EditingCommands.AlignLeft,
@@ -64,8 +65,7 @@ internal sealed partial class NotesWindow
         importImages.Click += async (_, _) =>
         {
             if (!CanImport) return;
-            var chooser = new OpenFileDialog { Multiselect = true, Title = "导入便签图片",
-                Filter = "支持的图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico;*.avif|所有文件|*.*" };
+            var chooser = new OpenFileDialog { Multiselect = true, Title = "导入便签图片", Filter = NoteImageFileFilter };
             var start = Body.Selection.Start;
             var end = Body.Selection.End;
             if (chooser.ShowDialog(this) == true) await ImportAsync(NoteImageInput.FromFiles(chooser.FileNames), start, end);
@@ -85,11 +85,12 @@ internal sealed partial class NotesWindow
         };
     }
 
-    private NotePicture CreatePicture(NoteImage asset)
+    private NotePicture CreatePicture(NoteBodyEditor box, InlineUIContainer inline, NoteImage asset)
     {
         var picture = new NotePicture(workspace, asset);
         picture.Loaded += (_, _) => { pictures.Add(picture); if (IsVisible) animationTimer.Start(); };
         picture.Unloaded += (_, _) => pictures.Remove(picture);
+        ConfigurePictureMenu(box, inline, picture);
         return picture;
     }
 
@@ -231,13 +232,21 @@ internal sealed partial class NotesWindow
         }));
     }
 
-    private async Task ImportAsync(IReadOnlyList<NoteImageInput> sources, TextPointer start, TextPointer end)
+    private async Task ImportAsync(IReadOnlyList<NoteImageInput> sources, TextPointer start, TextPointer end, bool repair = false)
     {
         if (!CanImport || sources.Count == 0) return;
         var editor = CurrentEditor;
         var removed = editor.Box.Read(start, end).Images;
+        var unknown = editor.Accepted.Images.Count(entry => entry.Image.Size == 0) - removed.Count(entry => entry.Image.Size == 0);
+        if (unknown > 0 && !repair)
+        {
+            SetInputFeedback("便签有大小未知的图片，请先修复或移除这些图片。");
+            return;
+        }
         var present = editor.Accepted.Images.Count - removed.Count;
-        var bytesUsed = editor.Accepted.Images.Sum(item => (long)item.Image.Size) - removed.Sum(item => (long)item.Image.Size);
+        // 修复时以单图上限估算其余未知项，确保替换后的上界仍在容量内。
+        var bytesUsed = editor.Accepted.Images.Sum(item => (long)item.Image.Size) - removed.Sum(item => (long)item.Image.Size)
+            + (long)unknown * NoteContentLimits.ImageBytes;
         using var cancellation = new CancellationTokenSource();
         importCancellation = cancellation;
         inputFeedback = null;
@@ -247,6 +256,7 @@ internal sealed partial class NotesWindow
         cancelImport.Visibility = Visibility.Visible;
         saveTimer.Stop();
         var success = new List<NoteImage>();
+        var stagedImages = new List<NoteImage>();
         var failures = new List<string>();
         var processed = 0;
         var canceled = false;
@@ -270,8 +280,9 @@ internal sealed partial class NotesWindow
                         if (limit != null) throw new InvalidDataException(limit);
                         NoteContentLimits.CheckImageLength(data.Length);
                         var info = NoteImageDecoder.Validate(data, cancellation.Token);
-                        return await workspace.StageNoteImageAsync(data, info, cancellation.Token);
+                        return await workspace.StageNoteImageAsync(data, info, cancellation.Token, independent: repair);
                     }, cancellation.Token);
+                    stagedImages.Add(staged);
                     cancellation.Token.ThrowIfCancellationRequested();
                     success.Add(staged);
                     bytesUsed += staged.Size;
@@ -287,6 +298,7 @@ internal sealed partial class NotesWindow
         }
         finally
         {
+            await workspace.ReleaseStagedNoteImagesAsync(stagedImages);
             importCancellation = null;
             editor.Box.IsReadOnly = rename.IsReadOnly = false;
             importImages.IsEnabled = AddNote.IsEnabled = true;
@@ -296,15 +308,17 @@ internal sealed partial class NotesWindow
         if (closing) return;
         if (canceled)
             for (var index = processed; index < sources.Count; index++) failures.Add($"{index + 1}. {sources[index].Name}：已取消");
-        batchSummary = $"{(canceled ? "已取消剩余项" : "导入完成")}，已插入 {success.Count}/{sources.Count} 项";
+        batchSummary = repair ? (success.Count > 0 ? "已替换这一处图片，可撤销。" : "图片未替换。")
+            : $"{(canceled ? "已取消剩余项" : "导入完成")}，已插入 {success.Count}/{sources.Count} 项";
         batchDetails = failures.Count == 0 ? null : string.Join(Environment.NewLine, failures);
         BodyEdited();
+        QueueCapacityRefresh(cleanup: true);
         UpdateImportFeedback();
         editor.Box.Focus();
 
         void UpdateProgress()
         {
-            batchSummary = $"图片导入 {processed}/{sources.Count}";
+            batchSummary = repair ? "正在修复图片…" : $"图片导入 {processed}/{sources.Count}";
             UpdateImportFeedback();
         }
     }

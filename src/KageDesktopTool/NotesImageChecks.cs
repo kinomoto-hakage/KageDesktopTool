@@ -21,7 +21,7 @@ namespace Kage.Desktop;
 internal static class NotesImageChecks
 {
     // Pillow 生成的 32×32 红／绿／蓝三帧夹具、静态 AVIF 和双尺寸 ICO。
-    private const string Gif = "R0lGODlhIAAgAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEBAAAh+QQAFgAAACwAAAAAIAAgAAAINQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJUmRAACH5BAEiAAEALAAAAAAgACAAgQD/AAAAAAAAAAAAAAg1AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEASQAAQAsAAAAACAAIACBAAD/AAAAAAAAAAAACDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7";
+    internal const string Gif = "R0lGODlhIAAgAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEBAAAh+QQAFgAAACwAAAAAIAAgAAAINQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJUmRAACH5BAEiAAEALAAAAAAgACAAgQD/AAAAAAAAAAAAAAg1AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEASQAAQAsAAAAACAAIACBAAD/AAAAAAAAAAAACDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7";
     private const string WebP = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAHwAAHwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAB8AAB8AANwAAAJWUDhMDwAAAC8fwAcABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAFQBAABWUDhMDwAAAC8fwAcAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAGgBAABWUDhMDwAAAC8fwAcABxDR//4HIqL/AQA=";
     private const string Avif = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGBE/9ogIaDQgMhsUx4eGZQIIIJ5QAAAARdWbC673FksXnw5ij20=";
     private const string Ico = "AAABAAIAEBAAAAAAIABaAAAAJgAAACAgAAAAACAAbgAAAIAAAACJUE5HDQoaCgAAAA1JSERSAAAAEAAAABAIAgAAAJCRaDYAAAAhSURBVHicY/zPQBpgIlE9w6gGYgATUaqQwKgGYgDJoQQAQC4BH1Q8SwkAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAIAgAAAPwY7aMAAAA1SURBVHic7dCxDQAwDMOwtP//3J6gKRt5gA3ovNl1l/fHQZIoSZQkShIliZJESaIkUZJoygejxAE/BhICGwAAAABJRU5ErkJggg==";
@@ -268,10 +268,14 @@ internal static class NotesImageChecks
     }
 
     private static async Task CheckFileDialogAsync(DesktopCheckSession session, NotesWindow panel, string path)
+        => await EnterImageDialogAsync(session, panel, path,
+            () => session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.ImportImagesButton)));
+
+    internal static async Task EnterImageDialogAsync(DesktopCheckSession session, NotesWindow panel, string path, Func<Task> openDialog)
     {
         var owner = new WindowInteropHelper(panel).Handle;
         Clipboard.SetText(path);
-        var click = session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.ImportImagesButton));
+        var click = openDialog();
         IntPtr handle = IntPtr.Zero;
         try
         {
@@ -284,7 +288,7 @@ internal static class NotesImageChecks
             await click;
             if (!WindowsDesktop.GetWindowRect(handle, out var bounds)) throw new IOException("无法读取文件选择器边界。");
             var point = new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
-            var target = new DesktopInputTarget(panel.Dispatcher, "导入图片文件选择器", () => Task.FromResult(DialogPoint()),
+            var target = new DesktopInputTarget(panel.Dispatcher, "便签图片文件选择器", () => Task.FromResult(DialogPoint()),
                 DialogPoint, () => _ = DialogPoint());
             await session.Input.KeyAsync(target, 0x4E, 0x12);
             await session.Input.KeyAsync(target, 0x41, 0x11);

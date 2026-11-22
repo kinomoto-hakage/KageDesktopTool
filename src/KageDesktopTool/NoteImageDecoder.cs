@@ -90,11 +90,12 @@ internal sealed class NoteImageDecoder : IDisposable
         throw new InvalidDataException("不支持此图片格式。可导入 PNG、JPEG、BMP、GIF、WebP、ICO 或静态 AVIF。");
     }
 
-    internal BitmapSource Render(int frame, int targetPixels)
+    internal BitmapSource Render(int frame, int? targetPixels = null)
     {
         Decode(frame);
         var raw = canvas!;
-        var ratio = Math.Min(1, Math.Min((double)targetPixels / Info.Width, 8192d / Math.Max(Info.Width, Info.Height)));
+        var ratio = targetPixels is int target
+            ? Math.Min(1, Math.Min((double)target / Info.Width, 8192d / Math.Max(Info.Width, Info.Height))) : 1;
         using var resized = ratio < 1 ? raw.Resize(raw.Info.WithSize(Math.Max(1, (int)Math.Round(raw.Width * ratio)),
             Math.Max(1, (int)Math.Round(raw.Height * ratio))), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)) : null;
         var bitmap = resized ?? raw;

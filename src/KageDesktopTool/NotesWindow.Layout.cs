@@ -63,9 +63,13 @@ internal sealed partial class NotesWindow
         var indexBar = new DockPanel { Margin = new Thickness(12, 6, 10, 5), LastChildFill = false };
         DockPanel.SetDock(AddNote, Dock.Right);
         indexBar.Children.Add(AddNote);
+        DockPanel.SetDock(openRecycleBin, Dock.Right);
+        indexBar.Children.Add(openRecycleBin);
         indexBar.Children.Add(new TextBlock { Text = "便签列表", VerticalAlignment = VerticalAlignment.Center, Foreground = MutedInk });
         DockPanel.SetDock(indexBar, Dock.Top);
         indexPane.Children.Add(indexBar);
+        DockPanel.SetDock(capacityButton, Dock.Bottom);
+        indexPane.Children.Add(capacityButton);
         Index.Background = IndexPaper;
         Index.BorderThickness = new Thickness(0);
         Index.Padding = new Thickness(0);
@@ -110,6 +114,7 @@ internal sealed partial class NotesWindow
         Content = new Border { BorderBrush = Outline, BorderThickness = new Thickness(1), Child = layout };
 
         AddNote.TabIndex = 0;
+        openRecycleBin.TabIndex = 1;
         Index.TabIndex = 1;
         title.TabIndex = rename.TabIndex = 2;
         retry.TabIndex = 4;

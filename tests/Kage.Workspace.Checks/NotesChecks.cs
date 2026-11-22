@@ -72,6 +72,144 @@ internal static class NotesChecks
             && workspace.Notes.Items[0] == new DesktopNote(first, "默认已改名", ""), "默认便签可以清空正文，仍在首项");
     }
 
+    internal static async Task RecycleAndPurge()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        Require(opened.Succeeded, opened.Message);
+        var first = workspace.Notes!.SelectedId;
+        Require(!(await workspace.RecycleNoteAsync(first)).Succeeded, "默认便签不能删除");
+        Require((await workspace.CreateNoteAsync()).Succeeded, "创建普通便签");
+        var item = workspace.Notes!.Items.Last() with { Title = "保留标题", Body = "保留正文" };
+        Require((await workspace.SaveNoteAsync(item.Id, item.Body, item.Title)).Succeeded, "提交完整内容");
+        var index = Path.Combine(opened.ActualPath!, "notes.json");
+        var oldActive = File.ReadAllBytes(index);
+        Require((await workspace.RecycleNoteAsync(item.Id)).Succeeded
+            && workspace.Notes!.SelectedId == first && workspace.Notes.Recycled.Single() == item, "删除当前项转默认，回收站保留正文和标题");
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Recycled.Single() == item, "回收站跨重启");
+        Require((await workspace.RestoreNoteAsync(item.Id)).Succeeded && workspace.Notes!.Items.Last() == item, "整条恢复");
+        Require((await workspace.RecycleNoteAsync(item.Id)).Succeeded, "再次回收");
+        var oldRecycled = File.ReadAllBytes(index);
+        using (File.OpenRead(index))
+        {
+            var committed = await workspace.PurgeNotesAsync([item.Id]);
+            Require(committed.Succeeded && committed.Message.Contains("残留") && workspace.Notes!.Recycled.Count == 0,
+                "删除决定先于索引替换，原索引占用时逻辑删除生效但明确报告残留");
+        }
+        Require((await workspace.CleanNoteResourcesAsync([])).Succeeded, "解除占用后可清理旧索引");
+        foreach (var oldIndex in new[] { oldActive, oldRecycled })
+        {
+            File.WriteAllBytes(index, oldIndex);
+            workspace = await OpenWorkspace(fixture);
+            Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items.Single().Id == first
+                && workspace.Notes.Recycled.Count == 0 && !(await workspace.RestoreNoteAsync(item.Id)).Succeeded, "旧正文索引不能复活已永久删除的便签");
+        }
+        Require((await workspace.CreateNoteAsync()).Succeeded, "创建另一条普通便签");
+        var next = workspace.Notes!.SelectedId;
+        Require((await workspace.RecycleNoteAsync(next)).Succeeded, "回收后可重试永久删除");
+        using (File.OpenRead(Path.Combine(opened.ActualPath!, "deleted-notes.json")))
+            Require(!(await workspace.PurgeNotesAsync([next])).Succeeded && workspace.Notes.Recycled.Single().Id == next,
+                "删除决定无法提交时，原回收站保持可恢复");
+        Require((await workspace.CreateNoteAsync()).Succeeded, "回收期间另建较新的便签");
+        var newest = workspace.Notes.SelectedId;
+        Require((await workspace.RestoreNoteAsync(next)).Succeeded
+            && workspace.Notes.Items.Select(note => note.Id).SequenceEqual([first, next, newest]),
+            "删除决定失败后仍可恢复，并回到原创建顺序");
+    }
+
+    internal static async Task ResourceCleanup()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        Require(opened.Succeeded, opened.Message);
+        var area = opened.ActualPath!;
+        var first = workspace.Notes!.SelectedId;
+        var shared = await Stage(1);
+        var inHistory = await Stage(2);
+        var exclusive = await Stage(3);
+        var pending = await Stage(4);
+        Require((await workspace.SaveNoteAsync(first, "", images: [new(0, shared), new(0, inHistory)])).Succeeded
+            && (await workspace.SaveNoteAsync(first, "", images: [new(0, shared)])).Succeeded, "正常正文及移除后历史样本");
+        Require((await workspace.CreateNoteAsync()).Succeeded, "创建回收站样本");
+        var second = workspace.Notes!.SelectedId;
+        Require((await workspace.SaveNoteAsync(second, new string('文', 1400), images: [new(0, shared), new(0, exclusive)])).Succeeded
+            && (await workspace.RecycleNoteAsync(second)).Succeeded, "共享及专属原图进入回收站");
+        await workspace.ReleaseStagedNoteImagesAsync([shared, inHistory, exclusive]);
+        var before = await workspace.ReadNoteCapacityAsync([inHistory]);
+        Require(before.Recycled > 65_536 && before.History >= 65_536 && before.Other >= 65_536
+            && before.Total == before.Active + before.Recycled + before.History + before.Other, "容量分类按文件实际分配且共享图片只归入正常便签");
+        Require((await workspace.CleanNoteResourcesAsync([inHistory])).Succeeded, "全部在保护范围时清理无损");
+        var file = Directory.EnumerateFiles(area).Single(path => path.EndsWith(exclusive.Digest, StringComparison.Ordinal));
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            Require((await workspace.PurgeNotesAsync([second])).Succeeded && workspace.Notes!.Recycled.Count == 0, "逻辑删除成功");
+            var locked = await workspace.ReadNoteCapacityAsync([inHistory]);
+            Require(!(await workspace.CleanNoteResourcesAsync([inHistory])).Succeeded
+                && File.Exists(file) && (await workspace.ReadNoteCapacityAsync([inHistory])).Total == locked.Total,
+                "物理文件被占用时失败可重试，实际总量不提前下降");
+        }
+        var foreign = Path.Combine(area, "身份待核对.txt");
+        File.WriteAllText(foreign, "个人数据");
+        Require(!(await workspace.CleanNoteResourcesAsync([inHistory])).Succeeded && File.Exists(file)
+            && File.ReadAllText(foreign) == "个人数据", "归属不明时暂停并保留原件");
+        File.Delete(foreign);
+        var retained = await workspace.ReadNoteCapacityAsync([inHistory]);
+        Require((await workspace.CleanNoteResourcesAsync([inHistory])).Succeeded && !File.Exists(file)
+            && (await workspace.ReadNoteCapacityAsync([inHistory])).Total <= retained.Total - 65_536, "清理后占用真实下降");
+        foreach (var image in new[] { shared, inHistory, pending })
+            Require((await workspace.ReadNoteImageAsync(image)).Length == image.Size, "共享图、撤销及未提交租用的资源仍可读取");
+        await workspace.ReleaseStagedNoteImagesAsync([pending]);
+        Require((await workspace.CleanNoteResourcesAsync([])).Succeeded
+            && !Directory.EnumerateFiles(area).Any(path => path.EndsWith(pending.Digest) || path.EndsWith(inHistory.Digest)),
+            "会话放弃资源后可以清理");
+
+        Task<NoteImage> Stage(byte value) => workspace.StageNoteImageAsync(Enumerable.Repeat(value, 65_536).ToArray(),
+            new(NoteImageFormat.Png, 1, 1, 1));
+    }
+
+    internal static async Task RepairAndExport()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        Require(opened.Succeeded, opened.Message);
+        var bytes = new byte[] { 10, 12, 39 };
+        var image = await workspace.StageNoteImageAsync(bytes, new(NoteImageFormat.Ico, 16, 16, 1));
+        var first = workspace.Notes!.SelectedId;
+        var twoPlaces = new[] { new NoteImagePlacement(0, image), new(1, image) };
+        Require((await workspace.SaveNoteAsync(first, "字", images: twoPlaces)).Succeeded, "两处共享图片");
+        await workspace.ReleaseStagedNoteImagesAsync([image]);
+        var area = opened.ActualPath!;
+        var oldFile = Directory.EnumerateFiles(area).Single(path => path.EndsWith(image.Digest, StringComparison.Ordinal));
+        File.WriteAllBytes(oldFile, [1, 2, 3]);
+        Require((await workspace.SaveNoteAsync(first, "字可继续编辑")).Succeeded, "损坏原图仍保留两处引用且文字可编辑");
+        var repaired = await workspace.StageNoteImageAsync(bytes, image.Info, independent: true);
+        Require((await workspace.SaveNoteAsync(first, "字", images: [new(0, repaired), twoPlaces[1]])).Succeeded
+            && File.ReadAllBytes(oldFile).SequenceEqual(new byte[] { 1, 2, 3 }), "以同样的原字节只修复当前一处，其他引用和文件不变");
+        var export = Path.Combine(fixture.Home, "原格式.ico");
+        Require((await workspace.ExportNoteImageAsync(repaired, export)).Succeeded && File.ReadAllBytes(export).SequenceEqual(bytes),
+            "另存逐字节保留原文件");
+        Require(!(await workspace.ExportNoteImageAsync(image, export)).Succeeded && File.ReadAllBytes(export).SequenceEqual(bytes)
+            && !(await workspace.ExportNoteImageAsync(repaired, oldFile)).Succeeded, "坏图或内部目录另存失败时保留原记录、原文件与目的文件");
+        Require(!(await workspace.SaveNoteAsync(first, "字", images: twoPlaces)).Succeeded, "普通新增引用仍须校验真实文件");
+        Require((await workspace.SaveNoteAsync(first, "字", images: twoPlaces, historyImages: [image])).Succeeded, "撤销修复可恢复原占位");
+        var index = Path.Combine(area, "notes.json");
+        File.WriteAllText(index, File.ReadAllText(index).Replace("\"Size\":3", "\"Size\":0", StringComparison.Ordinal));
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items[0].ImagePlacements!.All(entry => entry.Image.Size == 0),
+            "缺少原大小记录的占位仍可加载");
+        var added = await workspace.StageNoteImageAsync(new byte[] { 4 }, image.Info, independent: true);
+        var originalPlacements = workspace.Notes!.Items[0].ImagePlacements!;
+        var rejected = await workspace.SaveNoteAsync(first, "字", images: [.. originalPlacements, new(1, added)]);
+        Require(!rejected.Succeeded && rejected.Message.Contains("大小未知") && (await workspace.SaveNoteAsync(first, "字仍可编辑")).Succeeded,
+            "未知大小阻止增加图片，文字仍可编辑");
+        Require((await workspace.SaveNoteAsync(first, "字", images: [new(0, added), originalPlacements[1]])).Succeeded,
+            "用未知项的单图上界验证容量后仍能逐个修复");
+    }
+
     internal static async Task SaveImageAndRestart()
     {
         using var fixture = new Fixture();

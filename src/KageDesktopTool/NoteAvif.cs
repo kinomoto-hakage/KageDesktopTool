@@ -21,10 +21,11 @@ internal static class NoteAvif
         return info;
     }
 
-    internal static BitmapSource Render(byte[] bytes, NoteImageInfo info, int targetPixels)
+    internal static BitmapSource Render(byte[] bytes, NoteImageInfo info, int? targetPixels = null)
     {
         using var image = Read(bytes);
-        var ratio = Math.Min(1, Math.Min((double)targetPixels / info.Width, 8192d / Math.Max(info.Width, info.Height)));
+        var ratio = targetPixels is int target
+            ? Math.Min(1, Math.Min((double)target / info.Width, 8192d / Math.Max(info.Width, info.Height))) : 1;
         if (ratio < 1) image.Resize((uint)Math.Max(1, Math.Round(info.Width * ratio)), (uint)Math.Max(1, Math.Round(info.Height * ratio)));
         using var preview = new MemoryStream(image.ToByteArray(MagickFormat.Png32));
         var bitmap = BitmapFrame.Create(preview, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);

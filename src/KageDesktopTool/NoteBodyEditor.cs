@@ -13,11 +13,11 @@ internal sealed record NoteBodyContent(string Text, IReadOnlyList<NoteImagePlace
 internal sealed class NoteBodyEditor : RichTextBox
 {
     private const string SurfaceName = "NotePictureSurface";
-    private readonly Func<NoteImage, NotePicture> createPicture;
+    private readonly Func<NoteBodyEditor, InlineUIContainer, NoteImage, NotePicture> createPicture;
     private readonly Dictionary<string, NoteImage> assets = new();
-    private List<ContentControl> anchors = [];
+    private List<InlineUIContainer> anchors = [];
 
-    internal NoteBodyEditor(Func<NoteImage, NotePicture> createPicture)
+    internal NoteBodyEditor(Func<NoteBodyEditor, InlineUIContainer, NoteImage, NotePicture> createPicture)
     {
         this.createPicture = createPicture;
         var surface = new FrameworkElementFactory(typeof(Border), SurfaceName);
@@ -36,7 +36,7 @@ internal sealed class NoteBodyEditor : RichTextBox
     {
         get
         {
-            var active = new List<ContentControl>();
+            var active = new List<InlineUIContainer>();
             var content = Read(Document.ContentStart, Document.ContentEnd, active);
             anchors = active;
             return content;
@@ -45,6 +45,8 @@ internal sealed class NoteBodyEditor : RichTextBox
     internal NoteBodyContent SelectedContent => Read(Selection.Start, Selection.End);
     internal string SelectedText => SelectedContent.Text;
     internal int CaretIndex => Read(Document.ContentStart, CaretPosition).Text.Length;
+    internal IEnumerable<NoteImage> ProtectedImages => assets.Values;
+    internal bool ContainsPicture(InlineUIContainer inline) => anchors.Contains(inline);
 
     internal void Load(NoteBodyContent content)
     {
@@ -55,9 +57,9 @@ internal sealed class NoteBodyEditor : RichTextBox
         foreach (var placement in content.Images)
         {
             AddText(content.Text.AsSpan(previous, placement.Offset - previous));
-            var anchor = CreateAnchor(placement.Image);
-            anchors.Add(anchor);
-            paragraph.Inlines.Add(new InlineUIContainer(anchor));
+            var inline = new InlineUIContainer(CreateAnchor(placement.Image));
+            anchors.Add(inline);
+            paragraph.Inlines.Add(inline);
             previous = placement.Offset;
         }
         AddText(content.Text.AsSpan(previous));
@@ -100,12 +102,12 @@ internal sealed class NoteBodyEditor : RichTextBox
 
     internal void PreparePictures()
     {
-        foreach (var anchor in anchors)
+        foreach (var inline in anchors)
         {
-            if (!anchor.IsLoaded) continue;
+            if (inline.Child is not ContentControl { IsLoaded: true } anchor) continue;
             anchor.ApplyTemplate();
             if (anchor.Template?.FindName(SurfaceName, anchor) is Border { Child: null } surface)
-                surface.Child = createPicture(assets[(string)anchor.Tag]);
+                surface.Child = createPicture(this, inline, assets[(string)anchor.Tag]);
         }
     }
 
@@ -117,7 +119,7 @@ internal sealed class NoteBodyEditor : RichTextBox
         return new ContentControl { Tag = key, Focusable = false, IsTabStop = false };
     }
 
-    internal NoteBodyContent Read(TextPointer start, TextPointer end, List<ContentControl>? active = null)
+    internal NoteBodyContent Read(TextPointer start, TextPointer end, List<InlineUIContainer>? active = null)
     {
         var text = new StringBuilder();
         var images = new List<NoteImagePlacement>();
@@ -140,9 +142,9 @@ internal sealed class NoteBodyEditor : RichTextBox
                         case LineBreak:
                             text.Append("\r\n");
                             break;
-                        case InlineUIContainer { Child: ContentControl { Tag: string key } anchor } when assets.TryGetValue(key, out var image):
+                        case InlineUIContainer { Child: ContentControl { Tag: string key } } inline when assets.TryGetValue(key, out var image):
                             images.Add(new(text.Length, image));
-                            active?.Add(anchor);
+                            active?.Add(inline);
                             break;
                     }
                     break;

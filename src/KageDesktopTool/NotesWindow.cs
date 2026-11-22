@@ -42,7 +42,8 @@ internal sealed partial class NotesWindow : Window
     private string? navigationError;
     private Func<Task>? retryNavigation;
     private Guid presentedId;
-    private DesktopNote Current => workspace.Notes!.Items.Single(item => item.Id == presentedId);
+    private DesktopNote? presentedNote;
+    private DesktopNote Current => workspace.Notes!.Items.FirstOrDefault(item => item.Id == presentedId) ?? presentedNote!;
     private BodyEditor CurrentEditor => editors[Current.Id];
     private bool Renaming => rename.Visibility == Visibility.Visible;
     private bool BodyChanged => Current.Body != CurrentEditor.Accepted.Text
@@ -63,6 +64,7 @@ internal sealed partial class NotesWindow : Window
         ConfigureWindow();
         ConfigureControls();
         ConfigureImageImport();
+        ConfigureNoteResources();
         AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
         Index.SelectionChanged += async (_, _) =>
         {
@@ -144,6 +146,7 @@ internal sealed partial class NotesWindow : Window
     {
         closing = true;
         saveTimer.Stop();
+        capacityTimer.Stop();
         StopImageWork();
         Close();
     }
@@ -220,7 +223,8 @@ internal sealed partial class NotesWindow : Window
     private async Task<bool> SaveAsync(bool includeTitle)
     {
         var note = Current;
-        var content = CurrentEditor.Accepted;
+        var editor = CurrentEditor;
+        var content = editor.Accepted;
         var titleDraft = includeTitle && Renaming ? rename.Text : null;
         if (titleDraft != null && string.IsNullOrWhiteSpace(titleDraft))
         {
@@ -232,7 +236,8 @@ internal sealed partial class NotesWindow : Window
         {
             if (titleDraft != null) committingTitle = rename.IsReadOnly = true;
             OperationResult result;
-            try { result = await workspace.SaveNoteAsync(note.Id, content.Text, titleDraft, content.Images); }
+            var fromHistory = editor.RestoredImages.SelectMany(pair => Enumerable.Repeat(pair.Key, pair.Value)).ToArray();
+            try { result = await workspace.SaveNoteAsync(note.Id, content.Text, titleDraft, content.Images, fromHistory); }
             finally
             {
                 if (titleDraft != null)
@@ -250,7 +255,9 @@ internal sealed partial class NotesWindow : Window
                 return false;
             }
             bodyError = null;
+            if (ReferenceEquals(content, editor.Accepted)) editor.RestoredImages.Clear();
             UpdateTitleAndSummary();
+            QueueCapacityRefresh(cleanup: true);
         }
         else bodyError = null;
         // 保存期间可能重新聚焦并继续编辑标题。只有已提交的输入才离开编辑态。
@@ -275,6 +282,11 @@ internal sealed partial class NotesWindow : Window
             menu.PlacementTarget = rows[Current.Id];
             menu.Placement = PlacementMode.Bottom;
             menu.IsOpen = true;
+        }
+        else if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (Current.Id != workspace.Notes!.Items[0].Id) await RecycleAsync(Current.Id);
         }
         else if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.None)
         {
@@ -314,6 +326,7 @@ internal sealed partial class NotesWindow : Window
     private void PresentSelection(bool focusBody, bool focusIndex)
     {
         presenting = true;
+        updatingList = true;
         try
         {
             var snapshot = workspace.Notes!;
@@ -323,8 +336,16 @@ internal sealed partial class NotesWindow : Window
                 UpdateImportFeedback();
             }
             presentedId = snapshot.SelectedId;
-            foreach (var item in snapshot.Items)
+            presentedNote = snapshot.Items.Single(item => item.Id == presentedId);
+            var activeIds = snapshot.Items.Select(item => item.Id).ToHashSet();
+            foreach (var id in rows.Keys.Where(id => !activeIds.Contains(id)).ToArray())
             {
+                Index.Items.Remove(rows[id]);
+                rows.Remove(id);
+            }
+            for (var index = 0; index < snapshot.Items.Count; index++)
+            {
+                var item = snapshot.Items[index];
                 if (rows.ContainsKey(item.Id)) continue;
                 var row = new NoteRow(item.Id);
                 row.Update(item.Title, item.Body);
@@ -336,8 +357,14 @@ internal sealed partial class NotesWindow : Window
                 };
                 row.ContextMenu = new ContextMenu();
                 row.ContextMenu.Items.Add(command);
+                if (item.Id != snapshot.Items[0].Id)
+                {
+                    var recycle = new MenuItem { Header = "删除到便签回收站" };
+                    recycle.Click += async (_, _) => await RecycleAsync(item.Id);
+                    row.ContextMenu.Items.Add(recycle);
+                }
                 rows.Add(item.Id, row);
-                Index.Items.Add(row);
+                Index.Items.Insert(index, row);
             }
             foreach (var editor in editors.Values)
             {
@@ -352,10 +379,10 @@ internal sealed partial class NotesWindow : Window
                 active = new BodyEditor(Current.Id, box, content);
                 TrackComposition(box);
                 TrackBodyCommands(box);
-                box.TextChanged += (_, _) =>
+                box.TextChanged += (_, e) =>
                 {
                     if (presenting || Current.Id != active.Id || composing.ContainsKey(box) || rejectingBody) return;
-                    BodyEdited();
+                    BodyEdited(e.UndoAction);
                 };
                 editors.Add(active.Id, active);
                 bodyHost.Children.Add(box);
@@ -368,8 +395,9 @@ internal sealed partial class NotesWindow : Window
             if (focusIndex) rows[Current.Id].Focus();
             RestoreScroll(active);
         }
-        finally { presenting = false; }
+        finally { presenting = updatingList = false; }
         UpdateStatus();
+        QueueCapacityRefresh(cleanup: true);
     }
 
     private void SelectRow(Guid id, bool scroll = true)
@@ -421,7 +449,7 @@ internal sealed partial class NotesWindow : Window
         }), handledEventsToo: true);
     }
 
-    private void BodyEdited()
+    private void BodyEdited(UndoAction undoAction = UndoAction.None)
     {
         var next = Body.ContentSnapshot;
         if (WouldExceedTextLimit(next.Text))
@@ -429,13 +457,17 @@ internal sealed partial class NotesWindow : Window
             RejectBodyEdit();
             return;
         }
-        CurrentEditor.Accepted = next;
+        var editor = CurrentEditor;
+        if (!editor.Accepted.Images.SequenceEqual(next.Images))
+            editor.TrackImageHistory(next, undoAction is UndoAction.Undo or UndoAction.Redo);
+        editor.Accepted = next;
         if (next.Images.Count > 0 && IsVisible) animationTimer.Start();
         inputFeedback = null;
         UpdateImportFeedback();
         bodyError = null;
         UpdateTitleAndSummary();
         UpdateStatus();
+        QueueCapacityRefresh();
         saveTimer.Stop();
         if (BodyChanged && composing.Count == 0) saveTimer.Start();
     }
@@ -470,6 +502,21 @@ internal sealed partial class NotesWindow : Window
         internal Guid Id { get; } = id;
         internal NoteBodyEditor Box { get; } = box;
         internal NoteBodyContent Accepted { get; set; } = accepted;
+        internal Dictionary<NoteImage, int> RestoredImages { get; } = [];
         internal double Offset { get; set; }
+
+        internal void TrackImageHistory(NoteBodyContent next, bool replay)
+        {
+            var previous = Accepted.Images.CountBy(entry => entry.Image).ToDictionary();
+            var current = next.Images.CountBy(entry => entry.Image).ToDictionary();
+            foreach (var image in previous.Keys.Union(current.Keys))
+            {
+                var change = current.GetValueOrDefault(image) - previous.GetValueOrDefault(image);
+                var restored = RestoredImages.GetValueOrDefault(image);
+                if (change < 0 || replay) restored = Math.Max(0, restored + change);
+                if (restored == 0) RestoredImages.Remove(image);
+                else RestoredImages[image] = restored;
+            }
+        }
     }
 }

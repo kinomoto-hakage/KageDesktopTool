@@ -17,8 +17,9 @@ internal static class NotesEditorChecks
     private const string FixturePrefix = "Kage-notes-editor-";
     private const string RestartEvidence = "重启检查.txt";
 
-    internal static int Run(bool images = false)
+    internal static int Run(string scenario = "notes-editor")
     {
+        if (!WindowsDesktop.GetCursorPos(out var checkpoint)) return 1;
         using var session = new DesktopCheckSession("notes-editor");
         var evidence = DesktopCheckSession.EvidenceFor("notes-editor");
         var log = Path.Combine(evidence, "编辑检查.txt");
@@ -45,6 +46,7 @@ internal static class NotesEditorChecks
                 var workspace = new DesktopWorkspace(disk, new NoStartup());
                 var displays = WindowsDesktop.Displays();
                 Log($"{Environment.OSVersion}；会话 {Process.GetCurrentProcess().SessionId}；显示器 {string.Join("；", displays.Select(area => area.ToString()))}");
+                Log($"检查入口光标={checkpoint.X},{checkpoint.Y}；隔离目录={session.DirectoryPath}");
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "加载隔离工作区");
                 runtime = new Runtime(workspace, enableNotes: true);
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "等待生产入口首次展示便签区");
@@ -57,7 +59,13 @@ internal static class NotesEditorChecks
                 Require(app.Windows.OfType<NotesWindow>().Single() == panel, "只有一个真实便签 HWND");
                 var first = workspace.Notes.SelectedId;
                 var file = Path.Combine(root, disk.Read().State.NotesArea!.DirectoryName, "notes.json");
-                if (images)
+                if (scenario == "notes-resources")
+                {
+                    await NotesResourceChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture);
+                    exit = 0;
+                    return;
+                }
+                if (scenario == "notes-images")
                 {
                     await NotesImageChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture);
                     var committed = workspace.Notes.Items[0];
@@ -307,7 +315,13 @@ internal static class NotesEditorChecks
             catch (Exception error) { Log(error.ToString()); }
             finally
             {
-                try { await session.RestoreAsync(); Log("应用窗口、输入与光标已恢复。"); }
+                try
+                {
+                    await session.RestoreAsync();
+                    if (!WindowsDesktop.GetCursorPos(out var cursor) || cursor.X != checkpoint.X || cursor.Y != checkpoint.Y)
+                        throw new IOException("恢复后的光标与入口记录不一致。");
+                    Log($"应用窗口、输入与光标已恢复；核对光标={cursor.X},{cursor.Y}。");
+                }
                 catch (Exception error) { Log(error.ToString()); exit = 1; }
                 app.Shutdown(dispatcherFailed ? 1 : exit);
             }

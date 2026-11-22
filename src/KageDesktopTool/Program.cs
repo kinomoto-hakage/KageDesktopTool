@@ -14,7 +14,9 @@ public static class Program
     {
         if (args.Length == 3 && args[0] == "--notes-restart-child-check") return NotesEditorChecks.RunRestart(args[1], args[2]);
         if (args.Contains("--notes-editor-check")) return NotesEditorChecks.Run();
-        if (args.Contains("--notes-images-check")) return NotesEditorChecks.Run(images: true);
+        if (args.Contains("--notes-images-check")) return NotesEditorChecks.Run("notes-images");
+        if (args.Contains("--notes-resources-check")) return NotesEditorChecks.Run("notes-resources");
+        if (args.Length == 3 && args[0] == "--notes-clipboard-receiver-check") return NotesResourceChecks.ReceiveClipboard(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--notes-manual-check") return NotesManualChecks.Run();
         if (args.Length == 2 && args[0] == "--unified-task-restart-child-check") return UnifiedTaskProbeChecks.Run("restart-child", args[1]);
         if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview");

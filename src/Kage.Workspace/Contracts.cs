@@ -79,9 +79,18 @@ public interface IDesktopWorkspace
     Task<OperationResult> OpenNotesAsync();
     Task<OperationResult> CreateNoteAsync();
     Task<OperationResult> SelectNoteAsync(Guid id);
-    Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null, IReadOnlyList<NoteImagePlacement>? images = null);
-    Task<NoteImage> StageNoteImageAsync(byte[] bytes, NoteImageInfo info, CancellationToken cancellation = default);
+    Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null,
+        IReadOnlyList<NoteImagePlacement>? images = null, IReadOnlyList<NoteImage>? historyImages = null);
+    Task<OperationResult> RecycleNoteAsync(Guid id);
+    Task<OperationResult> RestoreNoteAsync(Guid id);
+    Task<OperationResult> PurgeNotesAsync(IReadOnlyList<Guid> ids);
+    Task<NoteImage> StageNoteImageAsync(byte[] bytes, NoteImageInfo info, CancellationToken cancellation = default, bool independent = false);
+    Task ReleaseStagedNoteImagesAsync(IReadOnlyList<NoteImage> images);
     Task<byte[]> ReadNoteImageAsync(NoteImage image, CancellationToken cancellation = default);
+    Task<OperationResult> ExportNoteImageAsync(NoteImage image, string destination);
+    Task<OperationResult> CleanNoteResourcesAsync(IReadOnlyList<NoteImage> sessionImages);
+    Task<NoteCapacity> ReadNoteCapacityAsync(IReadOnlyList<NoteImage> sessionImages);
+    Task<OperationResult> LocateNoteDataAsync();
     Task<OperationResult> SelectRootAsync(string root);
     Task<OperationResult> MigrateRootAsync(string root, IProgress<RootMigrationProgress>? progress = null, CancellationToken cancellation = default);
     Task<OperationResult> RecoverRootMigrationAsync(IProgress<RootMigrationProgress>? progress = null);
