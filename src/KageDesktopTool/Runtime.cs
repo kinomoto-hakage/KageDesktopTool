@@ -68,7 +68,7 @@ internal sealed partial class Runtime : IDisposable
     private readonly DispatcherTimer frostedThemeRecovery = new(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromSeconds(1) };
     internal bool Interacting => activeInteraction != null;
     // 共用业务准入状态，供真实检查在发送按下前等待；不改变原有拒绝规则。
-    internal string? LayoutInputBlockReason => Interacting ? "布局交互进行中" : Exiting ? "正在退出"
+    internal string? LayoutInputBlockReason => Interacting || NotesLayout?.InputBusy == true ? "布局交互进行中" : Exiting ? "正在退出"
         : Moving ? "文件操作进行中" : ChangingFolder ? "Folder 操作进行中" : appearance != null ? "样式草稿仍打开"
         : refreshing ? "目录与显示刷新进行中" : displayRefreshPending ? "显示刷新待处理" : null;
     internal bool ContentInputActive => Headers.Values.Any(header => header.Contents.InputActive);
@@ -203,6 +203,7 @@ internal sealed partial class Runtime : IDisposable
     {
         displayRefreshPending = true;
         if (Interacting) CancelLayoutPreview();
+        NotesLayout?.CancelGesture();
         NativeViewMetrics.Invalidate();
         ShellIcons.Invalidate();
         Dispatch(async () => await RefreshDisplayEnvironmentAsync());
@@ -229,6 +230,8 @@ internal sealed partial class Runtime : IDisposable
         var differentDisplays = !displayEnvironment.SequenceEqual(displays);
         if (differentDisplays) selectionInput?.ResetDesktopGesture();
         var changed = displayRefreshPending || differentDisplays;
+        if (changed) NotesLayout?.CancelGesture();
+        if (NotesLayout?.InputBusy == true || NotesPanel?.ProtectPresentation == true) return null;
         if (Interacting)
         {
             if (changed) CancelLayoutPreview();
@@ -237,6 +240,7 @@ internal sealed partial class Runtime : IDisposable
         var hidden = Workspace.Snapshot.Folders.Count(f => !f.Visible);
         try
         {
+            if (changed && NotesPanel is { IsVisible: true } notes && !await notes.TryLeaveAsync()) return null;
             if (changed) NativeViewMetrics.Invalidate();
             var result = await Workspace.RefreshAsync(displays);
             displayEnvironment = displays;
@@ -313,6 +317,7 @@ internal sealed partial class Runtime : IDisposable
             header.Display.Refresh();
         }
         appearance?.RefreshFrostedStatus();
+        NotesLayout?.Sync();
         settings?.Refresh();
     }
 
@@ -332,7 +337,9 @@ internal sealed partial class Runtime : IDisposable
                 taskbarRestarted = false;
             }
             // 不在文件移动、迁移或鼠标捕获期间重新挂接窗口。
-            if (Interacting || Moving || ChangingFolder || refreshing || ContentInputActive || ApplyingFolderVisibility) return;
+            if (Interacting || Moving || ChangingFolder || refreshing || ContentInputActive || ApplyingFolderVisibility
+                || NotesLayout?.InputBusy == true || NotesPanel?.ProtectPresentation == true) return;
+            NotesLayout?.Sync();
             if (!DesktopAvailable || reportedAvailability != DesktopAvailable) Render();
             var available = DesktopAvailable;
             if (reportedAvailability == available) return;
@@ -589,7 +596,11 @@ internal sealed partial class Runtime : IDisposable
         if (Moving) { moveDialog?.Cancel(); ReportStatus("正在结束文件移动，请等待逐项结果后再退出。"); return; }
         if (exiting) return;
         if (NotesPanel is not { } notes) await FinishExitAsync();
-        else if (!await notes.TryExitAsync(FinishExitAsync)) notes.ShowPanel(activate: true);
+        else if (!await notes.TryExitAsync(FinishExitAsync))
+        {
+            if (!notes.ProtectPresentation && NotesLayout?.InputBusy != true && notes.IsVisible) notes.ShowPanel(activate: true);
+            ReportStatus("请先完成便签操作并保存修改，再退出。");
+        }
     }
 
     private async Task FinishExitAsync()
@@ -618,7 +629,7 @@ internal sealed partial class Runtime : IDisposable
     private async Task<OperationResult?> RunRootMigrationAsync(string? target)
     {
         CancelLayoutPreview();
-        if (Exiting || Moving || ChangingFolder || creating || appearance != null)
+        if (Exiting || Moving || ChangingFolder || creating || openingNotes || appearance != null)
         {
             ReportStatus("请先结束当前操作，再迁移或恢复存储根目录。");
             return null;
@@ -707,6 +718,7 @@ internal sealed partial class Runtime : IDisposable
         settings?.Close();
         appearance?.Close();
         folderAction?.Close();
+        NotesLayout?.Dispose();
         NotesPanel?.CloseForDisposal();
         foreach (var header in Headers.Values.ToArray()) CloseHeader(header);
         Headers.Clear();

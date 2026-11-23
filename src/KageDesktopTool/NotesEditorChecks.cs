@@ -20,8 +20,8 @@ internal static class NotesEditorChecks
     internal static int Run(string scenario = "notes-editor")
     {
         if (!WindowsDesktop.GetCursorPos(out var checkpoint)) return 1;
-        using var session = new DesktopCheckSession("notes-editor");
-        var evidence = DesktopCheckSession.EvidenceFor("notes-editor");
+        using var session = new DesktopCheckSession(scenario);
+        var evidence = DesktopCheckSession.EvidenceFor(scenario);
         var log = Path.Combine(evidence, "编辑检查.txt");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
@@ -59,6 +59,12 @@ internal static class NotesEditorChecks
                 Require(app.Windows.OfType<NotesWindow>().Single() == panel, "只有一个真实便签 HWND");
                 var first = workspace.Notes.SelectedId;
                 var file = Path.Combine(root, disk.Read().State.NotesArea!.DirectoryName, "notes.json");
+                if (scenario == "notes-layout")
+                {
+                    await NotesLayoutWindowsChecks.VerifyAsync(session, runtime, workspace, file, Require, Capture);
+                    exit = 0;
+                    return;
+                }
                 if (scenario is "notes-resources" or "notes-migration")
                 {
                     await NotesResourceChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture, migrate: scenario == "notes-migration");

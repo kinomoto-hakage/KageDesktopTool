@@ -9,6 +9,7 @@ public sealed class LayoutInteraction
     private readonly Guid target;
     private readonly DisplayArea[] displays;
     private FolderSnapshot[] folders;
+    private readonly DisplayBounds[] notesBounds;
     private (int X, int Y)? anchor;
     private ResizeEdges verticalResizeEdge;
     internal bool Dragged { get; private set; }
@@ -25,6 +26,7 @@ public sealed class LayoutInteraction
         folders = snapshot.Folders.ToArray();
         Original = folders.Select(folder => folder.Folder).ToArray();
         displays = areas.ToArray();
+        notesBounds = snapshot.NotesLayout?.Occupied.ToArray() ?? [];
     }
 
     public void BeginDrag(int screenX, int screenY) { if (!Closed) anchor = (screenX, screenY); }
@@ -40,7 +42,7 @@ public sealed class LayoutInteraction
         DropDisplay = displays.FirstOrDefault(d => d.ContainsPointer(screenX, screenY));
         var changed = current with { X = (int)Math.Clamp((long)current.X + screenX - previous.X, int.MinValue, int.MaxValue),
             Y = (int)Math.Clamp((long)current.Y + screenY - previous.Y, int.MinValue, int.MaxValue) };
-        PlacementValid = DropDisplay != null && HeaderLayout.Fits(changed, DropDisplay, [DropDisplay], HeaderLayout.Occupied(folders, target, displays));
+        PlacementValid = DropDisplay != null && HeaderLayout.Fits(changed, DropDisplay, Occupied());
         var index = Array.FindIndex(folders, f => f.Folder.Id == target);
         folders[index] = folders[index] with { Folder = changed, DisplayScale = DropDisplay?.Scale ?? folders[index].DisplayScale };
         return changed != current;
@@ -64,33 +66,17 @@ public sealed class LayoutInteraction
         var current = folders.Single(f => f.Folder.Id == target).Folder;
         var area = HeaderLayout.DisplayFor(current, displays);
         if (area == null) return false;
-        var occupied = HeaderLayout.Occupied(folders, target, displays);
+        var occupied = Occupied();
         var dx = (edges & (ResizeEdges.Left | ResizeEdges.Right)) == 0 ? 0
             : (int)Math.Round(Math.Clamp(horizontal * area.Scale, -area.Width * 2.0, area.Width * 2.0));
         var dy = (edges & (ResizeEdges.Top | ResizeEdges.Bottom)) == 0 ? 0
             : (int)Math.Round(Math.Clamp(vertical * area.Scale, -area.Height * 2.0, area.Height * 2.0));
-        var steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
-        bool stopX = false, stopY = false;
         var original = current;
-        for (var step = 1; step <= steps; step++)
+        current = NearestPlacement.ResizeAlongPath(current, dx, dy, (candidate, x, y) =>
         {
-            var x = stopX ? 0 : (int)Math.Round((double)dx * step / steps) - (int)Math.Round((double)dx * (step - 1) / steps);
-            var y = stopY ? 0 : (int)Math.Round((double)dy * step / steps) - (int)Math.Round((double)dy * (step - 1) / steps);
-            // 逐物理像素扫过路径，不允许大步输入越过障碍。每轴只保留本次输入的首次阻挡。
-            if (x != 0)
-            {
-                var next = ResizeAxis(current, edges, x, 0, area.Scale);
-                if (FolderSizeLimits.Valid(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
-                else stopX = true;
-            }
-            if (y != 0)
-            {
-                var next = ResizeAxis(current, edges, 0, y, area.Scale);
-                if (FolderSizeLimits.Valid(next) && HeaderLayout.Fits(next, area, [area], occupied)) current = next;
-                else stopY = true;
-            }
-            if (stopX && stopY) break;
-        }
+            var next = ResizeAxis(candidate, edges, x, y, area.Scale);
+            return FolderSizeLimits.Valid(next) && HeaderLayout.Fits(next, area, occupied) ? next : null;
+        });
         var changed = current != original && Replace(current, occupied);
         if (changed && FolderGeometry.For(current, area.Scale).Height != FolderGeometry.For(original, area.Scale).Height)
             verticalResizeEdge = edges & (ResizeEdges.Top | ResizeEdges.Bottom);
@@ -106,7 +92,7 @@ public sealed class LayoutInteraction
         if (!current.Expanded || area == null) return false;
         var bounds = FolderGeometry.For(current, area.Scale);
         if (bounds.Height == FolderGeometry.For(Original.Single(f => f.Id == target), area.Scale).Height) return false;
-        var occupied = HeaderLayout.Occupied(folders, target, displays);
+        var occupied = Occupied();
         FolderRecord? best = null;
         var distance = int.MaxValue;
         // 固定宽度与对边，候选矩形互相包含；合法终点也不会穿过中途障碍。
@@ -116,7 +102,7 @@ public sealed class LayoutInteraction
             var candidate = ResizeAxis(current, verticalResizeEdge, 0,
                 verticalResizeEdge == ResizeEdges.Top ? -delta : delta, area.Scale);
             var nextDistance = Math.Abs(delta);
-            if (nextDistance >= distance || !FolderSizeLimits.Valid(candidate) || !HeaderLayout.Fits(candidate, area, [area], occupied)) continue;
+            if (nextDistance >= distance || !FolderSizeLimits.Valid(candidate) || !HeaderLayout.Fits(candidate, area, occupied)) continue;
             best = candidate;
             distance = nextDistance;
         }
@@ -180,10 +166,12 @@ public sealed class LayoutInteraction
             X = bounds.X + (current.HeaderPosition == HeaderPosition.Right ? FolderGeometry.Pixels(changed.HeaderWidth, scale) : 0),
             Y = bounds.Y + (current.HeaderPosition == HeaderPosition.Bottom ? FolderGeometry.Pixels(changed.BodyHeight, scale) : 0)
         };
-        return FolderSizeLimits.Valid(changed) && Replace(changed, HeaderLayout.Occupied(folders, target, displays));
+        return FolderSizeLimits.Valid(changed) && Replace(changed, Occupied());
     }
 
-    private bool Replace(FolderRecord changed, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)
+    private DisplayBounds[] Occupied() => [.. HeaderLayout.Occupied(folders, target), .. notesBounds];
+
+    private bool Replace(FolderRecord changed, IReadOnlyList<DisplayBounds> occupied)
     {
         var area = HeaderLayout.Available(changed, displays, occupied);
         if (area == null) return false;

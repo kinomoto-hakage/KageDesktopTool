@@ -3,10 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows;
 using Kage.Workspace;
-using Forms = System.Windows.Forms;
 
 namespace Kage.Desktop;
 
@@ -28,7 +26,7 @@ internal static class NotesManualChecks
                 instance.SendSettingsAsync().GetAwaiter().GetResult();
                 return 0;
             }
-            return RunPanel(instance, stateDirectory, Path.Combine(fixture, "内容"));
+            return RunStage(instance, fixture, stateDirectory);
         }
         catch (Exception error)
         {
@@ -37,13 +35,13 @@ internal static class NotesManualChecks
         }
     }
 
-    private static int RunPanel(SingleInstance instance, string stateDirectory, string content)
+    private static int RunStage(SingleInstance instance, string fixture, string stateDirectory)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        using var icon = IconChoices.Tray("d");
-        using var menu = new Forms.ContextMenuStrip();
-        using var tray = new Forms.NotifyIcon { Text = Caption, Icon = icon, ContextMenuStrip = menu };
-        NotesWindow? panel = null;
+        Runtime? runtime = null;
+        var content = Path.Combine(fixture, "内容");
+        var migrationTarget = Path.Combine(fixture, "迁移目标");
+        var shell = Path.Combine(fixture, "快捷方式");
         app.Startup += async (_, _) =>
         {
             try
@@ -55,18 +53,21 @@ internal static class NotesManualChecks
                     store.Save(new WorkspaceState { Root = content, NotificationsEnabled = false });
                 }
                 var state = store.Read().State;
-                if (!string.Equals(Path.GetFullPath(state.Root), content, StringComparison.OrdinalIgnoreCase)
-                    || state.Folders.Any() || state.RetainedFolders.Any() || state.PendingCreate != null
-                    || state.PendingStartup != null || state.PendingRootMigration != null)
+                var prefix = Path.GetFullPath(fixture) + Path.DirectorySeparatorChar;
+                bool Inside(string path) => Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                if (!Inside(state.Root) || state.Folders.Any(folder => folder.ContentRoot is { } root && !Inside(root))
+                    || state.RetainedFolders.Any(folder => !Inside(folder.ContentPath) || !Inside(folder.ShortcutPath))
+                    || state.PendingRootMigration is { } pending && (!Inside(pending.OldRoot) || !Inside(pending.NewRoot)
+                        || pending.Items.Any(item => !Inside(item.SourcePath) || !Inside(item.DestinationPath)
+                            || item.ShortcutPath is { } link && !Inside(link))))
                     throw new IOException("无法确认便签检查工作区的隔离范围。");
-                var workspace = new DesktopWorkspace(store, new NoStartup());
-                var initialized = await workspace.InitializeAsync(WindowsDesktop.Displays());
-                if (!initialized.Succeeded) throw new IOException(initialized.Message);
-                var opened = await workspace.OpenNotesAsync();
-                if (!opened.Succeeded) throw new IOException(opened.Message);
-                panel = new NotesWindow(workspace) { Title = Caption };
-                panel.ShowPanel(activate: true);
-                tray.Visible = true;
+                Directory.CreateDirectory(migrationTarget);
+                Directory.CreateDirectory(shell);
+                var workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(shell));
+                var initialized = await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
+                if (!initialized.Succeeded && workspace.Snapshot.RootMigration == null) throw new IOException(initialized.Message);
+                runtime = new Runtime(workspace, stateDirectory, enableNotes: true);
+                runtime.Tray.Text = Caption;
             }
             catch (Exception error)
             {
@@ -74,20 +75,13 @@ internal static class NotesManualChecks
                 app.Shutdown(1);
             }
         };
-        void ShowPanel() => app.Dispatcher.BeginInvoke(() => panel?.ShowPanel(activate: true));
-        menu.Items.Add("打开便签区", null, (_, _) => ShowPanel());
-        tray.DoubleClick += (_, _) => ShowPanel();
-        menu.Items.Add("退出便签检查", null, (_, _) => app.Dispatcher.BeginInvoke(new Action(async () =>
+        void ShowPanel() => app.Dispatcher.BeginInvoke(new Action(async () =>
         {
-            if (panel != null && !await panel.TryExitAsync(() =>
-                {
-                    panel.CloseForDisposal();
-                    app.Shutdown();
-                    return Task.CompletedTask;
-                })) panel.ShowPanel(activate: true);
-        })));
+            if (runtime != null) await runtime.OpenNotesPanelAsync(activate: true);
+        }));
         instance.Listen(ShowPanel, message => app.Dispatcher.BeginInvoke(() => MessageBox.Show(message, Caption)));
-        return app.Run();
+        try { return app.Run(); }
+        finally { runtime?.Dispose(); }
     }
 
     private sealed class NoStartup : IStartupRegistration

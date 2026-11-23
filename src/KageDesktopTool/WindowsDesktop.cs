@@ -73,6 +73,22 @@ internal static class WindowsDesktop
             && SetWindowPos(window, IntPtr.Zero, point.X, point.Y, width, height, 0x10 | 0x40);
     }
 
+    // 便签仍使用独立顶层 HWND，便于原生输入法及弹窗在 Explorer 重启后保留现场。
+    internal static bool PositionNotes(IntPtr window, DisplayBounds bounds, bool desktopLayer)
+    {
+        const uint noActivate = 0x0010;
+        const uint noOwnerZOrder = 0x0200;
+        const uint noZOrder = 0x0004;
+        if (!desktopLayer)
+            return SetWindowPos(window, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | noOwnerZOrder | noZOrder);
+        var root = GetParent(Host());
+        if (!IsDesktopRoot(root)) return false;
+        var previous = GetWindow(root, 3); // GW_HWNDPREV
+        // 贴在承载桌面图标的窗口上方。未激活时保持在普通应用下方。
+        return SetWindowPos(window, previous, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            noActivate | noOwnerZOrder | (previous == window ? noZOrder : 0));
+    }
+
     // 文件拖放只向调用方返回实际目标，不泄露 Explorer 窗口类名或层次。
     internal static MoveTarget? ContentTargetAt(POINT point)
     {
@@ -142,7 +158,7 @@ internal static class WindowsDesktop
             var scale = GetDpiForMonitor(monitor, 0, out var x, out _) == 0 && x > 0 ? x / 96.0 : 1;
             if (area.Right > area.Left && area.Bottom > area.Top)
                 areas.Add(new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, scale)
-                { MonitorBounds = new(info.Monitor.Left, info.Monitor.Top,
+                { DeviceName = info.DeviceName, MonitorBounds = new(info.Monitor.Left, info.Monitor.Top,
                     info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top) });
             return true;
         }, IntPtr.Zero);
@@ -210,7 +226,14 @@ internal static class WindowsDesktop
 
     [StructLayout(LayoutKind.Sequential)] internal struct POINT { internal int X, Y; }
     [StructLayout(LayoutKind.Sequential)] internal struct RECT { internal int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { internal int Size; internal RECT Monitor, Work; internal uint Flags; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFO
+    {
+        internal int Size;
+        internal RECT Monitor, Work;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] internal string? DeviceName;
+    }
     private delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT bounds, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc callback, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);

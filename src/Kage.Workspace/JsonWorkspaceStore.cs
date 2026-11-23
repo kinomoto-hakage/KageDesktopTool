@@ -104,6 +104,8 @@ public sealed class JsonWorkspaceStore(string directory) : IWorkspaceStore
                 || folder.Color == null || !System.Text.RegularExpressions.Regex.IsMatch(folder.Color, "^#[0-9a-fA-F]{6}$"))
                 throw new InvalidDataException("Folder 尺寸或外观无效。");
         }
+        if (state.NotesLayout is { } layout && (state.NotesArea == null || !layout.Valid))
+            throw new InvalidDataException("便签布局字段无效，已保留原配置。");
         if (state.NotesArea is { } notes)
         {
             WindowsPaths.Name(notes.DirectoryName);

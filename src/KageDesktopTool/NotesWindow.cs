@@ -37,10 +37,14 @@ internal sealed partial class NotesWindow : Window
     private bool readingDuringMigration;
     private bool closing;
     private bool committingTitle;
+    private int modalDepth;
+    private bool draggingOver;
+    private readonly HashSet<ContextMenu> openMenus = [];
     private int compositionVersion;
     private string? bodyError;
     private string? titleError;
     private string? navigationError;
+    private string? layoutError;
     private Func<Task>? retryNavigation;
     private Guid presentedId;
     private DesktopNote? presentedNote;
@@ -60,6 +64,11 @@ internal sealed partial class NotesWindow : Window
     internal Button RetrySave => retry;
     internal string SaveStatus => status.Text;
     internal FrameworkElement StatusDisplay => status;
+    internal NotesDesktopLayout? DesktopLayout { get; set; }
+    internal bool ProtectPresentation => leaving || closing || composing.Count != 0 || Importing || rejectingBody
+        || modalDepth != 0 || openMenus.Count != 0 || draggingOver;
+    internal bool MayAutoStow => !ProtectPresentation && !Renaming && !Body.IsKeyboardFocusWithin
+        && bodyError == null && titleError == null && navigationError == null && Mouse.Captured == null;
 
     internal NotesWindow(IDesktopWorkspace workspace)
     {
@@ -67,6 +76,9 @@ internal sealed partial class NotesWindow : Window
         ConfigureWindow();
         ConfigureControls();
         ConfigureImageImport();
+        AddHandler(DragDrop.DragOverEvent, new DragEventHandler((_, _) => draggingOver = true), handledEventsToo: true);
+        AddHandler(DragDrop.DragLeaveEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
         cleanupError = workspace.Notes?.CleanupNotice;
         ConfigureNoteResources();
         AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
@@ -114,7 +126,11 @@ internal sealed partial class NotesWindow : Window
         {
             if (closing) return;
             e.Cancel = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () => await TryHideAsync()));
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+            {
+                if (DesktopLayout is { } layout) await layout.RequestStowAsync();
+                else await TryHideAsync();
+            }));
         };
         PresentSelection(focusBody: false, focusIndex: false);
         if (workspace.Snapshot.RootMigration != null)
@@ -126,6 +142,7 @@ internal sealed partial class NotesWindow : Window
 
     internal async Task<bool> TryHideAsync()
     {
+        if (DesktopLayout is { } layout) return await layout.RequestStowAsync();
         var hidden = await FinishAsync(() =>
         {
             CurrentEditor.Offset = Body.VerticalOffset;
@@ -151,6 +168,14 @@ internal sealed partial class NotesWindow : Window
         else if (wasHidden) Body.Focus();
     }
 
+    internal void HidePanel()
+    {
+        if (!IsVisible) return;
+        CurrentEditor.Offset = Body.VerticalOffset;
+        Hide();
+        SuspendPictures();
+    }
+
     internal void CloseForDisposal()
     {
         closing = true;
@@ -164,6 +189,7 @@ internal sealed partial class NotesWindow : Window
 
     internal async Task<bool> RunRootMigrationAsync(Func<Task> migrate)
     {
+        if (ProtectPresentation || DesktopLayout?.InputBusy == true) return false;
         var ran = await FinishAsync(async () =>
         {
             readingDuringMigration = true;
@@ -181,11 +207,35 @@ internal sealed partial class NotesWindow : Window
         return ran;
     }
 
-    internal Task<bool> TryExitAsync(Func<Task> exit) => FinishAsync(async () =>
+    internal Task<bool> TryExitAsync(Func<Task> exit) => ProtectPresentation || DesktopLayout?.InputBusy == true
+        ? Task.FromResult(false)
+        : FinishAsync(async () =>
+        {
+            await exit();
+            return true;
+        });
+
+    internal Task<bool> BeforeLayoutChangeAsync(Func<Task<bool>> change)
+        => ProtectPresentation ? Task.FromResult(false) : FinishAsync(change);
+
+    internal void ShowLayoutFeedback(string? message)
     {
-        await exit();
-        return true;
-    });
+        layoutError = message;
+        UpdateStatus();
+    }
+
+    private T InNoteDialog<T>(Func<T> show)
+    {
+        modalDepth++;
+        try { return show(); }
+        finally { modalDepth--; }
+    }
+
+    private void ProtectMenu(ContextMenu menu)
+    {
+        menu.Opened += (_, _) => openMenus.Add(menu);
+        menu.Closed += (_, _) => openMenus.Remove(menu);
+    }
 
     private async Task NavigateAsync(Func<Task<OperationResult>> change, bool focusBody = false, bool focusIndex = false)
     {
@@ -391,6 +441,7 @@ internal sealed partial class NotesWindow : Window
                     if (Current.Id == item.Id) BeginRename();
                 };
                 row.ContextMenu = new ContextMenu();
+                ProtectMenu(row.ContextMenu);
                 row.ContextMenu.Items.Add(command);
                 if (item.Id != snapshot.Items[0].Id)
                 {
@@ -525,7 +576,7 @@ internal sealed partial class NotesWindow : Window
         titleFeedback.Visibility = titleError == null ? Visibility.Hidden : Visibility.Visible;
         var next = error != null ? "保存失败：" + error
             : workspace.Snapshot.RootMigration != null ? "根目录迁移待恢复，便签区只读"
-            : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : workspace.Notes?.Notice ?? "已保存";
+            : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : layoutError ?? workspace.Notes?.Notice ?? "已保存";
         retry.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         if (status.Text == next) return;
         status.Text = next;

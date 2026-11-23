@@ -6,13 +6,15 @@ internal sealed partial class Runtime
 {
     private bool openingNotes;
     internal NotesWindow? NotesPanel { get; private set; }
+    internal NotesDesktopLayout? NotesLayout { get; private set; }
 
-    private async Task OpenNotesPanelAsync(bool activate)
+    internal async Task OpenNotesPanelAsync(bool activate)
     {
         if (Exiting || openingNotes || Migrating) return;
-        if (NotesPanel is { } existing)
+        if (NotesLayout is { } existing)
         {
-            existing.ShowPanel(activate);
+            if (activate) await existing.OpenAsync(activate: true);
+            else existing.Sync();
             return;
         }
         openingNotes = true;
@@ -25,8 +27,17 @@ internal sealed partial class Runtime
                 Complete("打开便签区", result);
                 return;
             }
+            var layout = await Workspace.EnableNotesLayoutAsync();
+            if (Exiting || Migrating) return;
+            if (!layout.Succeeded)
+            {
+                Complete("加载便签布局", layout);
+                return;
+            }
             NotesPanel = new NotesWindow(Workspace);
-            NotesPanel.ShowPanel(activate);
+            NotesLayout = new NotesDesktopLayout(this, NotesPanel);
+            if (activate) await NotesLayout.OpenAsync(activate: true);
+            else NotesLayout.Sync();
         }
         finally { openingNotes = false; }
     }

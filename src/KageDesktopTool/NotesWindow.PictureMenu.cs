@@ -23,6 +23,7 @@ internal sealed partial class NotesWindow
         var repair = new MenuItem { Header = "选择文件修复…" };
         var remove = new MenuItem { Header = "移除图片" };
         var menu = new ContextMenu { Items = { copy, save, retryPicture, repair, remove } };
+        ProtectMenu(menu);
         picture.ContextMenu = menu;
         menu.Opened += (_, _) =>
         {
@@ -51,7 +52,7 @@ internal sealed partial class NotesWindow
         {
             if (!CanModify()) return;
             var dialog = new OpenFileDialog { Title = "选择文件修复图片", Filter = NoteImageFileFilter };
-            if (dialog.ShowDialog(this) == true && CanModify())
+            if (InNoteDialog(() => dialog.ShowDialog(this)) == true && CanModify())
                 await ImportAsync(NoteImageInput.FromFiles([dialog.FileName]), inline.ElementStart, inline.ElementEnd, repair: true);
         };
         copy.Click += async (_, _) => await CopyNotePictureAsync(picture);
@@ -68,7 +69,7 @@ internal sealed partial class NotesWindow
             Title = "另存图片", FileName = "便签图片" + extension, DefaultExt = extension,
             Filter = $"原格式 (*{extension})|*{extension}", AddExtension = true, OverwritePrompt = true
         };
-        if (dialog.ShowDialog(this) != true) return;
+        if (InNoteDialog(() => dialog.ShowDialog(this)) != true) return;
         var result = await workspace.ExportNoteImageAsync(asset, dialog.FileName);
         if (!closing) SetInputFeedback(result.Succeeded ? result.Message : "另存失败：" + result.Message);
     }

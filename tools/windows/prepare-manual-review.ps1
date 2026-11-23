@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory)
+param([string]$OutputDirectory, [switch]$NotesStage)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ReleasePackage.ps1')
@@ -28,6 +28,27 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '人工检查包生成失败，未更新 latest.json。' }
     $executable = Join-Path $destination 'KageDesktopTool.exe'
     $executableHash = Read-PackageSha256 $executable
+    $stateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'KageDesktopTool'
+    if ($NotesStage) {
+        $packageId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+            [Text.Encoding]::UTF8.GetBytes([IO.Path]::TrimEndingDirectorySeparator($destination).ToUpperInvariant()))).Substring(0, 16)
+        $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "KageDesktopTool-NotesReview/$packageId"
+        $stateDirectory = Join-Path $fixture '状态'
+        @'
+@echo off
+start "" "%~dp0KageDesktopTool.exe" --notes-manual-check
+'@ | Set-Content -LiteralPath (Join-Path $destination '打开便签阶段检查.cmd') -Encoding ASCII
+        @"
+先通过托盘正常退出正在运行的 Kage 实例，再双击「打开便签阶段检查.cmd」。保留整个目录。
+源码提交：$commit
+EXE SHA256：$executableHash
+隔离检查目录：$fixture
+首次运行在桌面展示便签。托盘图标「Kage 便签人工检查」可打开便签区、创建 Folder 或进入设置。
+可在检查目录下使用「迁移目标」演练根目录迁移。请使用检查用便签和 Folder 内容。
+检查结束从检查托盘退出，随后可重新启动日常实例。检查数据保留在上面的隔离目录。
+逐文件摘要与工作区状态见 manual-review.json。
+"@ | Set-Content -LiteralPath (Join-Path $destination '人工检查说明.txt') -Encoding UTF8
+    } else {
     @"
 双击此目录的 KageDesktopTool.exe；保留整个目录。
 源码提交：$commit
@@ -36,6 +57,7 @@ EXE SHA256：$executableHash
 Folder 右键 → 样式… → 启用毛玻璃，可检查预览、应用、取消及重启恢复。
 逐文件摘要和工作区修改记录见 manual-review.json。
 "@ | Set-Content -LiteralPath (Join-Path $destination '人工检查说明.txt') -Encoding UTF8
+    }
     $files = @(Get-ChildItem -LiteralPath $destination -Recurse -File | Sort-Object FullName | ForEach-Object {
         [pscustomobject]@{ path = [IO.Path]::GetRelativePath($destination, $_.FullName); sha256 = Read-PackageSha256 $_.FullName }
     })
@@ -43,7 +65,7 @@ Folder 右键 → 样式… → 启用毛玻璃，可检查预览、应用、取
         schemaVersion = 1; commit = $commit; workingTree = @(& git -c core.quotePath=false status --short)
         created = (Get-Date).ToUniversalTime().ToString('o'); executable = $executable
         sha256 = $executableHash; version = Read-ReleaseVersion $repository
-        stateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'KageDesktopTool'
+        stateDirectory = $stateDirectory
         files = $files
     }
     Save-CheckJson (Join-Path $destination 'manual-review.json') $manifest

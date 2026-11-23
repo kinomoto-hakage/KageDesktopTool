@@ -14,6 +14,7 @@ public static class Program
     {
         if (args.Length == 3 && args[0] == "--notes-restart-child-check") return NotesEditorChecks.RunRestart(args[1], args[2]);
         if (args.Contains("--notes-editor-check")) return NotesEditorChecks.Run();
+        if (args.Contains("--notes-layout-check")) return NotesEditorChecks.Run("notes-layout");
         if (args.Contains("--notes-images-check")) return NotesEditorChecks.Run("notes-images");
         if (args.Contains("--notes-resources-check")) return NotesEditorChecks.Run("notes-resources");
         if (args.Contains("--notes-migration-check")) return NotesEditorChecks.Run("notes-migration");

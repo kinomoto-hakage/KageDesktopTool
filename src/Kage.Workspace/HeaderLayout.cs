@@ -2,32 +2,21 @@ namespace Kage.Workspace;
 
 internal static class HeaderLayout
 {
-    internal const int Gap = 0;
     internal static int Width(FolderRecord folder, DisplayArea area) => FolderGeometry.For(folder, area.Scale).Width;
     internal static int Height(FolderRecord folder, DisplayArea area) => FolderGeometry.For(folder, area.Scale).Height;
 
-    internal static (FolderRecord Folder, DisplayArea Area)[] Occupied(IEnumerable<FolderSnapshot> folders, Guid target, IReadOnlyList<DisplayArea> displays)
+    internal static IEnumerable<DisplayBounds> Occupied(IEnumerable<FolderSnapshot> folders, Guid target)
         => folders.Where(folder => folder.Visible && folder.Folder.Id != target)
-            .Select(folder => (folder.Folder, Available(folder.Folder, displays, [])!)).ToArray();
+            .Select(folder => NearestPlacement.FolderBounds(folder.Folder, folder.DisplayScale));
 
-    internal static DisplayArea? Available(FolderRecord folder, IReadOnlyList<DisplayArea> displays, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)
+    internal static DisplayArea? Available(FolderRecord folder, IReadOnlyList<DisplayArea> displays, IReadOnlyList<DisplayBounds> occupied)
     {
         var area = DisplayFor(folder, displays);
-        return area != null && Fits(folder, area, displays, occupied) ? area : null;
+        return area != null && Fits(folder, area, occupied) ? area : null;
     }
 
-    internal static bool Fits(FolderRecord folder, DisplayArea area, IReadOnlyList<DisplayArea> displays, IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied)
-    {
-        var bounds = FolderGeometry.For(folder, area.Scale);
-        return bounds.Width > 0 && bounds.Height > 0 && bounds.X >= area.X && bounds.Y >= area.Y
-            && (long)bounds.X + bounds.Width <= (long)area.X + area.Width
-            && (long)bounds.Y + bounds.Height <= (long)area.Y + area.Height && occupied.All(other =>
-        {
-            var obstacle = FolderGeometry.For(other.Folder, other.Area.Scale);
-            return (long)bounds.X + bounds.Width + Gap <= obstacle.X || bounds.X >= (long)obstacle.X + obstacle.Width + Gap
-                || (long)bounds.Y + bounds.Height + Gap <= obstacle.Y || bounds.Y >= (long)obstacle.Y + obstacle.Height + Gap;
-        });
-    }
+    internal static bool Fits(FolderRecord folder, DisplayArea area, IReadOnlyList<DisplayBounds> occupied)
+        => NearestPlacement.Fits(NearestPlacement.FolderBounds(folder, area.Scale), area, occupied);
 
     // 优先使用物理窗口最大交叠面积对应的显示器，并核对尺寸选择。
     // 高到低 DPI 的接缝可能没有自洽解，此时稳定使用头部原点所在屏。
@@ -46,30 +35,32 @@ internal static class HeaderLayout
             .OrderBy(a => a.Scale).ThenBy(a => a.X).ThenBy(a => a.Y).FirstOrDefault();
     }
 
-    internal static FolderRecord[] Place(FolderRecord[] folders, IReadOnlyList<DisplayArea> displays)
+    internal static FolderRecord[] Place(FolderRecord[] folders, IReadOnlyList<DisplayArea> displays,
+        Func<IReadOnlyList<DisplayBounds>, IEnumerable<DisplayBounds>>? placeNotes = null)
     {
-        var occupied = new List<(FolderRecord Folder, DisplayArea Area)>();
+        var occupied = new List<DisplayBounds>();
         var placement = new Dictionary<Guid, FolderRecord>();
         // 先占住当前仍可见的位置；屏幕外和暂未展示的记录只能使用剩余空位。
         foreach (var folder in folders.Where(f => !f.LayoutHidden))
         {
             var area = Available(folder, displays, occupied);
             if (area == null) continue;
-            occupied.Add((folder, area));
+            occupied.Add(NearestPlacement.FolderBounds(folder, area.Scale));
             placement[folder.Id] = folder;
         }
+        if (placeNotes != null) occupied.AddRange(placeNotes(occupied));
         foreach (var folder in folders.Where(f => !placement.ContainsKey(f.Id)).OrderBy(folder => folder.LayoutHidden))
         {
             // 找不到空位仍保留原记录及内容关联。
             var candidate = Find(folder, displays, occupied) ?? folder;
             var area = Available(candidate, displays, occupied);
             candidate = candidate with { LayoutHidden = area == null };
-            if (area != null) occupied.Add((candidate, area));
+            if (area != null) occupied.Add(NearestPlacement.FolderBounds(candidate, area.Scale));
             placement[folder.Id] = candidate;
         }
         return folders.Select(folder => placement[folder.Id]).ToArray();
     }
 
     internal static FolderRecord? Find(FolderRecord folder, IReadOnlyList<DisplayArea> displays,
-        IReadOnlyList<(FolderRecord Folder, DisplayArea Area)> occupied) => NearestPlacement.Find(folder, displays, occupied);
+        IReadOnlyList<DisplayBounds> occupied) => NearestPlacement.Find(folder, displays, occupied);
 }

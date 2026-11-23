@@ -68,7 +68,7 @@ internal sealed partial class NotesWindow
             var chooser = new OpenFileDialog { Multiselect = true, Title = "导入便签图片", Filter = NoteImageFileFilter };
             var start = Body.Selection.Start;
             var end = Body.Selection.End;
-            if (chooser.ShowDialog(this) == true) await ImportAsync(NoteImageInput.FromFiles(chooser.FileNames), start, end);
+            if (InNoteDialog(() => chooser.ShowDialog(this)) == true) await ImportAsync(NoteImageInput.FromFiles(chooser.FileNames), start, end);
         };
         cancelImport.Click += (_, _) => importCancellation?.Cancel();
         importDetails.Click += (_, _) => ShowBatchDetails();
@@ -344,6 +344,6 @@ internal sealed partial class NotesWindow
         var dialog = new Window { Owner = this, Title = batchSummary, Content = results, Width = 530, Height = 290,
             ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-        dialog.ShowDialog();
+        InNoteDialog(dialog.ShowDialog);
     }
 }

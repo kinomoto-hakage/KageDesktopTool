@@ -103,7 +103,7 @@ internal sealed partial class NotesWindow
         };
         dialog.Closing += (_, e) => e.Cancel = working;
         Populate();
-        dialog.ShowDialog();
+        InNoteDialog(dialog.ShowDialog);
 
         void Populate()
         {
@@ -288,7 +288,7 @@ internal sealed partial class NotesWindow
         updateCapacityDetails = Update;
         Update();
         QueueCapacityRefresh();
-        try { dialog.ShowDialog(); }
+        try { InNoteDialog(dialog.ShowDialog); }
         finally { updateCapacityDetails = null; }
 
         void Update()

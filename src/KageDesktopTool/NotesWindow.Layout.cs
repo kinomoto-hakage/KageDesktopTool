@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
@@ -23,6 +24,60 @@ internal sealed partial class NotesWindow
     private static readonly ControlTemplate RowTemplate = CreateRowTemplate();
     private const double BodyFontSize = 14;
     private const double BodyLineHeight = 28;
+    private readonly ColumnDefinition listColumn = new() { Width = new GridLength(226) };
+    internal Border MoveSurface { get; } = new() { Background = Brushes.Transparent };
+    internal Slider ListDivider { get; } = new() { SmallChange = 4, LargeChange = 24, Focusable = true };
+    internal Button PinButton { get; } = new() { Margin = new Thickness(0, 7, 6, 7), Padding = new Thickness(9, 0, 9, 0) };
+    internal Button SideButton { get; } = new() { Margin = new Thickness(0, 7, 8, 7), Padding = new Thickness(9, 0, 9, 0) };
+    private readonly DockPanel headingBar = new();
+    private readonly Border dividerHost = new();
+
+    internal void EnableDesktopLayout(NotesDesktopLayout layout)
+    {
+        DesktopLayout = layout;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        // 物理像素的尺寸与固定边由共享工作区计算，避免 WPF 在跨 DPI 时另行压缩。
+        MinWidth = MinHeight = 0;
+        headingBar.Children.Insert(0, SideButton);
+        DockPanel.SetDock(SideButton, Dock.Right);
+        headingBar.Children.Insert(0, PinButton);
+        DockPanel.SetDock(PinButton, Dock.Right);
+        AutomationProperties.SetName(SideButton, "切换便签收纳侧");
+        AutomationProperties.SetName(ListDivider, "便签列表宽度");
+        AutomationProperties.SetHelpText(ListDivider, "左右方向键调整 4 DIP，Shift 加方向键调整 24 DIP，Home 和 End 到边界。");
+        ListDivider.Cursor = Cursors.SizeWE;
+        var track = new FrameworkElementFactory(typeof(Border), "DividerTrack");
+        track.SetValue(Border.BackgroundProperty, BodyPaper);
+        track.SetValue(Border.BorderBrushProperty, Rule);
+        track.SetValue(Border.BorderThicknessProperty, new Thickness(1, 0, 0, 0));
+        var template = new ControlTemplate(typeof(Slider)) { VisualTree = track };
+        foreach (var property in new[] { IsMouseOverProperty, IsKeyboardFocusedProperty })
+        {
+            var feedback = new Trigger { Property = property, Value = true };
+            feedback.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "DividerTrack"));
+            feedback.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2, 0, 0, 0), "DividerTrack"));
+            template.Triggers.Add(feedback);
+        }
+        ListDivider.Template = template;
+        dividerHost.BorderThickness = new Thickness(0);
+        dividerHost.Child = ListDivider;
+        PinButton.TabIndex = 9;
+        SideButton.TabIndex = 10;
+        ListDivider.TabIndex = 11;
+    }
+
+    internal void ShowLayoutState(NotesLayoutSnapshot state, NotesPlacement? preview = null)
+    {
+        PinButton.Content = state.Pinned ? "收纳" : "固定";
+        AutomationProperties.SetName(PinButton, state.Pinned ? "取消固定并收纳便签区" : "固定当前便签区");
+        SideButton.Content = state.Side switch { NotesSide.Left => "收纳侧 · 左", NotesSide.Right => "收纳侧 · 右", _ => "收纳侧" };
+        SideButton.ToolTip = state.Side switch { NotesSide.Left => "切换到右侧", NotesSide.Right => "切换到左侧", _ => "改用较远一侧收纳" };
+        if ((preview ?? state.Panel) is not { } placement) return;
+        listColumn.Width = new GridLength(placement.ListWidth);
+        ListDivider.Minimum = NotesLayoutMetrics.ListMinimum;
+        ListDivider.Maximum = NotesLayoutMetrics.MaximumListWidth(placement.Width);
+        ListDivider.Value = placement.ListWidth;
+    }
 
     private void ConfigureWindow()
     {
@@ -47,14 +102,16 @@ internal sealed partial class NotesWindow
         var layout = new Grid();
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
         layout.RowDefinitions.Add(new RowDefinition());
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        layout.ColumnDefinitions.Add(listColumn);
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(NotesLayoutMetrics.DividerWidth) });
         layout.ColumnDefinitions.Add(new ColumnDefinition());
+        MoveSurface.Child = new TextBlock { Text = "便签", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        headingBar.Children.Add(MoveSurface);
         var bar = new Border
         {
             Background = HeaderPaper, BorderBrush = Outline, BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(15, 0, 0, 0),
-            Child = new TextBlock { Text = "便签", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }
+            Child = headingBar
         };
         Grid.SetColumnSpan(bar, 3);
         layout.Children.Add(bar);
@@ -80,8 +137,10 @@ internal sealed partial class NotesWindow
         indexPane.Children.Add(Index);
         Place(indexPane, 1, 0);
 
-        var divider = new Border { Background = BodyPaper, BorderBrush = Rule, BorderThickness = new Thickness(1, 0, 0, 0) };
-        Place(divider, 1, 1);
+        dividerHost.Background = BodyPaper;
+        dividerHost.BorderBrush = Rule;
+        dividerHost.BorderThickness = new Thickness(1, 0, 0, 0);
+        Place(dividerHost, 1, 1);
         var main = new DockPanel { Background = BodyPaper };
         heading.FontSize = 17;
         heading.FontWeight = FontWeights.SemiBold;

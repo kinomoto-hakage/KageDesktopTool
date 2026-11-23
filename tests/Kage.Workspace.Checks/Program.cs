@@ -40,6 +40,9 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("便签分隔线与外框独立，保存失败回退", NotesLayoutChecks.DividerAndRollback),
+    ("书签、便签面板和隐藏 Folder 共同占位，召唤与重启", NotesLayoutChecks.SharedOccupancyAndRestart),
+    ("便签八向固定物理对边，显示变化取消预览", NotesLayoutChecks.ResizeDirectionsAndDisplayChange),
     ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
     ("便签整体迁移保留原图、删除决定和个人同名文件", NotesChecks.MigrateArea),
     ("较新工作区格式拒绝旧状态覆盖", NotesChecks.NewerWorkspaceFormat),
@@ -161,7 +164,7 @@ var tests = new (string Name, Func<Task> Run)[]
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(NotesChecks), typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(NotesLayoutChecks), typeof(NotesChecks), typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

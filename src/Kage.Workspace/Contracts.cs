@@ -24,6 +24,7 @@ public sealed record DisplayArea(int X, int Y, int Width, int Height, double Sca
 {
     // 工作区决定合法落点；包含任务栏的完整监视器范围决定鼠标的目标屏。
     public DisplayBounds? MonitorBounds { get; init; }
+    public string? DeviceName { get; init; }
     internal bool ContainsPointer(int x, int y)
     {
         var bounds = MonitorBounds ?? new(X, Y, Width, Height);
@@ -69,14 +70,22 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public bool NotificationsEnabled { get; init; } = true;
     public PendingRootMigration? RootMigration { get; init; }
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
+    public NotesLayoutSnapshot? NotesLayout { get; init; }
 }
 
 public interface IDesktopWorkspace
 {
     WorkspaceSnapshot Snapshot { get; }
     NotesSnapshot? Notes { get; }
-    Task<OperationResult> InitializeAsync(IReadOnlyList<DisplayArea> displays);
+    Task<OperationResult> InitializeAsync(IReadOnlyList<DisplayArea> displays, bool enableNotesLayout = false);
     Task<OperationResult> OpenNotesAsync();
+    Task<OperationResult> EnableNotesLayoutAsync();
+    Task<OperationResult> ShowNotesAsync();
+    Task<OperationResult> HideNotesAsync();
+    Task<OperationResult> SetNotesPinnedAsync(bool pinned);
+    Task<OperationResult> SwitchNotesSideAsync();
+    NotesLayoutInteraction? BeginNotesLayout(NotesLayoutGesture gesture, ResizeEdges edges = ResizeEdges.None);
+    Task<OperationResult> CommitNotesLayoutAsync(NotesLayoutInteraction interaction);
     Task<OperationResult> CreateNoteAsync();
     Task<OperationResult> SelectNoteAsync(Guid id);
     Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null,
@@ -171,6 +180,8 @@ public sealed record WorkspaceState
     public PendingRootMigration? PendingRootMigration { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NotesArea? NotesArea { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NotesLayoutState? NotesLayout { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NoteMigrationResidue[]? NoteMigrationResidues { get; init; }
 }

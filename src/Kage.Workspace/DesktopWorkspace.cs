@@ -84,7 +84,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             {
                 try
                 {
-                    if (!preserveLayout) { activeLayout?.Cancel(); activeLayout = null; }
+                    if (!preserveLayout) { activeLayout?.Cancel(); activeLayout = null; CancelNotesLayout(); }
                     return operation();
                 }
                 catch (Exception e) { return new OperationResult(Outcome.Failed, e.Message); }
@@ -93,9 +93,10 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         finally { operations.Release(); }
     }
 
-    public Task<OperationResult> InitializeAsync(IReadOnlyList<DisplayArea> areas) => Run(() =>
+    public Task<OperationResult> InitializeAsync(IReadOnlyList<DisplayArea> areas, bool enableNotesLayout = false) => Run(() =>
     {
         displays = areas.ToArray();
+        notesLayoutEnabled = enableNotesLayout;
         notices.Clear();
         startupNotice = null;
         try
@@ -333,7 +334,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
 
     public Task<OperationResult> RefreshAsync(IReadOnlyList<DisplayArea> areas) => Run(() =>
     {
-        if (!displays.SequenceEqual(areas)) { activeLayout?.Cancel(); activeLayout = null; }
+        if (!displays.SequenceEqual(areas)) { activeLayout?.Cancel(); activeLayout = null; CancelNotesLayout(); }
         displays = areas.ToArray();
         string? failure = null;
         if (!blocked)
@@ -360,7 +361,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 catch (Exception e) { failure = $"内容顺序协调保存失败，原设置保留：{e.Message}"; }
             }
         }
-        if (activeLayout is { Closed: false }) Publish(); else PlaceAndPublish(!blocked);
+        if (activeLayout is { Closed: false } || activeNotesLayout is { Closed: false }) Publish(); else PlaceAndPublish(!blocked);
         if (failure != null) return new(Outcome.Failed, failure);
         return new(blocked ? Outcome.RecoveryRequired : Outcome.Success, "显示状态已刷新。");
     }, preserveLayout: true);
@@ -375,7 +376,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         var changed = target.Folder with { Expanded = !target.Folder.Expanded };
         if (changed.Expanded)
         {
-            var occupied = HeaderLayout.Occupied(snapshot.Folders, id, displays);
+            var occupied = FolderObstacles(id);
             if (HeaderLayout.Available(changed, displays, occupied) == null)
                 return new(Outcome.Failed, "当前位置无法容纳头部与展示部分，已保持折叠；请先移动 Folder 或缩小尺寸。");
         }
@@ -390,7 +391,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     public LayoutInteraction? BeginLayout(Guid id)
     {
         var current = snapshot;
-        if (current.RecoveryRequired || current.RootMigration != null || !current.Folders.Any(folder => folder.Folder.Id == id && folder.Visible)) return null;
+        if (current.RecoveryRequired || current.RootMigration != null || activeNotesLayout is { Closed: false }
+            || !current.Folders.Any(folder => folder.Folder.Id == id && folder.Visible)) return null;
         activeLayout?.Cancel();
         return activeLayout = new(this, id, current, displays);
     }
@@ -417,17 +419,17 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             if (interaction.Dragged)
             {
                 var target = proposed.Single(folder => folder.Folder.Id == interaction.Target);
-                var others = HeaderLayout.Occupied(proposed, interaction.Target, displays);
+                var others = FolderObstacles(interaction.Target, proposed);
                 var placed = interaction.DropDisplay is { } screen ? NearestPlacement.OnScreen(target.Folder, screen, others) : null;
                 if (placed == null) return new(Outcome.Failed, "桌面工作区没有可容纳位置，已恢复原布局。");
                 proposed = proposed.Select(folder => folder.Folder.Id == interaction.Target ? folder with { Folder = placed } : folder).ToArray();
             }
-            var occupied = new List<(FolderRecord Folder, DisplayArea Area)>();
+            var occupied = new List<DisplayBounds>(snapshot.NotesLayout?.Occupied ?? []);
             foreach (var folder in proposed.Where(folder => folder.Visible))
             {
                 var area = HeaderLayout.Available(folder.Folder, displays, occupied);
                 if (area == null) return new(Outcome.Failed, "当前显示区域无法容纳本次布局，已保留原布局。");
-                occupied.Add((folder.Folder, area));
+                occupied.Add(NearestPlacement.FolderBounds(folder.Folder, area.Scale));
             }
             var final = proposed.Single(f => f.Folder.Id == interaction.Target).Folder;
             var next = state with { Folders = state.Folders.Select(f => f.Id != interaction.Target ? f : f with
@@ -550,7 +552,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         var current = snapshot.Folders.Single(f => f.Folder.Id == interaction.FolderId).Folder;
         if (!SameGeometry(current, interaction.Original))
             return new(Outcome.Failed, "Folder 布局已变化，请取消后重新打开样式。");
-        placed = HeaderLayout.Available(candidate, displays, HeaderLayout.Occupied(snapshot.Folders, interaction.FolderId, displays)) == null
+        placed = HeaderLayout.Available(candidate, displays, FolderObstacles(interaction.FolderId)) == null
             ? null : candidate;
         return placed == null ? new(Outcome.Failed, "当前位置无法容纳本次样式，已保留上一个可用布局；请先移动 Folder 或缩小尺寸。")
             : new(Outcome.Success, "头部布局已预览。");
@@ -582,7 +584,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         if (interaction.Error.Length != 0) return new(Outcome.Failed, interaction.Error);
         var current = state.Folders.Single(folder => folder.Id == interaction.FolderId);
         var changed = MergeAppearance(current, interaction);
-        if (HeaderLayout.Available(changed, displays, HeaderLayout.Occupied(snapshot.Folders, changed.Id, displays)) == null)
+        if (HeaderLayout.Available(changed, displays, FolderObstacles(changed.Id)) == null)
             return new(Outcome.Failed, "布局已变化，草稿位置不可用；请取消后重新打开样式。");
         var next = state with { Folders = state.Folders.Select(folder => folder.Id == changed.Id ? changed : folder).ToArray() };
         try { store.Save(next); }
@@ -602,36 +604,45 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
 
     private void PlaceAndPublish(bool save)
     {
-        var placement = HeaderLayout.Place(state.Folders, displays);
-        if (save && !state.Folders.SequenceEqual(placement))
+        NotesLayoutSnapshot? notesPlacement = null;
+        var layout = CurrentNotesLayout;
+        var placement = HeaderLayout.Place(state.Folders, displays, layout == null ? null : occupied =>
         {
-            var next = state with { Folders = placement };
+            notesPlacement = ResolveNotesLayout(layout, occupied);
+            return notesPlacement.Occupied;
+        });
+        var recovered = layout;
+        if (layout is { Pinned: true } && notesPlacement?.Panel is { } panel) recovered = AtPanel(layout, panel);
+        if (layout is { Pinned: false } && notesPlacement?.Bookmark is { } bookmark) recovered = AtBookmark(layout, bookmark);
+        if (save && (!state.Folders.SequenceEqual(placement) || layout != null && recovered != state.NotesLayout))
+        {
+            var next = state with { Folders = placement, NotesLayout = layout == null ? state.NotesLayout : recovered };
             try { store.Save(next); }
             catch (Exception e)
             {
                 // 显示区已经改变，即使保存失败也不能继续发布屏幕外的旧几何。
                 // 保留已提交配置供下次刷新重试，当前会话展示安全的临时位置。
-                Publish(placement);
+                Publish(placement, notesPlacement);
                 throw new IOException($"恢复位置尚未保存，当前按可用显示区临时展示；请在设置中刷新重试：{e.Message}", e);
             }
             state = next;
         }
-        Publish(placement);
+        Publish(placement, notesPlacement);
     }
 
-    private void Publish(FolderRecord[]? placement = null)
+    private void Publish(FolderRecord[]? placement = null, NotesLayoutSnapshot? notesPlacement = null)
     {
         // 发布已提交的几何结果，不再次重排；重新寻找空位只在显式刷新／恢复中执行并保存。
         var folders = placement ?? state.Folders;
         var recovery = state.PendingRootMigration?.Items.Select(InspectMigrationItem).ToArray() ?? [];
         if (state.PendingFolderChange is { Kind: FolderChangeKind.Rename } change && RenamedDirectoryExists(change, change.FolderId))
             folders = folders.Select(folder => folder.Id == change.FolderId ? folder with { Name = Path.GetFileName(change.Destination) } : folder).ToArray();
-        var placed = new List<(FolderRecord Folder, DisplayArea Area)>();
+        var placed = new List<DisplayBounds>();
         var rendered = new List<FolderSnapshot>();
         foreach (var folder in folders)
         {
             var area = folder.LayoutHidden ? null : HeaderLayout.Available(folder, displays, placed);
-            if (area != null) placed.Add((folder, area));
+            if (area != null) placed.Add(NearestPlacement.FolderBounds(folder, area.Scale));
             var path = ContentPath(folder);
             string? notice = area == null ? "桌面空间不足，记录与内容保留；释放空间后可在设置刷新。" : null;
             var migrationItem = state.PendingRootMigration?.Items.FirstOrDefault(item => item.FolderId == folder.Id);
@@ -669,9 +680,10 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         if (state.PendingContentRename is { } rename) messages.Add($"待协调内容改名：{rename.SourceName} → {rename.DestinationName}；稳定文件身份 {rename.Identity}。请核对实际项目后重启。");
         if (state.PendingRootMigration != null)
             messages.Add($"迁移清单已按实际位置核对：{recovery.Count(item => !item.Restored)} 项尚未恢复。查看下方原位置、迁移位置和实际快捷方式目标。");
+        if (CurrentNotesLayout is { } layout) notesPlacement ??= ResolveNotesLayout(layout, placed);
         snapshot = new(state.Root, state.StartupEnabled, state.IconChoice, rendered.AsReadOnly(), blocked, messages.AsReadOnly())
             { DesktopAvailable = desktopAvailable, NotificationsEnabled = state.NotificationsEnabled,
                 FoldersVisible = snapshot.FoldersVisible, DesktopDoubleClickEnabled = state.DesktopDoubleClickEnabled,
-                RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery) };
+                RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery), NotesLayout = notesPlacement };
     }
 }
