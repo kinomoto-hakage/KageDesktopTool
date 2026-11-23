@@ -22,12 +22,16 @@ internal static class NotesResourceChecks
         string notesFile, Action<string> log, Action<string> capture, bool migrate = false)
     {
         var panel = runtime.NotesPanel!;
-        // 只调整隔离夹具的层级。真实输入仍逐次核对窗口命中。
-        panel.Topmost = true;
-        panel.Left = SystemParameters.WorkArea.Right - panel.Width - 20;
-        panel.Top = SystemParameters.WorkArea.Top + 70;
+        // 把隔离面板放在工作区右侧，给文件选择器和实际 Explorer 窗口留出空间。
+        var initial = workspace.Snapshot.NotesLayout!.Panel!;
+        var display = initial.Display;
+        var x = display.X + display.Width - initial.Bounds.Width - (int)Math.Round(20 * display.Scale);
+        var y = display.Y + (int)Math.Round(70 * display.Scale);
+        var move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        move.Update(x - initial.Bounds.X, y - initial.Bounds.Y, x + initial.Bounds.Width / 2, y + 10);
+        Require((await workspace.CommitNotesLayoutAsync(move)).Succeeded, "工作区已保存隔离便签位置");
+        runtime.NotesLayout!.Sync();
         panel.Activate();
-        session.Defer(() => panel.Topmost = false);
         var clipboard = DesktopClipboardChecks.Capture();
         session.Defer(() =>
         {
@@ -105,8 +109,13 @@ internal static class NotesResourceChecks
         await ReceiveAsync("原图", $"{Convert.ToHexString(SHA256.HashData(original))};3;32x32");
         await ReceiveAsync("位图", "32x32;FF0000FF");
 
-        panel.Width = panel.MinWidth;
-        panel.Height = panel.MinHeight;
+        var divider = workspace.BeginNotesLayout(NotesLayoutGesture.Divider)!;
+        divider.SetListWidth(NotesLayoutMetrics.ListMinimum);
+        Require((await workspace.CommitNotesLayoutAsync(divider)).Succeeded, "收窄隔离便签列表");
+        var resize = workspace.BeginNotesLayout(NotesLayoutGesture.Resize, ResizeEdges.Right | ResizeEdges.Bottom)!;
+        resize.Update(-resize.Original.Bounds.Width, -resize.Original.Bounds.Height);
+        Require((await workspace.CommitNotesLayoutAsync(resize)).Succeeded, "隔离便签调整至完整最小尺寸");
+        runtime.NotesLayout.Sync();
         await DesktopCheckSession.WaitAsync(() => Children<Button>(panel).Any(button => button.Content is string label
             && label.StartsWith("便签占用 ", StringComparison.Ordinal) && !label.Contains("统计")), "最小尺寸容量状态可见");
         capture("最小尺寸便签资源状态.png");
@@ -139,7 +148,6 @@ internal static class NotesResourceChecks
             var caret = current.CaretIndex;
             var offset = current.VerticalOffset;
             Require(draft != previous && offset > 0 && current.CanUndo, "迁移前记录真实编辑、光标、滚动和撤销历史");
-            panel.Topmost = false;
             runtime.ShowSettings();
             var settings = Application.Current.Windows.OfType<SettingsWindow>().Single();
             settings.Topmost = true;
@@ -154,7 +162,6 @@ internal static class NotesResourceChecks
                 && workspace.Notes.Items.Single().Body == draft, "新根已提交，旧便签副本清理，当前正文及身份一致");
             area = newArea.ActualPath!;
             settings.Close();
-            panel.Topmost = true;
             panel.Activate();
             Require(ReferenceEquals(panel.Body, current) && current.CaretIndex == caret && Math.Abs(current.VerticalOffset - offset) < 1,
                 "迁移保留原编辑器、光标及滚动");
