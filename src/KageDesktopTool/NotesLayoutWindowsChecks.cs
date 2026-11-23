@@ -144,8 +144,14 @@ internal static class NotesLayoutWindowsChecks
         await Wait(() => workspace.Snapshot.NotesLayout!.Pinned && !layout.BookmarkButton.IsVisible, "固定后隐藏书签");
         require(Current().Bounds == placed.Bounds && new WindowInteropHelper(panel).Handle == handle, "固定保留当前召唤位置及 HWND");
         capture("02-固定后的便签.png");
-        await session.Input.ClickAsync(Target(panel.PinButton));
-        await Wait(() => !panel.IsVisible, "再次收纳以检查托盘找回");
+        panel.SideButton.Focus();
+        await session.Input.KeyAsync(Target(panel.SideButton), 0x09, 0x10);
+        await Wait(() => panel.PinButton.IsKeyboardFocused, "Shift+Tab 可到达收纳按钮");
+        await session.Input.KeyAsync(Target(panel.PinButton), 0x20);
+        await Wait(() => !panel.IsVisible && layout.BookmarkButton.IsKeyboardFocused, "键盘收纳后焦点移到书签");
+        var keyboardBookmark = ReadBounds(tabHandle);
+        await session.Input.KeyAsync(DesktopInputTarget.For(null, tab, layout.BookmarkButton), 0x28);
+        await Wait(() => ReadBounds(tabHandle).Y == keyboardBookmark.Y + 6, "书签方向键在 150% 下沿侧边移动 4 DIP");
         await session.Input.HoverAsync(DesktopInputTarget.For(null, cover, cover));
         await runtime.OpenNotesPanelAsync(activate: true);
         await Task.Delay(800);

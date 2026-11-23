@@ -45,6 +45,7 @@ internal sealed partial class NotesWindow
         DockPanel.SetDock(SideButton, Dock.Right);
         headingBar.Children.Insert(0, PinButton);
         DockPanel.SetDock(PinButton, Dock.Right);
+        AutomationProperties.SetHelpText(PinButton, "收纳后，焦点移到可用上下方向键移动的书签。");
         AutomationProperties.SetName(SideButton, "切换便签收纳侧");
         AutomationProperties.SetName(ListDivider, "便签列表宽度");
         AutomationProperties.SetHelpText(ListDivider, "左右方向键调整 4 DIP，Shift 加方向键调整 24 DIP，Home 和 End 到边界。");

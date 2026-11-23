@@ -131,7 +131,7 @@ internal sealed partial class NotesWindow : Window
             e.Cancel = true;
             Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
             {
-                if (DesktopLayout is { } layout) await layout.RequestStowAsync();
+                if (DesktopLayout is { } layout) await layout.RequestStowAsync(focusBookmark: true);
                 else await TryHideAsync();
             }));
         };

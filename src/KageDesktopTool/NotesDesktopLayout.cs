@@ -58,7 +58,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         panel.MouseEnter += (_, _) => keyboardOpened = false;
         panel.PinButton.Click += async (_, _) =>
         {
-            if (Workspace.Snapshot.NotesLayout is { Pinned: true }) await RequestStowAsync();
+            if (Workspace.Snapshot.NotesLayout is { Pinned: true }) await RequestStowAsync(focusBookmark: true);
             else await ChangeAsync(() => Workspace.SetNotesPinnedAsync(true), save: true);
         };
         panel.SideButton.Click += async (_, _) => await ChangeAsync(Workspace.SwitchNotesSideAsync);
@@ -133,9 +133,18 @@ internal sealed class NotesDesktopLayout : IDisposable
         }
     }
 
-    internal Task<bool> RequestStowAsync(bool report = true) => ChangeAsync(
-        Workspace.Snapshot.NotesLayout?.Pinned == true ? () => Workspace.SetNotesPinnedAsync(false) : Workspace.HideNotesAsync,
-        save: true, report: report);
+    internal async Task<bool> RequestStowAsync(bool report = true, bool focusBookmark = false)
+    {
+        var stowed = await ChangeAsync(
+            Workspace.Snapshot.NotesLayout?.Pinned == true ? () => Workspace.SetNotesPinnedAsync(false) : Workspace.HideNotesAsync,
+            save: true, report: report);
+        if (stowed && focusBookmark && bookmark.IsVisible)
+        {
+            bookmark.Activate();
+            BookmarkButton.Focus();
+        }
+        return stowed;
+    }
 
     internal void Sync()
     {
@@ -170,7 +179,7 @@ internal sealed class NotesDesktopLayout : IDisposable
                 }
             }
             else bookmark.Hide();
-            var notice = layoutFeedback ?? state.Notice;
+            var notice = state.Notice ?? layoutFeedback;
             BookmarkButton.Content = notice == null ? "便\n签" : "便\n签\n!";
             BookmarkButton.ToolTip = notice ?? "打开便签区";
             AutomationProperties.SetItemStatus(BookmarkButton, notice ?? (state.Panel == null ? "已收纳" : "已展开"));
