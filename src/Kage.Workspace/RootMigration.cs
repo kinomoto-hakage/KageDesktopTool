@@ -33,7 +33,7 @@ public sealed partial class DesktopWorkspace
             catch (MigrationConflict error) { return new(Outcome.Conflict, error.Message, target); }
             catch (OperationCanceledException) { return new(Outcome.Cancelled, "迁移预检已取消，原配置及内容保留。", state.Root); }
             var noteItem = items.SingleOrDefault(item => item.IsNotes);
-            if (new DriveInfo(Path.GetPathRoot(target)!).AvailableFreeSpace < expected.Values.Sum(entry => entry.Bytes))
+            if (WindowsPaths.AvailableBytes(target) < (ulong)expected.Values.Sum(entry => entry.Bytes))
                 return new(Outcome.Failed, "目标磁盘空间不足，原配置及内容保留。", state.Root);
             var original = ReconcileMigrationOrder(state, identitiesChanged: false);
             var pending = new PendingRootMigration(Guid.NewGuid(), state.Root, target, items);

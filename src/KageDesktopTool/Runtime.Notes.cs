@@ -19,7 +19,7 @@ internal sealed partial class Runtime
         try
         {
             var result = await Workspace.OpenNotesAsync();
-            if (Exiting) return;
+            if (Exiting || Migrating) return;
             if (!result.Succeeded)
             {
                 Complete("打开便签区", result);

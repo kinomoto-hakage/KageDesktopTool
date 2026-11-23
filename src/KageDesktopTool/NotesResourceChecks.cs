@@ -128,9 +128,13 @@ internal static class NotesResourceChecks
         {
             var current = panel.Body;
             current.Text = string.Join("\r\n", Enumerable.Range(1, 48).Select(line => $"正文第 {line} 行"));
+            await Click(panel, current);
             await session.Input.KeyAsync(Target(panel, current), 0x23, 0x11);
+            await DesktopCheckSession.WaitAsync(() => current.IsKeyboardFocusWithin && current.VerticalOffset > 0,
+                "迁移夹具的真实正文焦点及滚动");
             var previous = current.Text;
             await session.Input.KeyAsync(Target(panel, current), 0x31);
+            await DesktopCheckSession.WaitAsync(() => current.Text != previous && current.CanUndo, "记录迁移前真实编辑与撤销");
             var draft = current.Text;
             var caret = current.CaretIndex;
             var offset = current.VerticalOffset;
@@ -138,6 +142,7 @@ internal static class NotesResourceChecks
             panel.Topmost = false;
             runtime.ShowSettings();
             var settings = Application.Current.Windows.OfType<SettingsWindow>().Single();
+            settings.Topmost = true;
             await Click(settings, Children<ListBoxItem>(settings).Single(item => Equals(item.Content, "存储")));
             settings.RootInput.Text = Path.Combine(session.DirectoryPath, "新的存储根");
             await Click(settings, settings.MigrateButton);
