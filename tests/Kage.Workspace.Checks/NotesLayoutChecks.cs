@@ -123,6 +123,12 @@ internal static class NotesLayoutChecks
         Check(workspace.Snapshot.NotesLayout is { Pinned: false, Panel: { } panel, Bookmark: { } tab }
             && panel.Display == replacement && tab.Display == replacement && panel.Bounds.Width == 1080,
             "拔屏恢复在可用屏安置仍展开的编辑器和书签，保持尺寸");
+        await workspace.RefreshAsync([replacement with { Width = 700 }]);
+        Check(workspace.Snapshot.NotesLayout is { Pinned: false, Panel: null, Bookmark: not null, Notice: not null },
+            "展开状态遇到无位环境时保留书签和空间不足提示");
+        await workspace.RefreshAsync([replacement]);
+        Check(workspace.Snapshot.NotesLayout is { Pinned: false, Panel.Bounds.Width: 1080, Notice: null },
+            "空间恢复时自动重试之前已展开的编辑器");
     }
 
     private static void Check(bool condition, string message)

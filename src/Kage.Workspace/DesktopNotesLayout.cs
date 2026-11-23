@@ -198,11 +198,14 @@ public sealed partial class DesktopWorkspace
             var avoid = returnedBookmark == null ? occupied : [.. occupied, returnedBookmark.Bounds];
             var bounds = target == null ? null : NearestPlacement.OnScreen(
                 NotesLayoutMetrics.Bounds(panel.Bounds.X, panel.Bounds.Y, panel.Width, panel.Height, target), target, avoid);
-            summonedNotes = panel = bounds == null ? null : panel with { Bounds = bounds, Display = target! };
+            if (bounds == null) panel = null;
+            else summonedNotes = panel = panel with { Bounds = bounds, Display = target! };
         }
         IReadOnlyList<DisplayBounds> bookmarkObstacles = panel == null ? occupied : [.. occupied, panel.Bounds];
         var bookmark = candidates.Select(area => PlaceBookmark(layout, area, bookmarkObstacles)).FirstOrDefault(place => place != null);
-        return new(false, layout.Side, panel, bookmark, bookmark == null ? "当前没有书签空位，可从托盘重试。" : null);
+        var notice = panel == null && summonedNotes != null ? NoNotesSpace().Message
+            : bookmark == null ? "当前没有书签空位，可从托盘重试。" : null;
+        return new(false, layout.Side, panel, bookmark, notice);
     }
 
     private static NotesPlacement? PlaceBookmark(NotesLayoutState layout, DisplayArea area, IReadOnlyList<DisplayBounds> occupied)
