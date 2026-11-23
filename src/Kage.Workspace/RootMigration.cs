@@ -19,28 +19,46 @@ public sealed partial class DesktopWorkspace
             if (cancellation.IsCancellationRequested) return new(Outcome.Cancelled, "迁移开始前已取消，原配置及内容保留。", state.Root);
             var target = WindowsPaths.Root(root);
             if (SamePath(target, state.Root)) return new(Outcome.Success, "存储根目录未改变。", state.Root);
-            if (state.NotesArea != null)
-                return new(Outcome.Conflict, "当前存储根目录含便签数据，便签迁移功能尚未开放，原配置及内容保留。", state.Root);
-            cancellation.ThrowIfCancellationRequested();
             var items = state.Folders.Select(folder => new RootMigrationItem(folder.Id, ContentPath(folder), Path.Combine(target, folder.Name), null))
                 .Concat(state.RetainedFolders.Select(folder => new RootMigrationItem(folder.FolderId, folder.ContentPath,
                     Path.Combine(target, Path.GetFileName(folder.ContentPath)), folder.ShortcutPath))).ToArray();
-            try { ValidateMigration(target, items); }
+            Dictionary<Guid, (string Digest, long Bytes)> expected;
+            try
+            {
+                CheckExistingAncestors(target);
+                items = PlanNoteMigration(target, items);
+                ValidateMigration(target, items);
+                expected = items.ToDictionary(item => item.FolderId, item => WindowsDirectoryTransfer.MeasureTree(item.SourcePath, cancellation));
+            }
             catch (MigrationConflict error) { return new(Outcome.Conflict, error.Message, target); }
+            catch (OperationCanceledException) { return new(Outcome.Cancelled, "迁移预检已取消，原配置及内容保留。", state.Root); }
+            var noteItem = items.SingleOrDefault(item => item.IsNotes);
+            if (new DriveInfo(Path.GetPathRoot(target)!).AvailableFreeSpace < expected.Values.Sum(entry => entry.Bytes))
+                return new(Outcome.Failed, "目标磁盘空间不足，原配置及内容保留。", state.Root);
             var original = ReconcileMigrationOrder(state, identitiesChanged: false);
             var pending = new PendingRootMigration(Guid.NewGuid(), state.Root, target, items);
+            var residue = noteItem == null ? null : new NoteMigrationResidue(noteItem.SourcePath, NoteMigrationStage(pending));
+            if (cancellation.IsCancellationRequested) return new(Outcome.Cancelled, "迁移预检已取消，原配置及内容保留。", state.Root);
             SaveMigration(pending, original);
+            var issues = new List<string>();
+            RootMigrationItem? completedNotes = null;
             try
             {
                 Publish();
-                foreach (var item in items)
+                foreach (var entry in items)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    SaveMigrationItem(item with { Phase = MigrationPhase.Moving });
+                    var item = entry with { Phase = MigrationPhase.Moving };
+                    SaveMigrationItem(item);
                     ReportMigration(progress, "正在复制并核对内容；可取消，取消后尝试恢复原位置。", item);
-                    (rootTransfer ?? new WindowsDirectoryTransfer()).Move(item.SourcePath, item.DestinationPath, cancellation);
-                    if (Directory.Exists(item.SourcePath) || !WindowsPaths.HasIdentity(item.DestinationPath, item.FolderId))
-                        throw new IOException("目录移动未完成或归属核对失败。");
+                    if (item.IsNotes)
+                        item = CopyNotesForMigration(pending, item, cancellation);
+                    else
+                    {
+                        (rootTransfer ?? new WindowsDirectoryTransfer()).Move(item.SourcePath, item.DestinationPath, cancellation);
+                        if (Directory.Exists(item.SourcePath) || !WindowsPaths.HasIdentity(item.DestinationPath, item.FolderId))
+                            throw new IOException("目录移动未完成或归属核对失败。");
+                    }
                     SaveMigrationItem(item with { Phase = MigrationPhase.Moved });
                     if (item.ShortcutPath != null)
                     {
@@ -52,15 +70,52 @@ public sealed partial class DesktopWorkspace
                     ReportMigration(progress, "内容目录及关联快捷方式已完成。", item);
                 }
                 cancellation.ThrowIfCancellationRequested();
+                completedNotes = state.PendingRootMigration!.Items.SingleOrDefault(item => item.IsNotes);
+                using var noteSource = completedNotes == null ? null : WindowsDirectoryTransfer.HoldFilesForVerification(completedNotes.SourcePath, cancellation);
+                foreach (var item in items)
+                {
+                    CheckAncestors(item.DestinationPath);
+                    if (WindowsDirectoryTransfer.MeasureTree(item.DestinationPath, cancellation) != expected[item.FolderId]
+                        || item.IsNotes && WindowsDirectoryTransfer.MeasureTree(item.SourcePath, cancellation) != expected[item.FolderId])
+                        throw new IOException($"迁移期间内容发生变化：{item.SourcePath}");
+                    if (item.ShortcutPath != null && !Shell.ShortcutTargets(item.ShortcutPath, item.DestinationPath))
+                        throw new IOException($"迁移期间快捷方式发生变化：{item.ShortcutPath}");
+                }
+                if (completedNotes != null)
+                {
+                    if (ContentFiles.Identity(completedNotes.DestinationPath) != completedNotes.NotesCopyIdentity)
+                        throw new IOException("便签迁移副本身份已变化。");
+                    issues.AddRange(ValidateNoteMigrationArea(completedNotes.DestinationPath, completedNotes.FolderId, checkCurrent: true));
+                }
                 var complete = ReconcileMigrationOrder(original with { Root = target,
+                    NotesArea = noteItem == null ? null : original.NotesArea! with { DirectoryName = Path.GetFileName(noteItem.DestinationPath) },
+                    NoteMigrationResidues = residue == null ? original.NoteMigrationResidues : [.. original.NoteMigrationResidues ?? [], residue],
                     Folders = original.Folders.Select(folder => folder with { ContentRoot = null }).ToArray(),
                     RetainedFolders = original.RetainedFolders.Select(folder => folder with { ContentPath = items.Single(item => item.FolderId == folder.FolderId).DestinationPath }).ToArray() }, identitiesChanged: true);
+                cancellation.ThrowIfCancellationRequested();
                 store.Save(complete);
                 state = complete;
-                Publish();
-                return new(Outcome.Success, $"全部 {items.Length} 个内容目录及关联快捷方式已迁移，存储根目录已保存：{target}", target);
             }
             catch (Exception error) { return RollbackMigration(original, error, progress); }
+            if (noteItem != null)
+            {
+                try
+                {
+                    WindowsDirectoryTransfer.RemoveVerifiedCopy(noteItem.SourcePath, noteItem.DestinationPath);
+                    RemoveEmptyNoteMigrationStage(pending, completedNotes!.NotesStageIdentity);
+                    var cleared = state with { NoteMigrationResidues = original.NoteMigrationResidues };
+                    store.Save(cleared);
+                    state = cleared;
+                }
+                catch (Exception error)
+                {
+                    issues.Add($"新根已启用，旧便签副本或暂存清理未完成：{noteItem.SourcePath}；{NoteMigrationStage(pending)}。{error.Message}");
+                }
+            }
+            notices.AddRange(issues);
+            Publish();
+            var message = $"全部 {items.Length} 个数据目录及关联快捷方式已迁移，存储根目录已保存：{target}";
+            return new(Outcome.Success, issues.Count == 0 ? message : message + "\n" + string.Join("\n", issues), target);
         });
 
     private void ReportMigration(IProgress<RootMigrationProgress>? progress, string message, RootMigrationItem item, bool restoring = false)
@@ -73,10 +128,19 @@ public sealed partial class DesktopWorkspace
     private OperationResult RollbackMigration(WorkspaceState original, Exception error, IProgress<RootMigrationProgress>? progress, bool recovering = false)
     {
         var failures = new List<string>();
+        NoteMigrationResidue? notesResidue = null;
         foreach (var item in state.PendingRootMigration!.Items.Reverse().ToArray())
         {
             try
             {
+                if (item.IsNotes)
+                {
+                    SaveMigrationItem(item with { Phase = MigrationPhase.Restoring });
+                    notesResidue = RestoreNotesMigration(state.PendingRootMigration!, item);
+                    SaveMigrationItem(item with { Phase = MigrationPhase.Restored, Error = null });
+                    ReportMigration(progress, "已核对并保留旧便签数据，迁移副本已移除。", item, restoring: true);
+                    continue;
+                }
                 var observed = InspectMigrationItem(item);
                 if (observed.Notice != null && item.Phase is MigrationPhase.Moving or MigrationPhase.Restoring or MigrationPhase.RecoveryRequired
                     && (item.ShortcutPath == null || observed.ShortcutTarget != null
@@ -131,7 +195,7 @@ public sealed partial class DesktopWorkspace
         }
         if (failures.Count == 0)
         {
-            if (state.PendingRootMigration!.Items.Select(InspectMigrationItem).Any(item => !item.Restored))
+            if (state.PendingRootMigration!.Items.Any(item => item.IsNotes ? item.Phase != MigrationPhase.Restored : !InspectMigrationItem(item).Restored))
                 failures.Add("最终核对仍有未恢复内容或快捷方式，迁移记录保留。");
         }
         if (failures.Count == 0)
@@ -139,7 +203,9 @@ public sealed partial class DesktopWorkspace
             try
             {
                 var restored = ReconcileMigrationOrder(original, identitiesChanged: true);
+                if (notesResidue != null) restored = restored with { NoteMigrationResidues = [.. restored.NoteMigrationResidues ?? [], notesResidue] };
                 store.Save(restored); state = restored; blocked = false; notices.Clear();
+                if (notesResidue != null) notices.Add($"旧位置已恢复。因源内容变化，本次便签复制暂存保留在：{notesResidue.Stage}");
             }
             catch (Exception saveError) { failures.Add($"原配置恢复提交失败：{saveError.Message}"); }
         }
@@ -151,9 +217,10 @@ public sealed partial class DesktopWorkspace
             return new(Outcome.RecoveryRequired, notices.Last(), original.Root);
         }
         Publish();
-        if (recovering) return new(Outcome.Success, "已恢复全部原内容和快捷方式目标，旧根目录配置已确认，恢复状态已解除。", original.Root);
+        var residueNotice = notesResidue == null ? "" : "\n" + notices.Last();
+        if (recovering) return new(Outcome.Success, "已恢复全部原内容和快捷方式目标，旧根目录配置已确认，恢复状态已解除。" + residueNotice, original.Root);
         return new(error is OperationCanceledException ? Outcome.Cancelled : Outcome.Failed,
-            $"迁移未完成：{(error is OperationCanceledException ? "已取消" : error.Message)}。已恢复全部原内容和快捷方式目标，旧根目录配置保留。", original.Root);
+            $"迁移未完成：{(error is OperationCanceledException ? "已取消" : error.Message)}。已恢复全部原内容和快捷方式目标，旧根目录配置保留。" + residueNotice, original.Root);
     }
 
     private void ValidateMigration(string target, RootMigrationItem[] items)
@@ -166,7 +233,8 @@ public sealed partial class DesktopWorkspace
         foreach (var item in items)
         {
             CheckAncestors(item.SourcePath);
-            if (!WindowsPaths.HasIdentity(item.SourcePath, item.FolderId)) throw new IOException($"原内容目录不可用或归属无效：{item.SourcePath}");
+            if (item.IsNotes) WindowsPaths.CheckRoot(item.SourcePath, true);
+            else if (!WindowsPaths.HasIdentity(item.SourcePath, item.FolderId)) throw new IOException($"原内容目录不可用或归属无效：{item.SourcePath}");
             if (SamePath(target, item.SourcePath) || IsChild(target, item.SourcePath)
                 || SamePath(item.DestinationPath, item.SourcePath) || IsChild(item.SourcePath, item.DestinationPath))
                 throw new IOException($"迁移路径存在自身或嵌套关系：{item.SourcePath}；{item.DestinationPath}");

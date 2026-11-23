@@ -34,6 +34,7 @@ internal sealed partial class NotesWindow : Window
     private bool updatingList;
     private bool presenting;
     private bool leaving;
+    private bool readingDuringMigration;
     private bool closing;
     private bool committingTitle;
     private int compositionVersion;
@@ -46,6 +47,8 @@ internal sealed partial class NotesWindow : Window
     private DesktopNote Current => workspace.Notes!.Items.FirstOrDefault(item => item.Id == presentedId) ?? presentedNote!;
     private BodyEditor CurrentEditor => editors[Current.Id];
     private bool Renaming => rename.Visibility == Visibility.Visible;
+    private bool MigrationReadOnly => readingDuringMigration || workspace.Snapshot.RootMigration != null;
+    private bool CurrentReadOnly => MigrationReadOnly || workspace.Notes?.DamagedDefaultId == Current.Id;
     private bool BodyChanged => Current.Body != CurrentEditor.Accepted.Text
         || !(Current.ImagePlacements ?? []).SequenceEqual(CurrentEditor.Accepted.Images);
 
@@ -64,13 +67,14 @@ internal sealed partial class NotesWindow : Window
         ConfigureWindow();
         ConfigureControls();
         ConfigureImageImport();
+        cleanupError = workspace.Notes?.CleanupNotice;
         ConfigureNoteResources();
         AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
         Index.SelectionChanged += async (_, _) =>
         {
             if (updatingList || Index.SelectedItem is not NoteRow requested) return;
             SelectRow(presentedId, scroll: false);
-            if (!leaving) await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
+            if (!leaving || MigrationReadOnly) await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
         };
         Index.PreviewKeyDown += IndexKeyDown;
         title.PreviewMouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left) BeginRename(); };
@@ -113,6 +117,11 @@ internal sealed partial class NotesWindow : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () => await TryHideAsync()));
         };
         PresentSelection(focusBody: false, focusIndex: false);
+        if (workspace.Snapshot.RootMigration != null)
+        {
+            Body.IsReadOnly = rename.IsReadOnly = true;
+            AddNote.IsEnabled = openRecycleBin.IsEnabled = false;
+        }
     }
 
     internal async Task<bool> TryHideAsync()
@@ -153,6 +162,25 @@ internal sealed partial class NotesWindow : Window
 
     internal Task<bool> TryLeaveAsync() => FinishAsync();
 
+    internal async Task<bool> RunRootMigrationAsync(Func<Task> migrate)
+    {
+        var ran = await FinishAsync(async () =>
+        {
+            readingDuringMigration = true;
+            AddNote.IsEnabled = openRecycleBin.IsEnabled = false;
+            try { await migrate(); }
+            finally
+            {
+                readingDuringMigration = false;
+                AddNote.IsEnabled = openRecycleBin.IsEnabled = !MigrationReadOnly;
+                if (Current.Id != workspace.Notes!.SelectedId) PresentSelection(focusBody: false, focusIndex: false);
+            }
+            return true;
+        });
+        if (ran) { UpdateStatus(); QueueCapacityRefresh(); }
+        return ran;
+    }
+
     internal Task<bool> TryExitAsync(Func<Task> exit) => FinishAsync(async () =>
     {
         await exit();
@@ -179,8 +207,13 @@ internal sealed partial class NotesWindow : Window
         RefocusFailedTitle();
     }
 
-    private Task SelectAsync(Guid id, bool focusIndex = false) => id == Current.Id
-        ? Task.CompletedTask : NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
+    private Task SelectAsync(Guid id, bool focusIndex = false)
+    {
+        if (id == Current.Id) return Task.CompletedTask;
+        if (!MigrationReadOnly) return NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
+        PresentSelection(focusBody: false, focusIndex, readOnlySelection: id);
+        return Task.CompletedTask;
+    }
 
     private async Task<bool> FinishAsync(Func<Task<bool>>? next = null)
     {
@@ -197,7 +230,8 @@ internal sealed partial class NotesWindow : Window
         }
         finally
         {
-            body.IsReadOnly = rename.IsReadOnly = false;
+            body.IsReadOnly = MigrationReadOnly || workspace.Notes?.DamagedDefaultId == presentedId;
+            Body.IsReadOnly = rename.IsReadOnly = CurrentReadOnly;
             leaving = false;
             edits.Release();
         }
@@ -269,7 +303,7 @@ internal sealed partial class NotesWindow : Window
 
     private async void IndexKeyDown(object sender, KeyEventArgs e)
     {
-        if (leaving || Importing) { e.Handled = true; return; }
+        if (leaving && !MigrationReadOnly || Importing) { e.Handled = true; return; }
         if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -286,7 +320,7 @@ internal sealed partial class NotesWindow : Window
         else if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
-            if (Current.Id != workspace.Notes!.Items[0].Id) await RecycleAsync(Current.Id);
+            if (!MigrationReadOnly && Current.Id != workspace.Notes!.Items[0].Id) await RecycleAsync(Current.Id);
         }
         else if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.None)
         {
@@ -298,7 +332,7 @@ internal sealed partial class NotesWindow : Window
 
     private void BeginRename()
     {
-        if (leaving || composing.Count != 0 || Importing) return;
+        if (leaving || composing.Count != 0 || Importing || CurrentReadOnly) return;
         if (!Renaming)
         {
             rename.Text = Current.Title;
@@ -323,19 +357,20 @@ internal sealed partial class NotesWindow : Window
         if (Renaming && titleError != null) rename.Focus();
     }
 
-    private void PresentSelection(bool focusBody, bool focusIndex)
+    private void PresentSelection(bool focusBody, bool focusIndex, Guid? readOnlySelection = null)
     {
         presenting = true;
         updatingList = true;
         try
         {
             var snapshot = workspace.Notes!;
-            if (presentedId != snapshot.SelectedId)
+            var idToPresent = readOnlySelection ?? snapshot.SelectedId;
+            if (presentedId != idToPresent)
             {
                 inputFeedback = batchSummary = batchDetails = null;
                 UpdateImportFeedback();
             }
-            presentedId = snapshot.SelectedId;
+            presentedId = idToPresent;
             presentedNote = snapshot.Items.Single(item => item.Id == presentedId);
             var activeIds = snapshot.Items.Select(item => item.Id).ToHashSet();
             foreach (var id in rows.Keys.Where(id => !activeIds.Contains(id)).ToArray())
@@ -388,6 +423,7 @@ internal sealed partial class NotesWindow : Window
                 bodyHost.Children.Add(box);
             }
             active.Box.Visibility = Visibility.Visible;
+            active.Box.IsReadOnly = CurrentReadOnly;
             if (active.Accepted.Images.Count > 0) animationTimer.Start();
             SelectRow(Current.Id);
             UpdateTitleAndSummary();
@@ -488,11 +524,12 @@ internal sealed partial class NotesWindow : Window
         titleFeedback.ToolTip = titleError;
         titleFeedback.Visibility = titleError == null ? Visibility.Hidden : Visibility.Visible;
         var next = error != null ? "保存失败：" + error
-            : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : "已保存";
+            : workspace.Snapshot.RootMigration != null ? "根目录迁移待恢复，便签区只读"
+            : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : workspace.Notes?.Notice ?? "已保存";
         retry.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         if (status.Text == next) return;
         status.Text = next;
-        status.ToolTip = error == null ? null : next;
+        status.ToolTip = next;
         AutomationProperties.SetName(status, "便签保存状态，" + next);
         UIElementAutomationPeer.FromElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }

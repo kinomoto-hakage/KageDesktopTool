@@ -69,6 +69,7 @@ public sealed partial class DesktopWorkspace
         {
             cancellation.ThrowIfCancellationRequested();
             CheckNotesImageArea();
+            CheckNoteFormatWritable(ReadCurrentNoteIndex());
             NoteContentLimits.CheckImageLength(bytes.Length);
             info.CheckLimits();
             image = new(Convert.ToHexString(SHA256.HashData(bytes)), bytes.Length, info, independent ? Guid.NewGuid() : default);
@@ -100,6 +101,17 @@ public sealed partial class DesktopWorkspace
 
     public async Task<byte[]> ReadNoteImageAsync(NoteImage image, CancellationToken cancellation = default)
     {
+        if (Snapshot.RootMigration?.Items.SingleOrDefault(item => item.IsNotes) is { } noteItem && ValidImage(image))
+        {
+            try
+            {
+                return await Task.Run(() => ReadImage(Path.Combine(noteItem.SourcePath, NoteImageName(image)), image), cancellation).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // 提交与清理可能刚好完成，沿已提交位置重试。
+            }
+        }
         byte[]? bytes = null;
         var result = await Run(() =>
         {

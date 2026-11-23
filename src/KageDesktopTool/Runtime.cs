@@ -75,6 +75,7 @@ internal sealed partial class Runtime : IDisposable
     internal bool DraggingFiles { get; set; }
     internal bool Moving => moveDialog != null || DraggingFiles || Migrating;
     private RootMigrationDialog? rootMigration;
+    private bool exitAfterRootMigration;
     internal bool Migrating => rootMigration != null;
     internal RootMigrationDialog? ActiveRootMigration => rootMigration;
     private MoveDialog? moveDialog;
@@ -572,7 +573,18 @@ internal sealed partial class Runtime : IDisposable
 
     internal async Task ExitAsync()
     {
-        if (Migrating) { rootMigration?.Cancel(); ReportStatus("正在停止根目录迁移并恢复，请等待结果后再退出。"); return; }
+        if (Migrating)
+        {
+            exitAfterRootMigration = true;
+            rootMigration?.Cancel();
+            ReportStatus("正在停止根目录迁移并恢复，请等待恢复完成后退出。");
+            return;
+        }
+        if (Workspace.Snapshot.RootMigration != null)
+        {
+            ReportStatus("请先在设置恢复原存储位置，再正常退出。");
+            return;
+        }
         if (ChangingFolder) { ReportStatus("请先完成或关闭 Folder 操作窗口再退出。"); folderAction?.Activate(); return; }
         if (Moving) { moveDialog?.Cancel(); ReportStatus("正在结束文件移动，请等待逐项结果后再退出。"); return; }
         if (exiting) return;
@@ -612,14 +624,37 @@ internal sealed partial class Runtime : IDisposable
             return null;
         }
         var dialog = rootMigration = new RootMigrationDialog(recovering: target == null);
-        dialog.Show();
+        OperationResult? result = null;
         try
         {
-            var result = target == null ? await dialog.StartRecoveryAsync(Workspace) : await dialog.StartAsync(Workspace, target);
-            Complete(target == null ? "恢复根目录" : "迁移根目录", result);
+            async Task RunMigration()
+            {
+                dialog.Show();
+                result = target == null ? await dialog.StartRecoveryAsync(Workspace) : await dialog.StartAsync(Workspace, target);
+                Complete(target == null ? "恢复根目录" : "迁移根目录", result);
+            }
+            if (NotesPanel is { } notes)
+            {
+                if (!await notes.RunRootMigrationAsync(RunMigration))
+                {
+                    dialog.CloseBeforeStart();
+                    result = new(Outcome.Failed, "请先完成便签输入并保存修改，根目录迁移尚未开始。");
+                    Complete("迁移根目录", result);
+                }
+            }
+            else await RunMigration();
             return result;
         }
-        finally { rootMigration = null; Render(); }
+        finally
+        {
+            rootMigration = null;
+            Render();
+            if (exitAfterRootMigration)
+            {
+                exitAfterRootMigration = false;
+                await ExitAsync();
+            }
+        }
     }
 
     internal static void Open(string path)

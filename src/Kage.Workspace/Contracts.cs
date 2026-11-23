@@ -136,10 +136,15 @@ public enum MigrationPhase { Planned, Moving, Moved, UpdatingShortcut, Completed
 public sealed record RootMigrationItem([property: JsonRequired] Guid FolderId,
     [property: JsonRequired] string SourcePath, [property: JsonRequired] string DestinationPath,
     [property: JsonRequired] string? ShortcutPath, [property: JsonRequired] MigrationPhase Phase = MigrationPhase.Planned,
-    string? Error = null);
+    string? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsNotes = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NotesCopyIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NotesStageIdentity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NotesCopyDigest = null);
 public sealed record PendingRootMigration([property: JsonRequired] Guid OperationId,
     [property: JsonRequired] string OldRoot, [property: JsonRequired] string NewRoot,
     [property: JsonRequired] RootMigrationItem[] Items);
+public sealed record NoteMigrationResidue([property: JsonRequired] string Source, [property: JsonRequired] string Stage);
 public sealed record RootMigrationProgress(int Completed, int Total, string Message, RootMigrationItem? Item = null);
 public enum MigrationPathStatus { Missing, Owned, Unverified, Unavailable }
 public sealed record MigrationRecoveryItem(RootMigrationItem Item, MigrationPathStatus SourceStatus,
@@ -166,6 +171,8 @@ public sealed record WorkspaceState
     public PendingRootMigration? PendingRootMigration { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NotesArea? NotesArea { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NoteMigrationResidue[]? NoteMigrationResidues { get; init; }
 }
 
 public sealed record StateRead(WorkspaceState State, bool NeedsBackupRestore = false, string? Notice = null);

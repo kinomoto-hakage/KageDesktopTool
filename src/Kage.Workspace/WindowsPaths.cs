@@ -40,9 +40,12 @@ internal static class WindowsPaths
     }
 
     internal static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    internal static string NativePath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
+        : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+
     internal static void CreateExclusive(string path)
     {
-        if (!CreateDirectory(path, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"创建内容文件夹失败：{path}");
+        if (!CreateDirectory(NativePath(path), IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"创建内容文件夹失败：{path}");
     }
 
     internal static bool HasIdentity(string path, Guid id)

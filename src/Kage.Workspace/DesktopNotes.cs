@@ -7,7 +7,8 @@ namespace Kage.Workspace;
 public sealed record DesktopNote([property: JsonRequired] Guid Id, [property: JsonRequired] string Title,
     [property: JsonRequired] string Body,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NoteImagePlacement>? ImagePlacements = null);
-public sealed record NotesSnapshot(IReadOnlyList<DesktopNote> Items, Guid SelectedId, IReadOnlyList<DesktopNote> Recycled);
+public sealed record NotesSnapshot(IReadOnlyList<DesktopNote> Items, Guid SelectedId, IReadOnlyList<DesktopNote> Recycled,
+    string? Notice = null, string? CleanupNotice = null, Guid? DamagedDefaultId = null);
 public enum NotesAreaPhase { Reserved, Prepared, Ready }
 public sealed record NotesArea([property: JsonRequired] Guid Id, [property: JsonRequired] string DirectoryName,
     [property: JsonRequired] NotesAreaPhase Phase);
@@ -22,20 +23,23 @@ public sealed partial class DesktopWorkspace
 
     public Task<OperationResult> OpenNotesAsync() => Run(() =>
     {
-        if (blocked) return Locked();
+        if (blocked && (state.PendingRootMigration == null || backupRestore)) return Locked();
         try
         {
             WindowsPaths.CheckRoot(state.Root, false);
             CheckAncestors(state.Root);
-            var area = state.NotesArea ?? ReserveNotesArea();
+            var area = state.NotesArea ?? (blocked ? throw new IOException("请先恢复原位置，再建立便签区。") : ReserveNotesArea());
             var stored = area.Phase == NotesAreaPhase.Ready ? ReadNotes(NotesPath, area.Id) : FinishNotesArea(area);
             var deleted = ReadDeletedNotes(stored);
             if (notesDocument != null) CheckNotesRevision(stored, deleted);
             var document = ApplyDeletedNotes(stored, deleted);
             deletedNotes = deleted;
+            CheckNoteFormatWritable(stored);
+            if (!blocked) RetireNoteProtections(stored);
             PublishNotes(document);
-            return new(Outcome.Success, "便签区已加载。", NotesPath);
+            return new(Outcome.Success, notes!.Notice ?? "便签区已加载。", NotesPath);
         }
+        catch (NewerDataFormatException e) { return new(Outcome.RecoveryRequired, e.Message, NotesPath); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException
             or System.ComponentModel.Win32Exception)
         {
@@ -63,6 +67,7 @@ public sealed partial class DesktopWorkspace
     public Task<OperationResult> SaveNoteAsync(Guid id, string body, string? title = null,
         IReadOnlyList<NoteImagePlacement>? images = null, IReadOnlyList<NoteImage>? historyImages = null) => ChangeNotesAsync(document =>
     {
+        if (document.Isolated.Any(item => item.Id == id)) throw new InvalidDataException("该便签已隔离，原记录保持只读。");
         var index = FindNote(document, id);
         var item = document.Items[index];
         var placements = images ?? item.ImagePlacements ?? [];
@@ -105,13 +110,14 @@ public sealed partial class DesktopWorkspace
         if (next == current) return new(Outcome.Success, "便签内容未改变。");
         var stored = ReadNotes(NotesPath, area.Id);
         CheckNotesRevision(stored, ReadDeletedNotes(stored));
+        CheckNoteFormatWritable(stored);
         next = ForSave(next);
-        try { WriteNotes(NotesPath, next, replace: true); }
+        try { SaveNoteDocument(stored, next); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
         {
             return new(Outcome.Failed, "便签文件正在被其他程序占用，请关闭占用后重试。");
         }
-        PublishNotes(next);
+        PublishNotes(ReadNotes(NotesPath, area.Id));
         return new(Outcome.Success, "便签已保存。");
     }, preserveLayout: true);
 
@@ -132,7 +138,8 @@ public sealed partial class DesktopWorkspace
         var folderPaths = state.Folders.Select(ContentPath).Concat(state.RetainedFolders.Select(folder => folder.ContentPath)).ToArray();
         if (folderPaths.Any(path => SamePath(path, state.Root) || IsChild(state.Root, path)))
             throw new IOException("存储根目录位于已有内容文件夹内，无法独立建立便签数据区域。");
-        if (Directory.EnumerateDirectories(state.Root, "便签数据*").Any(ContainsUnboundNotes))
+        if (Directory.EnumerateDirectories(state.Root).Any(path => HasNotesIndex(path) || ContainsUnboundNotes(path)
+            || Path.GetFileName(path).StartsWith(".kage-notes-", StringComparison.Ordinal)))
             throw new IOException("根目录已有便签数据，但工作区没有相应归属记录。请核对原工作区配置。");
         var area = new NotesArea(Guid.NewGuid(), AvailableNotesDirectory(), NotesAreaPhase.Reserved);
         SaveNotesArea(area);
@@ -152,6 +159,8 @@ public sealed partial class DesktopWorkspace
         }
         catch (JsonException) { return false; }
     }
+
+    private static bool HasNotesIndex(string path) => IsNotesDirectoryName(Path.GetFileName(path)) && WindowsPaths.Exists(NotesFile(path));
 
     private NotesDocument FinishNotesArea(NotesArea area)
     {
@@ -228,7 +237,9 @@ public sealed partial class DesktopWorkspace
             known.UnionWith((item.ImagePlacements ?? []).Select(entry => entry.Image));
         }
         notesDocument = document;
-        notes = new(Array.AsReadOnly(document.Items), document.SelectedId, Array.AsReadOnly(document.Recycled ?? []));
+        var notice = document.Isolated.Length == 0 ? null : $"已隔离 {document.Isolated.Length} 条损坏便签，原件保留。资源清理已暂停。";
+        notes = new(Array.AsReadOnly(document.Items), document.SelectedId, Array.AsReadOnly(document.Recycled ?? []), notice, formatNotice,
+            document.Isolated.Any(item => item.Id == document.DefaultId) ? document.DefaultId : null);
     }
 
     private static int FindNote(NotesDocument document, Guid id)
@@ -242,35 +253,48 @@ public sealed partial class DesktopWorkspace
 
     private static string NotesFile(string area) => Path.Combine(area, "notes.json");
 
-    private static NotesDocument ReadNotes(string area, Guid id)
+    private static NotesDocument ReadNotes(string area, Guid id) => ReadNotesFile(NotesFile(area), id);
+
+    private static NotesDocument ReadNotesFile(string file, Guid id)
     {
-        var file = NotesFile(area);
         CheckAncestors(file);
         using var stream = File.OpenRead(file);
-        var document = JsonSerializer.Deserialize<NotesDocument>(stream) ?? throw new InvalidDataException("便签文件为空。");
-        if (document.Version > 3) throw new InvalidDataException("便签由较新版本创建，请更新程序。");
+        using var raw = JsonDocument.Parse(stream);
+        var root = raw.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Version", out var value)
+            || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var version))
+            throw new InvalidDataException("便签版本字段无效。");
+        if (version > 3) throw new NewerDataFormatException($"便签由较新版本创建（格式 {version}），请更新程序。");
+        var document = ReadNoteRows(root, version);
         var recycled = document.Recycled ?? [];
+        var ids = AllNoteIds(document);
         if (document.Version is not (1 or 2 or 3) || document.AreaId != id || document.Revision == Guid.Empty
             || document.DeletionCount < 0 || document.Version < 3 && (recycled.Length > 0 || document.DeletionCount != 0 || document.Order != null)
-            || document.Items is not { Length: > 0 } || document.Items.Concat(recycled).Any(item => item == null || !ValidNote(item) || !ValidPlacements(item)
+            || document.ProtectionIds is { } protections && (version == 1 || protections.Contains(Guid.Empty) || protections.Distinct().Count() != protections.Length)
+            || document.Items == null || document.Items.Concat(recycled).Any(item => item == null || !ValidNote(item) || !ValidPlacements(item)
                 || document.Version == 1 && item.ImagePlacements is { Count: > 0 }
                 || document.Version == 2 && (item.ImagePlacements ?? []).Any(entry => entry.Image.StorageId != Guid.Empty))
-            || document.Items[0].Id != document.DefaultId || !document.Items.Any(item => item.Id == document.SelectedId)
-            || document.Items.Concat(recycled).Select(item => item.Id).Distinct().Count() != document.Items.Length + recycled.Length)
+            || ids.Length == 0 || ids[0] != document.DefaultId || !ids.Contains(document.SelectedId)
+            || !document.Items.Any(item => item.Id == document.SelectedId) && !document.Isolated.Any(item => !item.Recycled && item.Id == document.SelectedId)
+            || ids.Distinct().Count() != ids.Length)
             throw new InvalidDataException("便签版本、归属、默认项或索引无效。");
-        if (document.Order is { } order && (order.Length != document.Items.Length + recycled.Length
-            || order[0] != document.DefaultId || !order.ToHashSet().SetEquals(document.Items.Concat(recycled).Select(item => item.Id))))
+        if (document.Order is { } order && (order.Length != ids.Length
+            || order[0] != document.DefaultId || !order.ToHashSet().SetEquals(ids)))
             throw new InvalidDataException("便签创建顺序记录损坏。");
-        return document with { Items = document.Items.Select(Freeze).ToArray(), Recycled = recycled.Select(Freeze).ToArray() };
+        var active = document.Items.Select(Freeze).ToArray();
+        if (document.Isolated.Any(item => !item.Recycled && item.Index == 0 && item.Id == document.DefaultId))
+            active = [new(document.DefaultId, "默认便签（损坏）", ""), .. active];
+        return document with { Items = active, Recycled = recycled.Select(Freeze).ToArray(),
+            SelectedId = document.Items.Any(item => item.Id == document.SelectedId) ? document.SelectedId : document.DefaultId };
 
         static DesktopNote Freeze(DesktopNote item) => item.ImagePlacements is { Count: > 0 } placements
             ? item with { ImagePlacements = Array.AsReadOnly(placements.ToArray()) } : item with { ImagePlacements = null };
     }
 
     private static void WriteNotes(string area, NotesDocument document, bool replace) =>
-        WriteNotesFile(NotesFile(area), stream => JsonSerializer.Serialize(stream, document), replace);
+        WriteNotesFile(NotesFile(area), stream => WriteNoteRows(stream, document), replace);
 
-    private static void WriteNotesFile(string file, Action<Stream> write, bool replace, bool durableName = false)
+    private static void WriteNotesFile(string file, Action<Stream> write, bool replace, bool durableName = false, Action<string>? verify = null)
     {
         var temporary = file + ".tmp-" + Guid.NewGuid().ToString("N");
         var created = false;
@@ -282,10 +306,11 @@ public sealed partial class DesktopWorkspace
                 write(stream);
                 stream.Flush(flushToDisk: true);
             }
+            verify?.Invoke(temporary);
             if (durableName && OperatingSystem.IsWindows())
             {
                 const int writeThrough = 8, replaceExisting = 1;
-                if (!MoveFileEx(temporary, file, writeThrough | (replace ? replaceExisting : 0)))
+                if (!MoveFileEx(WindowsPaths.NativePath(temporary), WindowsPaths.NativePath(file), writeThrough | (replace ? replaceExisting : 0)))
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             }
             else if (replace) File.Replace(temporary, file, null);
@@ -305,5 +330,9 @@ public sealed partial class DesktopWorkspace
         [property: JsonRequired] Guid SelectedId, [property: JsonRequired] DesktopNote[] Items,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DesktopNote[]? Recycled = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int DeletionCount = 0,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? Order = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? Order = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? ProtectionIds = null)
+    {
+        [JsonIgnore] public IsolatedNote[] Isolated { get; init; } = [];
+    }
 }

@@ -9,7 +9,7 @@ internal sealed partial class Runtime
 
     private async Task OpenNotesPanelAsync(bool activate)
     {
-        if (Exiting || openingNotes) return;
+        if (Exiting || openingNotes || Migrating) return;
         if (NotesPanel is { } existing)
         {
             existing.ShowPanel(activate);

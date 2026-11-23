@@ -105,6 +105,9 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             backupRestore = loaded.NeedsBackupRestore;
             blocked = backupRestore;
             if (loaded.Notice != null) notices.Add(loaded.Notice);
+            foreach (var residue in state.NoteMigrationResidues ?? [])
+                if (WindowsPaths.Exists(residue.Source) || WindowsPaths.Exists(residue.Stage))
+                    notices.Add($"先前迁移已提交，旧便签副本或暂存仍保留：{residue.Source}；{residue.Stage}。");
             if (!blocked) RecoverPending();
             PlaceAndPublish(!blocked);
             return new(blocked ? Outcome.RecoveryRequired : Outcome.Success, blocked ? string.Join("\n", notices) : "工作区已加载。");

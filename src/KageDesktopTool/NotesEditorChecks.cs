@@ -59,9 +59,9 @@ internal static class NotesEditorChecks
                 Require(app.Windows.OfType<NotesWindow>().Single() == panel, "只有一个真实便签 HWND");
                 var first = workspace.Notes.SelectedId;
                 var file = Path.Combine(root, disk.Read().State.NotesArea!.DirectoryName, "notes.json");
-                if (scenario == "notes-resources")
+                if (scenario is "notes-resources" or "notes-migration")
                 {
-                    await NotesResourceChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture);
+                    await NotesResourceChecks.VerifyAsync(session, runtime, workspace, file, Log, Capture, migrate: scenario == "notes-migration");
                     exit = 0;
                     return;
                 }

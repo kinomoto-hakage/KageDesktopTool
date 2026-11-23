@@ -30,6 +30,8 @@ if (args.Length == 1 && args[0] == "--workflow-child")
 
 if (args.Length == 3 && args[0] == "--interrupt-migration")
     return await MigrationRecoveryChecks.InterruptChild(args[1], args[2]);
+if (args.Length == 2 && args[0] == "--verify-note-format")
+    return await NotesChecks.VerifyFormatChild(args[1]);
 if (args.Length == 2 && args[0] == "--rollback-package")
 {
     UpgradeChecks.Rollback(args[1]);
@@ -39,6 +41,12 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
+    ("便签整体迁移保留原图、删除决定和个人同名文件", NotesChecks.MigrateArea),
+    ("较新工作区格式拒绝旧状态覆盖", NotesChecks.NewerWorkspaceFormat),
+    ("便签整体迁移中断后明确恢复，提交后继续使用新根", NotesChecks.InterruptedMigration),
+    ("便签整体迁移发现源变化后恢复原根", NotesChecks.MigrationSourceChanged),
+    ("便签隔离损坏原件，正常记录仍可保存和迁移", NotesChecks.IsolatedDamage),
+    ("便签格式保护副本随实际占用保留至新进程读写核对", NotesChecks.FormatProtection),
     ("便签同名顺序、失败保护与重启", NotesChecks.SaveAndRestart),
     ("便签回收恢复和永久删除防复活", NotesChecks.RecycleAndPurge),
     ("便签资源清理保留共享、会话和未提交图片，容量按实际释放更新", NotesChecks.ResourceCleanup),

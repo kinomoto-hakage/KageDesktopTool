@@ -118,7 +118,7 @@ internal sealed class SettingsWindow : Window
             Refresh();
         });
         storage.Children.Add(rootActions);
-        storage.Children.Add(new TextBlock { Text = "更换目录会迁移全部活动及保留内容，并更新工具生成的快捷方式；取消时尝试恢复原位置。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
+        storage.Children.Add(new TextBlock { Text = "更换目录会整体迁移 Folder、保留内容及已有便签数据，并更新工具生成的快捷方式。取消时尝试恢复原位置。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
         general.Children.Add(startup);
         AddButton(general, "应用自启选择", async () => { await Apply(() => runtime.Workspace.SetStartupAsync(startup.IsChecked == true)); startupEdited = false; Refresh(); });
         folderSection.Children.Add(DesktopDoubleClick);

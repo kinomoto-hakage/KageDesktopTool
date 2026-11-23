@@ -1,8 +1,205 @@
 using Kage.Workspace;
+using System.Diagnostics;
+using System.Text.Json.Nodes;
 
 internal static class NotesChecks
 {
     private static readonly DisplayArea[] Displays = [new(0, 0, 1000, 800)];
+
+    internal static async Task NewerWorkspaceFormat()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        Require((await workspace.SetNotificationsAsync(false)).Succeeded, "准备有效的旧状态备份");
+        var path = Directory.EnumerateFiles(fixture.Home, "workspace.json", SearchOption.AllDirectories).Single();
+        const string newer = "{\"Version\":42,\"FutureField\":true}";
+        File.WriteAllText(path, newer);
+        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        var result = await workspace.InitializeAsync(Displays);
+        Require(result.Outcome == Outcome.RecoveryRequired && result.Message.Contains("请更新程序"), result.Message);
+        Require(!(await workspace.RestoreBackupAsync()).Succeeded && !(await workspace.SetNotificationsAsync(true)).Succeeded
+            && File.ReadAllText(path) == newer, "较新状态保留，禁止旧备份覆盖");
+    }
+
+    internal static async Task MigrateArea()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        Require((await workspace.CreateFolderAsync("工作材料")).Succeeded, "建立 Folder");
+        var opened = await workspace.OpenNotesAsync();
+        Require(opened.Succeeded, opened.Message);
+        var first = workspace.Notes!.SelectedId;
+        var bytes = new byte[] { 7, 31, 103, 0 };
+        var image = await workspace.StageNoteImageAsync(bytes, new(NoteImageFormat.Gif, 2, 2, 2));
+        var saved = await workspace.SaveNoteAsync(first, "正文", "标题", [new(0, image)]);
+        Require(saved.Succeeded, $"保存图文：{saved.Message}");
+        Require((await workspace.CreateNoteAsync()).Succeeded, "建立待删除条目");
+        var deleted = workspace.Notes.SelectedId;
+        Require((await workspace.RecycleNoteAsync(deleted)).Succeeded && (await workspace.PurgeNotesAsync([deleted])).Succeeded, "永久删除");
+        var target = Directory.CreateDirectory(Path.Combine(fixture.Home, "new-root")).FullName;
+        File.WriteAllText(Path.Combine(target, "便签数据"), "个人文件");
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = await workspace.MigrateRootAsync(target, new ObserveMigration(update =>
+        {
+            if (update.Completed == update.Total) cancellation.Cancel();
+        }), cancellation.Token);
+        Require(cancelled.Outcome == Outcome.Cancelled && workspace.Snapshot.Root == fixture.Content
+            && Directory.Exists(opened.ActualPath!) && Directory.GetFileSystemEntries(target).Length == 1, cancelled.Message);
+        var result = await workspace.MigrateRootAsync(target);
+        Require(result.Succeeded && workspace.Snapshot.Root == target, result.Message);
+        Require(!Directory.Exists(opened.ActualPath!) && File.ReadAllText(Path.Combine(target, "便签数据")) == "个人文件", "旧数据清理且个人文件完整");
+        Require(workspace.Notes.SelectedId == first && (await workspace.ReadNoteImageAsync(image)).SequenceEqual(bytes), "同次运行图文仍可读");
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items.Single() is { Body: "正文", Title: "标题" }
+            && workspace.Notes.SelectedId == first && workspace.Notes.Recycled.Count == 0, "重启保持身份、正文和永久删除");
+    }
+
+    internal static async Task InterruptedMigration()
+    {
+        foreach (var stage in new[] { "配置提交前", "配置提交后" })
+        {
+            using var fixture = new Fixture();
+            var workspace = await OpenWorkspace(fixture);
+            var opened = await workspace.OpenNotesAsync();
+            var id = workspace.Notes!.SelectedId;
+            Require((await workspace.SaveNoteAsync(id, "进程退出后仍保留")).Succeeded, "准备原便签");
+            var oldIndex = Path.Combine(opened.ActualPath!, "notes.json");
+            var original = File.ReadAllBytes(oldIndex);
+            await RunChild(73, "--interrupt-migration", fixture.Home, stage);
+            workspace = new DesktopWorkspace(fixture.Store, new TestStartup(), new FixtureShell(fixture.Home));
+            var loaded = await workspace.InitializeAsync(Displays);
+            var target = Path.Combine(fixture.Home, "新根");
+            if (stage == "配置提交前")
+            {
+                Require(loaded.Outcome == Outcome.RecoveryRequired && workspace.Snapshot.Root == fixture.Content, "未提交时停在原根");
+                Require((await workspace.OpenNotesAsync()).Succeeded && !(await workspace.SaveNoteAsync(id, "禁止覆盖")).Succeeded, "中断后可读旧便签但不可写");
+                var offline = target + "暂不可用";
+                Directory.Move(target, offline);
+                Require((await workspace.RecoverRootMigrationAsync()).Outcome == Outcome.RecoveryRequired && Directory.Exists(opened.ActualPath!),
+                    "目标不可用时保留原数据和日志");
+                Directory.Move(offline, target);
+                var restored = await workspace.RecoverRootMigrationAsync();
+                Require(restored.Succeeded && !Directory.EnumerateFileSystemEntries(target).Any(), restored.Message);
+            }
+            else
+            {
+                Require(loaded.Succeeded && workspace.Snapshot.Root == target && workspace.Snapshot.Notices.Any(line => line.Contains("旧便签副本")),
+                    "已提交时使用新根并提示旧副本残留");
+                Require((await workspace.OpenNotesAsync()).Succeeded && (await workspace.SaveNoteAsync(id, "新根保存成功")).Succeeded
+                    && File.ReadAllBytes(oldIndex).SequenceEqual(original), "新根独立可写且未改旧索引");
+            }
+            Require(workspace.Notes!.SelectedId == id && workspace.Snapshot.RootMigration == null, "保持原身份并清除未提交日志");
+        }
+    }
+
+    internal static async Task IsolatedDamage()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        var first = workspace.Notes!.SelectedId;
+        Require((await workspace.CreateNoteAsync()).Succeeded, "创建可独立隔离的条目");
+        var file = Path.Combine(opened.ActualPath!, "notes.json");
+        var document = JsonNode.Parse(File.ReadAllText(file))!;
+        document["Items"]![1]!["Body"] = new JsonObject { ["原损坏内容"] = 567 };
+        var damaged = document["Items"]![1]!.ToJsonString();
+        File.WriteAllText(file, document.ToJsonString());
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes is { Notice: not null } notes
+            && notes.Items.Single().Id == first, "身份可核对时隔离单条损坏记录");
+        Require((await workspace.SaveNoteAsync(first, "正常条目仍可保存")).Succeeded && File.ReadAllText(file).Contains(damaged), "保存正常内容仍保留损坏原件");
+        Require(!(await workspace.CleanNoteResourcesAsync([])).Succeeded, "停清理归属未确认的引用");
+        var target = Path.Combine(fixture.Home, "迁移隔离项");
+        var migrated = await workspace.MigrateRootAsync(target);
+        Require(migrated.Succeeded && migrated.Message.Contains("隔离")
+            && File.ReadAllText(Path.Combine(target, "便签数据", "notes.json")).Contains(damaged), migrated.Message);
+        Require((await workspace.CreateNoteAsync()).Succeeded, "原索引保留另一条正常便签");
+        var other = workspace.Notes!.SelectedId;
+        file = Path.Combine(target, "便签数据", "notes.json");
+        document = JsonNode.Parse(File.ReadAllText(file))!;
+        document["Items"]![0]!["Title"] = null;
+        File.WriteAllText(file, document.ToJsonString());
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.DamagedDefaultId == first
+            && !(await workspace.SaveNoteAsync(first, "禁止覆盖默认原件")).Succeeded
+            && (await workspace.SaveNoteAsync(other, "默认损坏时仍能编辑正常便签")).Succeeded, "默认条目损坏时仍保留唯一身份及其余条目");
+    }
+
+    internal static async Task FormatProtection()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        var path = opened.ActualPath!;
+        var first = workspace.Notes!.SelectedId;
+        Require((await workspace.SaveNoteAsync(first, "升级前完整索引")).Succeeded, "普通保存沿用旧格式");
+        Require(!Directory.EnumerateDirectories(path).Any(), "普通写入不产生升级副本");
+        var original = File.ReadAllBytes(Path.Combine(path, "notes.json"));
+        var image = await workspace.StageNoteImageAsync(Enumerable.Repeat((byte)87, 20_000).ToArray(), new(NoteImageFormat.Png, 2, 2, 1));
+        Require((await workspace.SaveNoteAsync(first, "升级后的正文", images: [new(0, image)])).Succeeded, "首次图片需要结构转换");
+        var backup = Directory.EnumerateDirectories(path).Single();
+        Require(File.ReadAllBytes(Path.Combine(backup, "notes.json")).SequenceEqual(original) && Directory.GetFiles(backup).Length == 2,
+            "保护副本包含原索引及原图数据");
+        var before = await workspace.ReadNoteCapacityAsync([]);
+        Require(before.Other >= 20_000 && (await workspace.CleanNoteResourcesAsync([])).Succeeded && Directory.Exists(backup), "同次运行不可退休保护副本");
+        var imageFile = Directory.EnumerateFiles(path).Single(file => file.EndsWith(image.Digest, StringComparison.Ordinal));
+        File.Delete(imageFile);
+        await RunChild(0, "--verify-note-format", fixture.Home);
+        Require(Directory.Exists(backup), "现用原图缺失时新进程仍保留完整保护副本");
+        File.Copy(Path.Combine(backup, Path.GetFileName(imageFile)), imageFile);
+        await RunChild(0, "--verify-note-format", fixture.Home);
+        Require(!Directory.Exists(backup) && (await workspace.ReadNoteCapacityAsync([])).Total < before.Total,
+            "新进程读写核对后真实容量下降");
+    }
+
+    private sealed class ObserveMigration(Action<RootMigrationProgress> action) : IProgress<RootMigrationProgress>
+    {
+        public void Report(RootMigrationProgress value) => action(value);
+    }
+
+    internal static async Task MigrationSourceChanged()
+    {
+        using var fixture = new Fixture();
+        var workspace = await OpenWorkspace(fixture);
+        var opened = await workspace.OpenNotesAsync();
+        var source = Path.Combine(opened.ActualPath!, "notes.json");
+        var target = Path.Combine(fixture.Home, "源变化目标");
+        var migrated = await workspace.MigrateRootAsync(target, new ObserveMigration(update =>
+        {
+            if (update.Completed != update.Total) return;
+            var index = JsonNode.Parse(File.ReadAllText(source))!;
+            index["Items"]![0]!["Body"] = "源文件已有外部修改";
+            File.WriteAllText(source, index.ToJsonString());
+        }));
+        Require(migrated.Outcome == Outcome.Failed && workspace.Snapshot.RootMigration == null
+            && workspace.Snapshot.Root == fixture.Content && migrated.Message.Contains("暂存保留"), migrated.Message);
+        workspace = await OpenWorkspace(fixture);
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items.Single().Body == "源文件已有外部修改",
+            "新根没有启用，重启读回外部修改后的来源");
+    }
+
+    internal static async Task<int> VerifyFormatChild(string home)
+    {
+        var workspace = new DesktopWorkspace(new JsonWorkspaceStore(Path.Combine(home, "状态")), new TestStartup());
+        Require((await workspace.InitializeAsync(Displays)).Succeeded, "新进程读取工作区");
+        Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.Items.Single().Body == "升级后的正文", "新进程读取升级版正文");
+        return 0;
+    }
+
+    private static async Task RunChild(int expectedExit, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath!).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(NotesChecks).Assembly.Location);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var child = Process.Start(start)!;
+        var output = child.StandardOutput.ReadToEndAsync();
+        var errors = child.StandardError.ReadToEndAsync();
+        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+        catch { child.Kill(true); await child.WaitForExitAsync(); throw; }
+        Require(child.ExitCode == expectedExit, $"隔离进程 {string.Join(' ', arguments)}：{child.ExitCode}。{await output}{await errors}");
+    }
 
     internal static async Task InitializeOnce()
     {

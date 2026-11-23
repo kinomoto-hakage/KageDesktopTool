@@ -19,7 +19,7 @@ namespace Kage.Desktop;
 internal static class NotesResourceChecks
 {
     internal static async Task VerifyAsync(DesktopCheckSession session, Runtime runtime, IDesktopWorkspace workspace,
-        string notesFile, Action<string> log, Action<string> capture)
+        string notesFile, Action<string> log, Action<string> capture, bool migrate = false)
     {
         var panel = runtime.NotesPanel!;
         // 只调整隔离夹具的层级。真实输入仍逐次核对窗口命中。
@@ -101,6 +101,7 @@ internal static class NotesResourceChecks
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Recycled.Count == 0 && !File.Exists(repairedFile)
             && HasFeedback(recycle, "永久删除"), "确认并等待永久删除及专属资源清理");
         recycle.Close();
+        if (migrate) await VerifyMigrationAsync();
         await ReceiveAsync("原图", $"{Convert.ToHexString(SHA256.HashData(original))};3;32x32");
         await ReceiveAsync("位图", "32x32;FF0000FF");
 
@@ -122,6 +123,42 @@ internal static class NotesResourceChecks
 
         DesktopInputTarget Target(Window window, FrameworkElement element) => DesktopInputTarget.For(null, window, element);
         Task Click(Window window, FrameworkElement element) => session.Input.ClickAsync(Target(window, element));
+
+        async Task VerifyMigrationAsync()
+        {
+            var current = panel.Body;
+            current.Text = string.Join("\r\n", Enumerable.Range(1, 48).Select(line => $"正文第 {line} 行"));
+            await session.Input.KeyAsync(Target(panel, current), 0x23, 0x11);
+            var previous = current.Text;
+            await session.Input.KeyAsync(Target(panel, current), 0x31);
+            var draft = current.Text;
+            var caret = current.CaretIndex;
+            var offset = current.VerticalOffset;
+            Require(draft != previous && offset > 0 && current.CanUndo, "迁移前记录真实编辑、光标、滚动和撤销历史");
+            panel.Topmost = false;
+            runtime.ShowSettings();
+            var settings = Application.Current.Windows.OfType<SettingsWindow>().Single();
+            await Click(settings, Children<ListBoxItem>(settings).Single(item => Equals(item.Content, "存储")));
+            settings.RootInput.Text = Path.Combine(session.DirectoryPath, "新的存储根");
+            await Click(settings, settings.MigrateButton);
+            await DesktopCheckSession.WaitAsync(() => settings.PendingMigration != null, "存储设置提交整体迁移");
+            var result = await settings.PendingMigration!;
+            Require(result?.Succeeded == true && workspace.Snapshot.Root == settings.RootInput.Text, result?.Message ?? "存储迁移未完成");
+            var newArea = await workspace.LocateNoteDataAsync();
+            Require(newArea.Succeeded && !Directory.Exists(area) && workspace.Notes!.SelectedId == first
+                && workspace.Notes.Items.Single().Body == draft, "新根已提交，旧便签副本清理，当前正文及身份一致");
+            area = newArea.ActualPath!;
+            settings.Close();
+            panel.Topmost = true;
+            panel.Activate();
+            Require(ReferenceEquals(panel.Body, current) && current.CaretIndex == caret && Math.Abs(current.VerticalOffset - offset) < 1,
+                "迁移保留原编辑器、光标及滚动");
+            await session.Input.KeyAsync(Target(panel, current), 0x5A, 0x11);
+            Require(current.Text == previous, "迁移后真实 Ctrl+Z 撤销");
+            await session.Input.KeyAsync(Target(panel, current), 0x59, 0x11);
+            Require(current.Text == draft, "迁移后真实 Ctrl+Y 重做");
+            log("通过：从存储设置提交整体迁移并验证同次编辑现场。");
+        }
 
         async Task<NotePicture> PictureAsync(bool allowFailed = false)
         {

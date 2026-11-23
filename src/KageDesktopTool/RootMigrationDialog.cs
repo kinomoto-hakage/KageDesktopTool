@@ -58,6 +58,12 @@ internal sealed class RootMigrationDialog : Window
         CancelButton.IsEnabled = false;
     }
 
+    internal void CloseBeforeStart()
+    {
+        finished = true;
+        Close();
+    }
+
     internal Task<OperationResult> StartAsync(IDesktopWorkspace workspace, string target)
         => Pending = ExecuteAsync(workspace, target);
     internal Task<OperationResult> StartRecoveryAsync(IDesktopWorkspace workspace)

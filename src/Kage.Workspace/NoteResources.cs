@@ -23,10 +23,15 @@ public sealed partial class DesktopWorkspace
     public Task<OperationResult> CleanNoteResourcesAsync(IReadOnlyList<NoteImage> sessionImages) => Run(() =>
     {
         var stored = ReadCurrentNoteIndex();
+        CheckNoteFormatWritable(stored);
+        if (stored.Isolated.Length != 0)
+            return new(Outcome.RecoveryRequired, "损坏便签的图片归属待核对，已暂停资源清理。");
         var entries = new DirectoryInfo(NotesPath).EnumerateFileSystemInfos().ToArray();
         var unknown = entries.FirstOrDefault(entry => !KnownNotesEntry(entry));
         if (unknown != null)
             return new(Outcome.RecoveryRequired, $"清理已暂停，存在归属或恢复用途待核对的内容：{unknown.Name}");
+        RetireNoteProtections(stored);
+        notes = notes! with { CleanupNotice = formatNotice };
         CompactDeletedNotes(stored);
         var protectedNames = ImageNames(notesDocument!.Items.Concat(notesDocument.Recycled ?? []));
         protectedNames.UnionWith(sessionImages.Select(NoteImageName));
@@ -41,6 +46,7 @@ public sealed partial class DesktopWorkspace
                 failures.Add(error.Message);
             }
         }
+        if (formatNotice != null) failures.Add(formatNotice);
         return failures.Count == 0 ? new(Outcome.Success, "无引用图片已清理。")
             : new(Outcome.Failed, $"有 {failures.Count} 个资源未清理，可重试。{failures[0]}");
     }, preserveLayout: true);
@@ -121,6 +127,7 @@ public sealed partial class DesktopWorkspace
 
     private bool KnownNotesEntry(FileSystemInfo entry)
     {
+        if ((entry.Attributes & FileAttributes.ReparsePoint) == 0 && IsFormatProtectionName(entry.Name)) return true;
         if ((entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
         if (entry.Name is "notes.json" or DeletionJournalName || TryGetImageDigest(entry.Name, out _)) return true;
         return IsNotesTemporaryFile(entry.FullName) || entry.Name.StartsWith(DeletionJournalName + ".tmp-", StringComparison.Ordinal)
@@ -180,7 +187,9 @@ internal static class NoteDiskFile
         return (identity, total);
     }
 
-    internal static void DeleteVerifiedImage(string path, string digest)
+    internal static void DeleteVerifiedImage(string path, string digest) => DeleteVerifiedFile(path, digest, image: true);
+
+    internal static void DeleteVerifiedFile(string path, string digest, bool image = false)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("资源清理需要 Windows 文件身份保护。");
         using (var handle = Open(path, ReadAccess | DeleteAccess, FileShare.None))
@@ -189,7 +198,7 @@ internal static class NoteDiskFile
             if (WindowsDirectoryTransfer.NamedStreams(path).Count > 0)
                 throw new IOException($"图片包含归属待核对的数据流，已保留：{Path.GetFileName(path)}");
             using var stream = new FileStream(handle, FileAccess.Read);
-            if (stream.Length is <= 0 or > NoteContentLimits.ImageBytes
+            if (image && stream.Length is <= 0 or > NoteContentLimits.ImageBytes
                 || Convert.ToHexString(SHA256.HashData(stream)) != digest)
                 throw new InvalidDataException($"资源校验失败，已保留：{Path.GetFileName(path)}");
             // 使用已校验的句柄标记删除，避免路径被替换后删到另一个文件。
@@ -208,7 +217,7 @@ internal static class NoteDiskFile
 
     private static SafeFileHandle Open(string path, uint access, FileShare share)
     {
-        var handle = CreateFile(path, access, share, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero);
+        var handle = CreateFile(WindowsPaths.NativePath(path), access, share, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = new Win32Exception();
         handle.Dispose();

@@ -106,7 +106,7 @@ internal sealed partial class NotesWindow
         SuspendPictures();
     }
 
-    private bool CanImport => !Importing && !closing && !leaving && !rejectingBody && composing.Count == 0;
+    private bool CanImport => !Importing && !closing && !leaving && !rejectingBody && composing.Count == 0 && !CurrentReadOnly;
 
     private void TrackBodyCommands(NoteBodyEditor box)
     {
