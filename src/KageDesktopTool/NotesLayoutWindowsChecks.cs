@@ -144,6 +144,13 @@ internal static class NotesLayoutWindowsChecks
         await Wait(() => workspace.Snapshot.NotesLayout!.Pinned && !layout.BookmarkButton.IsVisible, "固定后隐藏书签");
         require(Current().Bounds == placed.Bounds && new WindowInteropHelper(panel).Handle == handle, "固定保留当前召唤位置及 HWND");
         capture("02-固定后的便签.png");
+        await session.Input.ClickAsync(Target(panel.PinButton));
+        await Wait(() => !panel.IsVisible, "再次收纳以检查托盘找回");
+        await session.Input.HoverAsync(DesktopInputTarget.For(null, cover, cover));
+        await runtime.OpenNotesPanelAsync(activate: true);
+        await Task.Delay(800);
+        require(panel.IsVisible && panel.IsKeyboardFocusWithin && new WindowInteropHelper(panel).Handle == handle,
+            "从托盘共用入口找回，光标在面板外时仍可使用键盘");
 
         NotesPlacement Current() => workspace.Snapshot.NotesLayout!.Panel!;
         DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(null, panel, element);

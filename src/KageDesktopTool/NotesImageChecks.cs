@@ -103,7 +103,8 @@ internal static class NotesImageChecks
         body.ScrollToEnd();
         await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) != null), "重回视口恢复帧画面");
         Require(await panel.TryHideAsync() && animations.All(item => Preview(item) == null), "收回暂停动画");
-        panel.ShowPanel(activate: true);
+        await runtime.OpenNotesPanelAsync(activate: true);
+        await DesktopCheckSession.WaitAsync(() => panel.IsVisible && panel.IsKeyboardFocusWithin, "托盘共用入口召唤并保留键盘焦点");
         await DesktopCheckSession.WaitAsync(() => animations.All(item => Preview(item) != null), "重显继续动画");
         await DesktopCheckSession.WaitAsync(() => animations.All(item => Equals(item.Children.OfType<Button>().Single().Content, "播放")),
             "GIF 和 WebP 播完有次数限制的循环后停止");

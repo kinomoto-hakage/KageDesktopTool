@@ -24,6 +24,7 @@ internal sealed class NotesDesktopLayout : IDisposable
     private UIElement? capture;
     private WindowsDesktop.POINT lastPointer;
     private bool bookmarkDragged;
+    private bool keyboardOpened;
     private bool applying;
     private bool reflecting;
     private bool disposed;
@@ -53,7 +54,8 @@ internal sealed class NotesDesktopLayout : IDisposable
         BookmarkButton.ContextMenu = new ContextMenu { Items = { side } };
         bookmark.Closing += (_, e) => e.Cancel = !disposed;
         bookmark.Deactivated += (_, _) => Sync();
-        panel.Deactivated += (_, _) => Sync();
+        panel.Deactivated += (_, _) => { keyboardOpened = false; Sync(); };
+        panel.MouseEnter += (_, _) => keyboardOpened = false;
         panel.PinButton.Click += async (_, _) =>
         {
             if (Workspace.Snapshot.NotesLayout is { Pinned: true }) await RequestStowAsync();
@@ -127,6 +129,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         {
             panel.Activate();
             if (!panel.IsKeyboardFocusWithin) panel.PinButton.Focus();
+            keyboardOpened = !panel.IsMouseOver;
         }
     }
 
@@ -152,7 +155,11 @@ internal sealed class NotesDesktopLayout : IDisposable
                     WindowsDesktop.PositionNotes(handle, surface.Bounds, desktopLayer);
                 }
             }
-            else if (panel.MayHideForPlacement || applying) panel.HidePanel();
+            else if (panel.MayHideForPlacement || applying)
+            {
+                keyboardOpened = false;
+                panel.HidePanel();
+            }
             if (state.Bookmark is { } tab)
             {
                 var handle = new WindowInteropHelper(bookmark).EnsureHandle();
@@ -212,7 +219,8 @@ internal sealed class NotesDesktopLayout : IDisposable
         if (interaction is { } current && (current.Closed || (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) != 0))
             CancelGesture();
         if (!CanChange || Workspace.Snapshot.NotesLayout is not { Pinned: false, Panel: not null }
-            || panel.IsMouseOver || BookmarkButton.IsMouseOver || BookmarkButton.ContextMenu?.IsOpen == true || !panel.MayAutoStow)
+            || panel.IsMouseOver || BookmarkButton.IsMouseOver || BookmarkButton.ContextMenu?.IsOpen == true
+            || keyboardOpened && panel.IsKeyboardFocusWithin || !panel.MayAutoStow)
         {
             outsideSince = 0;
             return;
