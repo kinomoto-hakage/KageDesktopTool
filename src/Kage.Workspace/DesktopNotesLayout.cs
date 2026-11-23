@@ -5,7 +5,7 @@ public sealed partial class DesktopWorkspace
     private volatile bool notesLayoutEnabled;
     private NotesPlacement? summonedNotes;
     private volatile NotesLayoutInteraction? activeNotesLayout;
-    private NotesLayoutState? CurrentNotesLayout => !notesLayoutEnabled ? null
+    private NotesLayoutState? CurrentNotesLayout => !notesLayoutEnabled || state.NotesArea == null ? null
         : state.NotesLayout ?? (notesDocument == null ? null : InitialNotesLayout());
 
     public Task<OperationResult> EnableNotesLayoutAsync() => Run(() =>
@@ -187,12 +187,20 @@ public sealed partial class DesktopWorkspace
             }
             return new(true, layout.Side, null, null, NoNotesSpace().Message);
         }
-        var panel = summonedNotes;
-        if (panel != null && (!displays.Contains(panel.Display) || !NearestPlacement.Fits(panel.Bounds, panel.Display, occupied)))
-            summonedNotes = panel = null;
-        IReadOnlyList<DisplayBounds> bookmarkObstacles = panel == null ? occupied : [.. occupied, panel.Bounds];
         var savedDisplay = layout.Display?.Find(displays);
         var candidates = savedDisplay != null ? [savedDisplay] : OrderedNotesDisplays(layout);
+        var panel = summonedNotes;
+        if (panel != null && (!displays.Contains(panel.Display) || !NearestPlacement.Fits(panel.Bounds, panel.Display, occupied)))
+        {
+            // 先恢复书签，再在当前显示器或拔屏后的书签屏恢复仍持有编辑器的面板。
+            var returnedBookmark = candidates.Select(area => PlaceBookmark(layout, area, occupied)).FirstOrDefault(place => place != null);
+            var target = NotesDisplay.For(panel.Display).Find(displays) ?? returnedBookmark?.Display ?? PreferredNotesDisplay(layout);
+            var avoid = returnedBookmark == null ? occupied : [.. occupied, returnedBookmark.Bounds];
+            var bounds = target == null ? null : NearestPlacement.OnScreen(
+                NotesLayoutMetrics.Bounds(panel.Bounds.X, panel.Bounds.Y, panel.Width, panel.Height, target), target, avoid);
+            summonedNotes = panel = bounds == null ? null : panel with { Bounds = bounds, Display = target! };
+        }
+        IReadOnlyList<DisplayBounds> bookmarkObstacles = panel == null ? occupied : [.. occupied, panel.Bounds];
         var bookmark = candidates.Select(area => PlaceBookmark(layout, area, bookmarkObstacles)).FirstOrDefault(place => place != null);
         return new(false, layout.Side, panel, bookmark, bookmark == null ? "当前没有书签空位，可从托盘重试。" : null);
     }

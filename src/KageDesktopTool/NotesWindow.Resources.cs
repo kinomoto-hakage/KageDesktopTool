@@ -33,7 +33,7 @@ internal sealed partial class NotesWindow
             if (await TryLeaveAsync()) ShowRecycleBin();
             else RefocusFailedTitle();
         };
-        capacityButton.Click += (_, _) => ShowCapacity();
+        capacityButton.Click += (_, _) => { if (!leaving) ShowCapacity(); };
         capacityTimer.Tick += async (_, _) => await RefreshCapacityAsync();
         AutomationProperties.SetLiveSetting(capacityButton, AutomationLiveSetting.Polite);
     }

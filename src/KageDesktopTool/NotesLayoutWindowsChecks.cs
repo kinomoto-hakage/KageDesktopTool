@@ -22,7 +22,8 @@ internal static class NotesLayoutWindowsChecks
         var handle = new WindowInteropHelper(panel).Handle;
         var initial = Current();
         require(ReadBounds(handle) == initial.Bounds && initial.Bounds is { Width: 1080, Height: 750 }, "真实 HWND 为 720×500 DIP");
-        await session.Input.HoldPointerAsync(Target(panel.MoveSurface), async hold =>
+        var titleGap = DesktopInputTarget.For(null, panel, panel.TitleBar, () => new Point(10, 22));
+        await session.Input.HoldPointerAsync(titleGap, async hold =>
             await hold.MoveAsync(new Point(hold.Start.X - 42, hold.Start.Y - 24)));
         await Wait(() => Current().Bounds.X == initial.Bounds.X - 42 && Current().Bounds.Y == initial.Bounds.Y - 24,
             "标题栏空白拖动提交到物理坐标");
@@ -33,6 +34,8 @@ internal static class NotesLayoutWindowsChecks
         await session.Input.HoldPointerAsync(edgeTarget, async hold =>
         {
             await hold.MoveAsync(new Point(hold.Start.X - 150, hold.Start.Y));
+            await Wait(() => ReferenceEquals(Mouse.Captured, panel) && layout.InputBusy && ReadBounds(handle) != moved.Bounds,
+                "缩放预览实际改变 HWND，且由便签窗口持有捕获");
             Mouse.Capture(null);
             await Wait(() => !layout.InputBusy && ReadBounds(handle) == moved.Bounds, "真实捕获丢失后丢弃外框预览");
         });
@@ -50,8 +53,17 @@ internal static class NotesLayoutWindowsChecks
         var provider = UIElementAutomationPeer.CreatePeerForElement(divider)?.GetPattern(PatternInterface.RangeValue) as IRangeValueProvider;
         require(provider is { Value: 226, Minimum: 160, Maximum: 226 }
             && AutomationProperties.GetName(divider) == "便签列表宽度", "无障碍分隔线公开名称、值和边界");
-        await session.Input.KeyAsync(Target(divider), 0x25, 0x10);
-        await Wait(() => Current().ListWidth == 202, "Shift+左 调整 24 DIP");
+        var keys = new System.Collections.Generic.List<string>();
+        panel.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            keys.Add($"{e.Key}/{Keyboard.Modifiers}");
+        }), handledEventsToo: true);
+        await session.Input.HoldKeysAsync(Target(divider), [0xA0, 0x25], async () =>
+        {
+            await DesktopCheckSession.WaitAsync(() => Current().ListWidth != 226, "移动后的列表宽尚未提交");
+            require(Current().ListWidth == 202,
+                $"Shift+左 调整 24 DIP；收到 {string.Join("、", keys)}，列表宽 {Current().ListWidth}，状态 {panel.SaveStatus}");
+        });
         await session.Input.KeyAsync(Target(divider), 0x27);
         await Wait(() => Current().ListWidth == 206, "右 调整 4 DIP");
         await session.Input.KeyAsync(Target(divider), 0x23);
@@ -62,12 +74,25 @@ internal static class NotesLayoutWindowsChecks
         await session.Input.HoldPointerAsync(edgeTarget, async hold =>
             await hold.MoveAsync(new Point(hold.Start.X - 120, hold.Start.Y)));
         await Wait(() => ReadBounds(handle).Width == 705 && Current().Bounds.Width == 705, "真实 HWND 收至 470 DIP");
+        var bottom = DesktopInputTarget.For(null, panel, panel,
+            () => new Point(panel.ActualWidth * .76, panel.ActualHeight - 3));
+        await session.Input.HoldPointerAsync(bottom, async hold =>
+            await hold.MoveAsync(new Point(hold.Start.X, hold.Start.Y - 390)));
+        await Wait(() => ReadBounds(handle).Height == 480 && Current().Bounds.Height == 480, "真实最小外框为 470×320 DIP");
+        await session.Input.DoubleClickAsync(Target(panel.TitleDisplay), (int)WindowsDesktop.GetDoubleClickTime());
+        await Wait(() => panel.TitleEditor.IsVisible, "长标题可在原位置编辑");
+        var longTitle = string.Concat(Enumerable.Repeat("最小尺寸保留完整便签标题", 8));
+        panel.TitleEditor.Text = longTitle;
+        await session.Input.KeyAsync(Target(panel.TitleEditor), 0x0D);
+        await Wait(() => workspace.Notes!.Items[0].Title == longTitle && !panel.TitleEditor.IsVisible, "长标题完整入库");
         panel.Body.Text = string.Join("\r\n", Enumerable.Repeat("最小面板下正文独立换行和滚动。", 45));
+        await Wait(() => workspace.Notes!.Items[0].Body.Contains("独立换行和滚动", StringComparison.Ordinal), "长文在最小面板保存");
         capture("01-最小外框.png");
 
         // 真正锁住索引，检验收纳在保存失败时仍保留编辑现场。
         using (File.Open(notesFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
+            panel.Body.Text += "收纳前尚未落盘的稿件";
             await session.Input.ClickAsync(Target(panel.PinButton));
             await Wait(() => panel.SaveStatus.StartsWith("保存失败", StringComparison.Ordinal), "收纳前写盘被真实占用拦截");
             require(panel.IsVisible && !string.IsNullOrEmpty(panel.Body.Text) && workspace.Snapshot.NotesLayout!.Pinned,
@@ -99,10 +124,21 @@ internal static class NotesLayoutWindowsChecks
             { X = summoned.Bounds.X + 60, Y = summoned.Bounds.Y + 60 }) == coverHandle, "前景普通窗口覆盖便签面板");
         await session.Input.HoverAsync(DesktopInputTarget.For(null, cover, cover));
         await Wait(() => !panel.IsVisible, "离开时自动收回");
+        var initialBookmark = ReadBounds(tabHandle);
+        await session.Input.HoldPointerAsync(target, async hold =>
+            await hold.MoveAsync(new Point(hold.Start.X, hold.Start.Y + 30)));
+        await Wait(() => ReadBounds(tabHandle).Y == initialBookmark.Y + 30, "真实拖动书签沿屏幕侧边移动");
+        require(ReadBounds(tabHandle).X == initialBookmark.X, "书签拖动保持所在侧");
         await session.Input.ClickAsync(target);
         await Wait(() => panel.IsVisible, "书签点击立即召唤同一 HWND");
         await session.Input.ClickAsync(Target(panel.Body));
         require(panel.Body.IsKeyboardFocusWithin, "点击正文后可编辑");
+        var display = Current().Display;
+        WindowsDesktop.PositionNotes(coverHandle, new(display.X + (display.Width - 250) / 2,
+            display.Y + display.Height - 145, 250, 140), desktopLayer: false);
+        await session.Input.HoverAsync(DesktopInputTarget.For(null, cover, cover));
+        await Task.Delay(800);
+        require(panel.IsVisible && panel.Body.IsKeyboardFocusWithin, "离开鼠标但正文仍在编辑时保持展开");
         var placed = Current();
         await session.Input.ClickAsync(Target(panel.PinButton));
         await Wait(() => workspace.Snapshot.NotesLayout!.Pinned && !layout.BookmarkButton.IsVisible, "固定后隐藏书签");

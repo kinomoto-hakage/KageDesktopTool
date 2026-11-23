@@ -12,6 +12,16 @@ internal static class NotesManualChecks
 {
     private const string Caption = "Kage 便签人工检查";
 
+    internal static bool InsideFixture(string fixture, string path)
+    {
+        try
+        {
+            var prefix = Path.GetFullPath(fixture) + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
+
     internal static int Run()
     {
         var package = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)).ToUpperInvariant();
@@ -53,8 +63,7 @@ internal static class NotesManualChecks
                     store.Save(new WorkspaceState { Root = content, NotificationsEnabled = false });
                 }
                 var state = store.Read().State;
-                var prefix = Path.GetFullPath(fixture) + Path.DirectorySeparatorChar;
-                bool Inside(string path) => Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                bool Inside(string path) => InsideFixture(fixture, path);
                 if (!Inside(state.Root) || state.Folders.Any(folder => folder.ContentRoot is { } root && !Inside(root))
                     || state.RetainedFolders.Any(folder => !Inside(folder.ContentPath) || !Inside(folder.ShortcutPath))
                     || state.PendingRootMigration is { } pending && (!Inside(pending.OldRoot) || !Inside(pending.NewRoot)
@@ -66,7 +75,7 @@ internal static class NotesManualChecks
                 var workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(shell));
                 var initialized = await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
                 if (!initialized.Succeeded && workspace.Snapshot.RootMigration == null) throw new IOException(initialized.Message);
-                runtime = new Runtime(workspace, stateDirectory, enableNotes: true);
+                runtime = new Runtime(workspace, stateDirectory, enableNotes: true, isolatedStorageRoot: fixture);
                 runtime.Tray.Text = Caption;
             }
             catch (Exception error)

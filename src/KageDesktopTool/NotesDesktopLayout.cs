@@ -47,6 +47,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         BookmarkButton.Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xE4, 0xBF));
         AutomationProperties.SetName(BookmarkButton, "打开桌面便签书签");
         AutomationProperties.SetHelpText(BookmarkButton, "Enter 打开便签，上下方向键移动书签，Shift 加方向键移动较远。");
+        InputMethod.SetIsInputMethodEnabled(BookmarkButton, false);
         var side = new MenuItem { Header = "切换收纳侧" };
         side.Click += async (_, _) => await ChangeAsync(Workspace.SwitchNotesSideAsync);
         BookmarkButton.ContextMenu = new ContextMenu { Items = { side } };
@@ -77,15 +78,17 @@ internal sealed class NotesDesktopLayout : IDisposable
             };
             if (cursor != null && !e.Handled) { e.Cursor = cursor; e.Handled = true; }
         };
-        panel.MoveSurface.Cursor = Cursors.SizeAll;
-        panel.MoveSurface.PreviewMouseLeftButtonDown += (_, e) =>
-            e.Handled = BeginPointer(panel, NotesLayoutGesture.Move);
+        panel.TitleBar.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (!panel.PinButton.IsMouseOver && !panel.SideButton.IsMouseOver)
+                e.Handled = BeginPointer(panel, NotesLayoutGesture.Move);
+        };
         panel.ListDivider.PreviewMouseLeftButtonDown += (_, e) =>
         {
             panel.ListDivider.Focus();
             e.Handled = BeginPointer(panel, NotesLayoutGesture.Divider);
         };
-        panel.ListDivider.PreviewKeyDown += DividerKeyDown;
+        panel.ListDivider.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(DividerKeyDown), handledEventsToo: true);
         panel.ListDivider.ValueChanged += async (_, e) =>
         {
             if (!reflecting && interaction == null) await SetListWidthAsync(e.NewValue);
@@ -133,7 +136,8 @@ internal sealed class NotesDesktopLayout : IDisposable
 
     internal void Sync()
     {
-        if (disposed || reflecting || interaction != null || Workspace.Snapshot.NotesLayout is not { } state) return;
+        if (disposed || reflecting || interaction != null || runtime.NotesPlacementPending
+            || Workspace.Snapshot.NotesLayout is not { } state) return;
         reflecting = true;
         try
         {
@@ -148,7 +152,7 @@ internal sealed class NotesDesktopLayout : IDisposable
                     WindowsDesktop.PositionNotes(handle, surface.Bounds, desktopLayer);
                 }
             }
-            else if (!panel.ProtectPresentation || applying) panel.HidePanel();
+            else if (panel.MayHideForPlacement || applying) panel.HidePanel();
             if (state.Bookmark is { } tab)
             {
                 var handle = new WindowInteropHelper(bookmark).EnsureHandle();
@@ -175,8 +179,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         Sync();
     }
 
-    private bool CanChange => !disposed && !InputBusy && !runtime.Exiting && !runtime.Moving && !runtime.Interacting
-        && !runtime.ChangingFolder && !runtime.ContentInputActive && !panel.ProtectPresentation;
+    private bool CanChange => !disposed && !InputBusy && !runtime.NotesInputBlocked && !panel.ProtectPresentation;
 
     private async Task<bool> ChangeAsync(Func<Task<OperationResult>> action, bool save = false, bool report = true)
     {
@@ -220,7 +223,7 @@ internal sealed class NotesDesktopLayout : IDisposable
 
     private bool BeginPointer(UIElement owner, NotesLayoutGesture gesture, ResizeEdges edges = ResizeEdges.None)
     {
-        if (!CanChange || !WindowsDesktop.GetCursorPos(out lastPointer)) return false;
+        if (!CanChange || runtime.NotesPlacementPending || !WindowsDesktop.GetCursorPos(out lastPointer)) return false;
         interaction = Workspace.BeginNotesLayout(gesture, edges);
         if (interaction == null) return false;
         bookmarkDragged = false;

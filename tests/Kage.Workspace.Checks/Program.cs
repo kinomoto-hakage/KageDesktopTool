@@ -43,6 +43,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("便签分隔线与外框独立，保存失败回退", NotesLayoutChecks.DividerAndRollback),
     ("书签、便签面板和隐藏 Folder 共同占位，召唤与重启", NotesLayoutChecks.SharedOccupancyAndRestart),
     ("便签八向固定物理对边，显示变化取消预览", NotesLayoutChecks.ResizeDirectionsAndDisplayChange),
+    ("新建 Folder 使用便签面板以外的剩余空间", NotesLayoutChecks.CreateFolderBesideNotes),
     ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
     ("便签整体迁移保留原图、删除决定和个人同名文件", NotesChecks.MigrateArea),
     ("较新工作区格式拒绝旧状态覆盖", NotesChecks.NewerWorkspaceFormat),

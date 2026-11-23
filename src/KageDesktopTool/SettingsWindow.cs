@@ -113,7 +113,7 @@ internal sealed class SettingsWindow : Window
         });
         AddButton(rootActions, "离线时另选新建目录", async () =>
         {
-            await Apply(() => runtime.Workspace.SelectRootAsync(root.Text));
+            await Apply(() => runtime.SelectRootAsync(root.Text));
             rootEdited = false;
             Refresh();
         });

@@ -1,7 +1,9 @@
 using System;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Kage.Workspace;
@@ -26,7 +28,8 @@ internal sealed partial class NotesWindow
     private const double BodyLineHeight = 28;
     private readonly ColumnDefinition listColumn = new() { Width = new GridLength(226) };
     internal Border MoveSurface { get; } = new() { Background = Brushes.Transparent };
-    internal Slider ListDivider { get; } = new() { SmallChange = 4, LargeChange = 24, Focusable = true };
+    internal Border TitleBar { get; } = new();
+    internal NotesDivider ListDivider { get; } = new() { SmallChange = 4, LargeChange = 24, Focusable = true };
     internal Button PinButton { get; } = new() { Margin = new Thickness(0, 7, 6, 7), Padding = new Thickness(9, 0, 9, 0) };
     internal Button SideButton { get; } = new() { Margin = new Thickness(0, 7, 8, 7), Padding = new Thickness(9, 0, 9, 0) };
     private readonly DockPanel headingBar = new();
@@ -45,12 +48,13 @@ internal sealed partial class NotesWindow
         AutomationProperties.SetName(SideButton, "切换便签收纳侧");
         AutomationProperties.SetName(ListDivider, "便签列表宽度");
         AutomationProperties.SetHelpText(ListDivider, "左右方向键调整 4 DIP，Shift 加方向键调整 24 DIP，Home 和 End 到边界。");
+        InputMethod.SetIsInputMethodEnabled(ListDivider, false);
         ListDivider.Cursor = Cursors.SizeWE;
         var track = new FrameworkElementFactory(typeof(Border), "DividerTrack");
         track.SetValue(Border.BackgroundProperty, BodyPaper);
         track.SetValue(Border.BorderBrushProperty, Rule);
         track.SetValue(Border.BorderThicknessProperty, new Thickness(1, 0, 0, 0));
-        var template = new ControlTemplate(typeof(Slider)) { VisualTree = track };
+        var template = new ControlTemplate(typeof(NotesDivider)) { VisualTree = track };
         foreach (var property in new[] { IsMouseOverProperty, IsKeyboardFocusedProperty })
         {
             var feedback = new Trigger { Property = property, Value = true };
@@ -64,6 +68,8 @@ internal sealed partial class NotesWindow
         PinButton.TabIndex = 9;
         SideButton.TabIndex = 10;
         ListDivider.TabIndex = 11;
+        TitleBar.Cursor = Cursors.SizeAll;
+        PinButton.Cursor = SideButton.Cursor = Cursors.Arrow;
     }
 
     internal void ShowLayoutState(NotesLayoutSnapshot state, NotesPlacement? preview = null)
@@ -106,15 +112,14 @@ internal sealed partial class NotesWindow
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(NotesLayoutMetrics.DividerWidth) });
         layout.ColumnDefinitions.Add(new ColumnDefinition());
         MoveSurface.Child = new TextBlock { Text = "便签", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        MoveSurface.Padding = new Thickness(15, 0, 0, 0);
         headingBar.Children.Add(MoveSurface);
-        var bar = new Border
-        {
-            Background = HeaderPaper, BorderBrush = Outline, BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(15, 0, 0, 0),
-            Child = headingBar
-        };
-        Grid.SetColumnSpan(bar, 3);
-        layout.Children.Add(bar);
+        TitleBar.Background = HeaderPaper;
+        TitleBar.BorderBrush = Outline;
+        TitleBar.BorderThickness = new Thickness(0, 0, 0, 1);
+        TitleBar.Child = headingBar;
+        Grid.SetColumnSpan(TitleBar, 3);
+        layout.Children.Add(TitleBar);
 
         var indexPane = new DockPanel { Background = IndexPaper };
         var indexBar = new DockPanel { Margin = new Thickness(12, 6, 10, 5), LastChildFill = false };
@@ -301,6 +306,17 @@ internal sealed partial class NotesWindow
             var nextBreak = firstBreak < 0 ? -1 : body.IndexOf('\n', firstBreak + 1);
             summary.Text = nextBreak < 0 ? body : body[..nextBreak].TrimEnd('\r');
             AutomationProperties.SetName(this, title);
+        }
+    }
+
+    internal sealed class NotesDivider : RangeBase
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new DividerPeer(this);
+
+        private sealed class DividerPeer(NotesDivider owner) : RangeBaseAutomationPeer(owner)
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+            protected override string GetClassNameCore() => nameof(NotesDivider);
         }
     }
 }

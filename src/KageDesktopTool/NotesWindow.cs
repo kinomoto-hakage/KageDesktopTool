@@ -35,6 +35,7 @@ internal sealed partial class NotesWindow : Window
     private bool presenting;
     private bool leaving;
     private bool readingDuringMigration;
+    private bool restoringPlacement;
     private bool closing;
     private bool committingTitle;
     private int modalDepth;
@@ -67,6 +68,7 @@ internal sealed partial class NotesWindow : Window
     internal NotesDesktopLayout? DesktopLayout { get; set; }
     internal bool ProtectPresentation => leaving || closing || composing.Count != 0 || Importing || rejectingBody
         || modalDepth != 0 || openMenus.Count != 0 || draggingOver;
+    internal bool MayHideForPlacement => !ProtectPresentation || restoringPlacement;
     internal bool MayAutoStow => !ProtectPresentation && !Renaming && !Body.IsKeyboardFocusWithin
         && bodyError == null && titleError == null && navigationError == null && Mouse.Captured == null;
 
@@ -79,6 +81,7 @@ internal sealed partial class NotesWindow : Window
         AddHandler(DragDrop.DragOverEvent, new DragEventHandler((_, _) => draggingOver = true), handledEventsToo: true);
         AddHandler(DragDrop.DragLeaveEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
         AddHandler(DragDrop.DropEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
+        ContextMenuOpening += (_, e) => { if (leaving) e.Handled = true; };
         cleanupError = workspace.Notes?.CleanupNotice;
         ConfigureNoteResources();
         AddNote.Click += async (_, _) => await NavigateAsync(workspace.CreateNoteAsync, focusBody: true);
@@ -218,6 +221,22 @@ internal sealed partial class NotesWindow : Window
     internal Task<bool> BeforeLayoutChangeAsync(Func<Task<bool>> change)
         => ProtectPresentation ? Task.FromResult(false) : FinishAsync(change);
 
+    internal async Task RefreshPlacementAsync(Func<Task> refresh)
+    {
+        if (ProtectPresentation) return;
+        restoringPlacement = true;
+        try
+        {
+            // 显示器变化只移动外框。无效标题或写盘失败都不阻止窗口找回，草稿留在原编辑器。
+            await FinishAsync(async () => { await refresh(); return true; }, save: false);
+        }
+        finally
+        {
+            restoringPlacement = false;
+            if (!closing && BodyChanged && composing.Count == 0) saveTimer.Start();
+        }
+    }
+
     internal void ShowLayoutFeedback(string? message)
     {
         layoutError = message;
@@ -265,7 +284,7 @@ internal sealed partial class NotesWindow : Window
         return Task.CompletedTask;
     }
 
-    private async Task<bool> FinishAsync(Func<Task<bool>>? next = null)
+    private async Task<bool> FinishAsync(Func<Task<bool>>? next = null, bool save = true)
     {
         if (leaving || closing || composing.Count != 0 || Importing || rejectingBody) return false;
         leaving = true;
@@ -275,7 +294,7 @@ internal sealed partial class NotesWindow : Window
         await edits.WaitAsync();
         try
         {
-            if (closing || !await SaveAsync(includeTitle: true)) return false;
+            if (closing || save && !await SaveAsync(includeTitle: true)) return false;
             return next == null || await next();
         }
         finally

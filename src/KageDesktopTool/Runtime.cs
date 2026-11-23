@@ -71,6 +71,9 @@ internal sealed partial class Runtime : IDisposable
     internal string? LayoutInputBlockReason => Interacting || NotesLayout?.InputBusy == true ? "布局交互进行中" : Exiting ? "正在退出"
         : Moving ? "文件操作进行中" : ChangingFolder ? "Folder 操作进行中" : appearance != null ? "样式草稿仍打开"
         : refreshing ? "目录与显示刷新进行中" : displayRefreshPending ? "显示刷新待处理" : null;
+    internal bool NotesPlacementPending => displayRefreshPending;
+    internal bool NotesInputBlocked => Exiting || Moving || Interacting || ChangingFolder || ContentInputActive
+        || ApplyingFolderVisibility || refreshing;
     internal bool ContentInputActive => Headers.Values.Any(header => header.Contents.InputActive);
     internal bool DraggingFiles { get; set; }
     internal bool Moving => moveDialog != null || DraggingFiles || Migrating;
@@ -85,10 +88,13 @@ internal sealed partial class Runtime : IDisposable
     internal MoveDialog? ActiveMove => moveDialog;
     internal BatchMoveResult? LastMoveResult { get; private set; }
 
+    private readonly string? isolatedStorageRoot;
+
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
-        Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false)
+        Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false, string? isolatedStorageRoot = null)
     {
         Current = this;
+        this.isolatedStorageRoot = isolatedStorageRoot;
         frostedThemeRecovery.Tick += (_, _) =>
         {
             frostedThemeRecovery.Stop();
@@ -230,7 +236,11 @@ internal sealed partial class Runtime : IDisposable
         var differentDisplays = !displayEnvironment.SequenceEqual(displays);
         if (differentDisplays) selectionInput?.ResetDesktopGesture();
         var changed = displayRefreshPending || differentDisplays;
-        if (changed) NotesLayout?.CancelGesture();
+        if (changed)
+        {
+            displayRefreshPending = true;
+            NotesLayout?.CancelGesture();
+        }
         if (NotesLayout?.InputBusy == true || NotesPanel?.ProtectPresentation == true) return null;
         if (Interacting)
         {
@@ -238,11 +248,19 @@ internal sealed partial class Runtime : IDisposable
         }
         refreshing = true;
         var hidden = Workspace.Snapshot.Folders.Count(f => !f.Visible);
+        OperationResult? result = null;
         try
         {
-            if (changed && NotesPanel is { IsVisible: true } notes && !await notes.TryLeaveAsync()) return null;
+            if (changed && NotesPanel is { } notes) await notes.RefreshPlacementAsync(Refresh);
+            else await Refresh();
+            return result;
+        }
+        finally { refreshing = false; }
+
+        async Task Refresh()
+        {
             if (changed) NativeViewMetrics.Invalidate();
-            var result = await Workspace.RefreshAsync(displays);
+            result = await Workspace.RefreshAsync(displays);
             displayEnvironment = displays;
             displayRefreshPending = false;
             if (Interacting)
@@ -251,9 +269,7 @@ internal sealed partial class Runtime : IDisposable
             if (report || !result.Succeeded) Complete("刷新展示", result);
             else if (Workspace.Snapshot.Folders.Count(f => !f.Visible) > hidden)
                 ReportStatus("当前显示区域容纳不下部分 Folder，内容和记录保留；可在设置打开内容文件夹，释放空间后刷新展示。");
-            return result;
         }
-        finally { refreshing = false; }
     }
 
     internal void ReportStatus(string message)
@@ -621,7 +637,21 @@ internal sealed partial class Runtime : IDisposable
     }
 
     internal async Task<OperationResult?> MigrateRootAsync(string target)
-        => await RunRootMigrationAsync(target);
+    {
+        if (StorageTargetAllowed(target)) return await RunRootMigrationAsync(target);
+        var result = IsolatedStorageViolation();
+        Complete("迁移根目录", result);
+        return result;
+    }
+
+    internal Task<OperationResult> SelectRootAsync(string target) => StorageTargetAllowed(target)
+        ? Workspace.SelectRootAsync(target) : Task.FromResult(IsolatedStorageViolation());
+
+    private bool StorageTargetAllowed(string target) => isolatedStorageRoot == null
+        || NotesManualChecks.InsideFixture(isolatedStorageRoot, target);
+
+    private OperationResult IsolatedStorageViolation()
+        => new(Outcome.Failed, $"请在人工检查目录内选择存储位置：{isolatedStorageRoot}");
 
     internal async Task<OperationResult?> RecoverRootMigrationAsync()
         => await RunRootMigrationAsync(null);

@@ -342,7 +342,13 @@ internal sealed class WindowsDesktopInputAdapter : IDesktopInputAdapter
         var input = new NativeInput { Type = code.Pointer ? 0u : 1u };
         if (code.Pointer) input.Data.Mouse.Flags = code == DesktopInputCode.RightButton
             ? down ? 8u : 16u : down ? 2u : 4u;
-        else { input.Data.Keyboard.VirtualKey = (ushort)code.VirtualKey; input.Data.Keyboard.Flags = down ? 0u : 2u; }
+        else
+        {
+            input.Data.Keyboard.VirtualKey = (ushort)code.VirtualKey;
+            // 导航键使用独立键区的扩展扫描方式，避免 Windows 按数字小键盘规则临时释放 Shift。
+            var extended = code.VirtualKey is >= 0x21 and <= 0x28 or 0x2D or 0x2E;
+            input.Data.Keyboard.Flags = (extended ? 1u : 0u) | (down ? 0u : 2u);
+        }
         if (SendInput(1, [input], Marshal.SizeOf<NativeInput>()) != 1) throw new IOException($"Windows 未确认输入发送：{code}；按下={down}；错误={Marshal.GetLastWin32Error()}。");
     }
     public Task PauseAsync(int milliseconds) => Task.Delay(milliseconds);

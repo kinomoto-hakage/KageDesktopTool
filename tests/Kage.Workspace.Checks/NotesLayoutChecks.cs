@@ -117,10 +117,34 @@ internal static class NotesLayoutChecks
         Check(workspace.Snapshot.NotesLayout is { Pinned: true, Panel: null }, "环境无位仍保留固定选择");
         await workspace.RefreshAsync(areas);
         Check(workspace.Snapshot.NotesLayout.Panel is { Bounds.Width: 1080, Bounds.Height: 750, ListWidth: 226 }, "空间恢复后会原尺寸重试");
+        Check((await workspace.SetNotesPinnedAsync(false)).Succeeded && (await workspace.ShowNotesAsync()).Succeeded, "同屏召唤后保持临时展开");
+        var replacement = new DisplayArea(0, -200, 1850, 1200, 1.5) { DeviceName = "更换的隔离屏" };
+        await workspace.RefreshAsync([replacement]);
+        Check(workspace.Snapshot.NotesLayout is { Pinned: false, Panel: { } panel, Bookmark: { } tab }
+            && panel.Display == replacement && tab.Display == replacement && panel.Bounds.Width == 1080,
+            "拔屏恢复在可用屏安置仍展开的编辑器和书签，保持尺寸");
     }
 
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    internal static async Task CreateFolderBesideNotes()
+    {
+        using var fixture = new Fixture();
+        Directory.CreateDirectory(fixture.Content);
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content });
+        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        await workspace.InitializeAsync([new(0, 0, 1200, 800)], enableNotesLayout: true);
+        await workspace.OpenNotesAsync();
+        await workspace.EnableNotesLayoutAsync();
+        var original = workspace.Snapshot.NotesLayout!.Panel!;
+        var drag = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        drag.Update(-original.Bounds.X, -original.Bounds.Y, 0, 0);
+        Check((await workspace.CommitNotesLayoutAsync(drag)).Succeeded, "便签移动至左上角");
+        Check((await workspace.CreateFolderAsync("新建占位")).Succeeded, "在剩余空间创建 Folder");
+        Check(workspace.Snapshot.NotesLayout.Panel is { Bounds.X: 0, Bounds.Y: 0 }
+            && workspace.Snapshot.Folders.Single().Folder is { Y: 500, X: 0 }, "新建 Folder 在剩余空间紧贴，不挪动便签");
     }
 }

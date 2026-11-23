@@ -211,7 +211,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 if (!Taken()) break;
             }
         }
-        var folder = new FolderRecord(Guid.NewGuid(), name);
+        // 新建项尚未占位，先保留已经固定的面板、书签与现有 Folder。
+        var folder = new FolderRecord(Guid.NewGuid(), name, LayoutHidden: snapshot.NotesLayout != null);
         var intent = state with { PendingCreate = folder };
         store.Save(intent);
         state = intent;
