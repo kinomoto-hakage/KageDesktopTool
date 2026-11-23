@@ -14,7 +14,7 @@ namespace Kage.Desktop;
 
 internal static class NotesEditorChecks
 {
-    private const string FixturePrefix = "Kage-notes-editor-";
+    private static readonly string[] RestartFixturePrefixes = ["Kage-notes-editor-", "Kage-notes-images-"];
     private const string RestartEvidence = "重启检查.txt";
 
     internal static int Run(string scenario = "notes-editor")
@@ -349,8 +349,9 @@ internal static class NotesEditorChecks
         if (!Path.IsPathFullyQualified(fixture)) return 2;
         fixture = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fixture));
         var name = Path.GetFileName(fixture);
+        var prefix = RestartFixturePrefixes.FirstOrDefault(value => name.StartsWith(value, StringComparison.Ordinal));
         if (!string.Equals(Path.GetDirectoryName(fixture), Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)
-            || !name.StartsWith(FixturePrefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[FixturePrefix.Length..], "N", out _)
+            || prefix == null || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
             || !Directory.Exists(fixture) || (File.GetAttributes(fixture) & FileAttributes.ReparsePoint) != 0)
             return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -361,10 +362,18 @@ internal static class NotesEditorChecks
             {
                 var store = Store(fixture);
                 var workspace = new DesktopWorkspace(store, new NoStartup());
-                if (store.Read().State.NotesArea is not { Phase: NotesAreaPhase.Ready }
-                    || !(await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded)
+                var state = store.Read().State;
+                if (state.NotesArea is not { Phase: NotesAreaPhase.Ready }
+                    || !(await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true)).Succeeded)
                     throw new IOException("重启夹具没有原先已提交的便签区。");
                 using var runtime = new Runtime(workspace, enableNotes: true);
+                if (state.NotesLayout?.Pinned == false)
+                {
+                    await DesktopCheckSession.WaitAsync(() => runtime.NotesLayout != null && !runtime.NotesInputBlocked,
+                        "等待重启书签布局稳定");
+                    if (runtime.NotesPanel!.IsVisible) throw new IOException("重启恢复了已收纳便签的临时展开。");
+                    await runtime.OpenNotesPanelAsync(activate: true);
+                }
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "等待重启便签区");
                 var panel = runtime.NotesPanel!;
                 if (panel.Body.CaretIndex != 0 || panel.Body.VerticalOffset != 0 || panel.Body.CanUndo || panel.Body.CanRedo || panel.Body.Text.Length == 0)

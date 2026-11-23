@@ -113,7 +113,7 @@ internal static class NotesResourceChecks
         divider.SetListWidth(NotesLayoutMetrics.ListMinimum);
         Require((await workspace.CommitNotesLayoutAsync(divider)).Succeeded, "收窄隔离便签列表");
         var resize = workspace.BeginNotesLayout(NotesLayoutGesture.Resize, ResizeEdges.Right | ResizeEdges.Bottom)!;
-        resize.Update(-resize.Original.Bounds.Width, -resize.Original.Bounds.Height);
+        resize.Update(-resize.Preview.Bounds.Width, -resize.Preview.Bounds.Height);
         Require((await workspace.CommitNotesLayoutAsync(resize)).Succeeded, "隔离便签调整至完整最小尺寸");
         runtime.NotesLayout.Sync();
         await DesktopCheckSession.WaitAsync(() => Children<Button>(panel).Any(button => button.Content is string label
