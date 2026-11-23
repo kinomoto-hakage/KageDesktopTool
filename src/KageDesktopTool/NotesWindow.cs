@@ -78,9 +78,9 @@ internal sealed partial class NotesWindow : Window
         ConfigureWindow();
         ConfigureControls();
         ConfigureImageImport();
-        AddHandler(DragDrop.DragOverEvent, new DragEventHandler((_, _) => draggingOver = true), handledEventsToo: true);
-        AddHandler(DragDrop.DragLeaveEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
+        AddHandler(DragDrop.PreviewDragOverEvent, new DragEventHandler((_, _) => draggingOver = true), handledEventsToo: true);
+        AddHandler(DragDrop.PreviewDragLeaveEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
+        AddHandler(DragDrop.PreviewDropEvent, new DragEventHandler((_, _) => draggingOver = false), handledEventsToo: true);
         ContextMenuOpening += (_, e) => { if (leaving) e.Handled = true; };
         cleanupError = workspace.Notes?.CleanupNotice;
         ConfigureNoteResources();

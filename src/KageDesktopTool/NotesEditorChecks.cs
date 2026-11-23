@@ -47,7 +47,7 @@ internal static class NotesEditorChecks
                 var displays = WindowsDesktop.Displays();
                 Log($"{Environment.OSVersion}；会话 {Process.GetCurrentProcess().SessionId}；显示器 {string.Join("；", displays.Select(area => area.ToString()))}");
                 Log($"检查入口光标={checkpoint.X},{checkpoint.Y}；隔离目录={session.DirectoryPath}");
-                if (scenario == "notes-layout") session.ShowDesktop();
+                if (scenario is "notes-layout" or "notes-images") session.ShowDesktop();
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "加载隔离工作区");
                 runtime = new Runtime(workspace, enableNotes: true);
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "等待生产入口首次展示便签区");

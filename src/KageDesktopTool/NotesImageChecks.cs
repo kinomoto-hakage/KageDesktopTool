@@ -330,7 +330,11 @@ internal static class NotesImageChecks
         using var owner = new DropFixture(panel, source);
         var reachedOle = false;
         var completed = false;
+        var acceptedCopy = false;
         var effect = DragDropEffects.None;
+        var body = panel.Body;
+        DragEventHandler over = (_, args) => acceptedCopy = args.Effects == DragDropEffects.Copy;
+        body.AddHandler(DragDrop.PreviewDragOverEvent, over, handledEventsToo: true);
         source.PreviewMouseMove += (_, args) =>
         {
             if (args.LeftButton != MouseButtonState.Pressed || reachedOle) return;
@@ -340,13 +344,23 @@ internal static class NotesImageChecks
             effect = DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
             completed = true;
         };
-        await session.Input.HoldPointerAsync(DesktopInputTarget.For(null, owner.Window, source), async hold =>
+        try
         {
-            await hold.MoveAsync(new Point(hold.Start.X + 18, hold.Start.Y + 8));
-            await DesktopCheckSession.WaitAsync(() => reachedOle, "按住真实鼠标进入 OLE 拖放");
-            await hold.MoveAsync(panel.Body.PointToScreen(new Point(60, 30)));
-        });
-        await DesktopCheckSession.WaitAsync(() => completed && effect == DragDropEffects.Copy, "OLE 目标以复制完成放置");
+            await session.Input.HoldPointerAsync(DesktopInputTarget.For(null, owner.Window, source), async hold =>
+            {
+                await hold.MoveAsync(new Point(hold.Start.X + 18, hold.Start.Y + 8));
+                await DesktopCheckSession.WaitAsync(() => reachedOle, "按住真实鼠标进入 OLE 拖放");
+                var destination = body.PointToScreen(new Point(60, 30));
+                var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)destination.X, Y = (int)destination.Y });
+                var target = new WindowInteropHelper(panel).Handle;
+                if (!panel.IsVisible || GetAncestor(hit, 2) != target)
+                    throw new IOException($"OLE 正文目标被遮挡：目标 HWND={target}；命中 HWND={hit}；落点={destination}。");
+                await hold.MoveAsync(destination);
+                await DesktopCheckSession.WaitAsync(() => acceptedCopy, "真实 OLE 正文目标收到拖入并允许复制");
+            });
+            await DesktopCheckSession.WaitAsync(() => completed && effect == DragDropEffects.Copy, "OLE 目标以复制完成放置");
+        }
+        finally { body.RemoveHandler(DragDrop.PreviewDragOverEvent, over); }
     }
 
     private sealed class DropFixture : IDisposable
