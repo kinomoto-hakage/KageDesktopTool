@@ -33,6 +33,7 @@ internal sealed class NotesDesktopLayout : IDisposable
 
     internal Button BookmarkButton { get; } = new() { Content = "便\n签", Padding = new Thickness(0), FontSize = 14 };
     internal bool InputBusy => interaction != null || applying;
+    internal Window Bookmark => bookmark;
 
     internal NotesDesktopLayout(Runtime runtime, NotesWindow panel)
     {
@@ -45,6 +46,7 @@ internal sealed class NotesDesktopLayout : IDisposable
             ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
             UseLayoutRounding = true, Content = BookmarkButton
         };
+        runtime.TaskEntry?.Own(bookmark, parent: null, dialog: false);
         BookmarkButton.Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xE4, 0xBF));
         AutomationProperties.SetName(BookmarkButton, "打开桌面便签书签");
         AutomationProperties.SetHelpText(BookmarkButton, "Enter 打开便签，上下方向键移动书签，Shift 加方向键移动较远。");

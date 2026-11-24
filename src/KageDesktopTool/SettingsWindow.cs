@@ -3,6 +3,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Kage.Workspace;
 
@@ -40,6 +41,7 @@ internal sealed class SettingsWindow : Window
     internal StackPanel RecoveryRows => recovery;
     internal System.Threading.Tasks.Task<OperationResult?>? PendingRecovery { get; private set; }
     internal System.Threading.Tasks.Task<Kage.Workspace.OperationResult?>? PendingMigration { get; private set; }
+    private sealed record PickerOwner(IntPtr Handle) : System.Windows.Forms.IWin32Window;
 
     internal SettingsWindow(Runtime runtime, string? packageDirectory = null, IAboutLinks? aboutLinks = null)
     {
@@ -98,7 +100,8 @@ internal sealed class SettingsWindow : Window
         AddButton(rootActions, "选择目录…", () =>
         {
             using var picker = new System.Windows.Forms.FolderBrowserDialog { Description = "选择集中存放内容文件夹的目录", UseDescriptionForTitle = true };
-            if (picker.ShowDialog() == System.Windows.Forms.DialogResult.OK) root.Text = picker.SelectedPath;
+            if (picker.ShowDialog(new PickerOwner(new WindowInteropHelper(this).Handle)) == System.Windows.Forms.DialogResult.OK)
+                root.Text = picker.SelectedPath;
         });
         MigrateButton = AddButton(rootActions, "迁移并保存目录", async () =>
         {
@@ -125,18 +128,18 @@ internal sealed class SettingsWindow : Window
         DesktopDoubleClick.Checked += SaveDesktopDoubleClick;
         DesktopDoubleClick.Unchecked += SaveDesktopDoubleClick;
         var actions = new WrapPanel { Margin = new Thickness(0, 15, 0, 12) };
-        AddButton(actions, "新建 Folder", async () => await runtime.CreateAsync());
+        AddButton(actions, "新建 Folder", async () => await runtime.CreateAsync(this));
         AddButton(actions, "刷新展示", async () => await runtime.RefreshDisplayEnvironmentAsync(report: true));
         AddButton(recoverySection, "恢复状态备份", async () =>
         {
-            if (MessageBox.Show("使用最近有效备份恢复？损坏的状态文件会另存保留。", "恢复工作区", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, "使用最近有效备份恢复？损坏的状态文件会另存保留。", "恢复工作区", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 await Apply(runtime.Workspace.RestoreBackupAsync);
         });
         folderSection.Children.Add(actions);
         AddButton(recoverySection, "关联待核对的创建目录…", async () =>
         {
             var explanation = string.Join("\n", runtime.Workspace.Snapshot.Notices);
-            if (MessageBox.Show($"{explanation}\n\n确认该记录对应的目录就是希望管理的内容文件夹，并关联它？现有内容会保留。", "核对实际目录", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, $"{explanation}\n\n确认该记录对应的目录就是希望管理的内容文件夹，并关联它？现有内容会保留。", "核对实际目录", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 await Apply(runtime.Workspace.ConfirmPendingCreateAsync);
         });
         recoverySection.Children.Add(status);

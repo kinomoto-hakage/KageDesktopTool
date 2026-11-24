@@ -22,11 +22,12 @@ internal static class NotesManualChecks
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
     }
 
-    internal static int Run()
+    internal static int Run(bool unifiedTask = false)
     {
         var package = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)).ToUpperInvariant();
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(package)))[..16];
-        var fixture = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KageDesktopTool-NotesReview", id);
+        var fixture = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            unifiedTask ? "KageDesktopTool-TaskReview" : "KageDesktopTool-NotesReview", id);
         var stateDirectory = Path.Combine(fixture, "状态");
         try
         {
@@ -36,7 +37,7 @@ internal static class NotesManualChecks
                 instance.SendSettingsAsync().GetAwaiter().GetResult();
                 return 0;
             }
-            return RunStage(instance, fixture, stateDirectory);
+            return RunStage(instance, fixture, stateDirectory, unifiedTask);
         }
         catch (Exception error)
         {
@@ -45,7 +46,7 @@ internal static class NotesManualChecks
         }
     }
 
-    private static int RunStage(SingleInstance instance, string fixture, string stateDirectory)
+    private static int RunStage(SingleInstance instance, string fixture, string stateDirectory, bool unifiedTask)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
@@ -75,8 +76,8 @@ internal static class NotesManualChecks
                 var workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(shell));
                 var initialized = await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
                 if (!initialized.Succeeded && workspace.Snapshot.RootMigration == null) throw new IOException(initialized.Message);
-                runtime = new Runtime(workspace, stateDirectory, enableNotes: true, isolatedStorageRoot: fixture);
-                runtime.Tray.Text = Caption;
+                runtime = new Runtime(workspace, stateDirectory, enableNotes: true, isolatedStorageRoot: fixture, enableUnifiedTask: unifiedTask);
+                runtime.Tray.Text = unifiedTask ? "Kage 统一任务检查" : Caption;
             }
             catch (Exception error)
             {

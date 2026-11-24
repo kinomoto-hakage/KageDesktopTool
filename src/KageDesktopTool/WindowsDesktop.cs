@@ -15,6 +15,8 @@ internal static class WindowsDesktop
 {
     internal static readonly int TaskbarCreated = (int)RegisterWindowMessage("TaskbarCreated");
 
+    internal static void FocusDesktop() => SetForegroundWindow(FindWindow("Progman", null));
+
     // 通知区域位于主任务栏；不能使用可能处于其他 DPI 的设置窗口计算图标尺寸。
     internal static System.Drawing.Size TrayIconSize()
     {
@@ -266,6 +268,7 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT point, uint flags);

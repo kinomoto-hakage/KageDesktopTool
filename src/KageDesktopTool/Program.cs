@@ -20,6 +20,8 @@ public static class Program
         if (args.Contains("--notes-migration-check")) return NotesEditorChecks.Run("notes-migration");
         if (args.Length == 3 && args[0] == "--notes-clipboard-receiver-check") return NotesResourceChecks.ReceiveClipboard(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--notes-manual-check") return NotesManualChecks.Run();
+        if (args.Length == 1 && args[0] == "--unified-task-manual-check") return NotesManualChecks.Run(unifiedTask: true);
+        if (args.Contains("--unified-task-check")) return UnifiedTaskWindowsChecks.Run(args.Contains("--entry-only"));
         if (args.Length == 2 && args[0] == "--unified-task-restart-child-check") return UnifiedTaskProbeChecks.Run("restart-child", args[1]);
         if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview");
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
@@ -141,7 +143,7 @@ public static class Program
             var workspace = new DesktopWorkspace(new JsonWorkspaceStore(stateDirectory),
                 new WindowsStartup(Path.Combine(AppContext.BaseDirectory, "KageDesktopTool.exe")));
             await workspace.InitializeAsync(WindowsDesktop.Displays());
-            runtime = new Runtime(workspace, stateDirectory);
+            runtime = new Runtime(workspace, stateDirectory, enableUnifiedTask: true);
             if (notificationRegistrationError != null)
                 runtime.Complete("通知注册", new OperationResult(Outcome.Failed, "系统通知注册不可用；操作结果仍会保存：" + notificationRegistrationError));
             instance.Listen(() => runtime.Dispatch(runtime.ShowSettings), message => runtime.Dispatch(() => runtime.ReportStatus(message)), id => runtime.Dispatch(() => runtime.ShowResults(id)));

@@ -35,6 +35,8 @@ internal sealed partial class Runtime
                 return;
             }
             NotesPanel = new NotesWindow(Workspace);
+            TaskEntry?.Own(NotesPanel, parent: null, dialog: false);
+            if (TaskEntry is { } task) NotesPanel.PreviewChanged += task.InvalidatePreview;
             NotesLayout = new NotesDesktopLayout(this, NotesPanel);
             if (activate) await NotesLayout.OpenAsync(activate: true);
             else NotesLayout.Sync();

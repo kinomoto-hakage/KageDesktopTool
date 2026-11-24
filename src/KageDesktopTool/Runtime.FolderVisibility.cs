@@ -100,6 +100,7 @@ internal sealed partial class Runtime
 
     private OperationResult ApplyFolderVisibility(bool visible)
     {
+        TaskEntry?.InvalidatePreview();
         var snapshot = Workspace.Snapshot;
         var foreground = WindowsDesktop.GetForegroundWindow();
         var wasFolder = Headers.Values.Any(header => header.OwnsInputWindow(foreground));

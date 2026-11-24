@@ -1,6 +1,6 @@
 ﻿{
   "schemaVersion": 1,
-  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "geometry-restart-child", "notes-restart-child", "notes-manual", "notes-clipboard-receiver"],
+  "helpers": ["selection-target", "open-target", "instance", "instance-result", "unified-task-restart-child", "unified-task-manual", "geometry-restart-child", "notes-restart-child", "notes-manual", "notes-clipboard-receiver"],
   "checks": [
     { "name": "notes-editor", "arguments": ["--notes-editor-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
     { "name": "notes-layout", "arguments": ["--notes-layout-check"], "suites": ["notes-internal"], "interactive": true, "changesSystem": false },
@@ -14,6 +14,8 @@
     { "name": "tile-frosted-ole", "arguments": ["--frosted-ole-check", "--tile"], "suites": ["views"], "interactive": true, "changesSystem": false },
     { "name": "views-rename", "arguments": ["--views-appearance-check", "--rename-only"], "suites": ["views-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "views-appearance", "arguments": ["--views-appearance-check"], "suites": ["views", "release"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-entry", "arguments": ["--unified-task-check", "--entry-only"], "suites": ["unified-task-internal"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-previews", "arguments": ["--unified-task-check"], "suites": ["unified-task-internal"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-probe", "arguments": ["--unified-task-probe-check"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },
     { "name": "unified-task-modal-desktop-probe", "arguments": ["--unified-task-probe-check", "--phase=desktops-modal"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": true },

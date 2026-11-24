@@ -919,14 +919,14 @@ internal static class UnifiedTaskProbeChecks
         void Write(string file, object value) => File.WriteAllText(Path.Combine(evidence, file), JsonSerializer.Serialize(value, Json));
     }
 
-    private static Task<Point> Cursor()
+    internal static Task<Point> Cursor()
     {
         if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new InvalidOperationException("无法读取真实鼠标位置");
         return Task.FromResult(new Point(cursor.X, cursor.Y));
     }
 
     // 这是实际 Shell UIA 列表，不能用自建 Alt+Tab 启发式算法冒充枚举。
-    private static object[] ShellElements()
+    internal static object[] ShellElements()
     {
         var result = new List<object>();
         result.Add(new { source = "Shell UIA 可访问元素", completeness = "Unknown", doNotInferTaskCounts = true,
@@ -961,7 +961,7 @@ internal static class UnifiedTaskProbeChecks
         return result.ToArray();
     }
 
-    private static object[] OwnWindows()
+    internal static object[] OwnWindows()
     {
         var result = new List<object>();
         bool Collect(IntPtr hwnd, IntPtr _)
@@ -1243,7 +1243,7 @@ internal static class UnifiedTaskProbeChecks
     }
     private sealed record NativeOwner(IntPtr Handle) : System.Windows.Forms.IWin32Window;
     // 继续使用共用手势的责任与释放协议；另发真实移动事件，覆盖 XAML Shell 的悬停。
-    private sealed class PointerEventAdapter : IDesktopInputAdapter
+    internal sealed class PointerEventAdapter : IDesktopInputAdapter
     {
         private readonly WindowsDesktopInputAdapter windows = new();
         public bool IsDown(DesktopInputCode code) => windows.IsDown(code);

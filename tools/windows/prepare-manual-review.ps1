@@ -1,8 +1,9 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$NotesStage)
+param([string]$OutputDirectory, [switch]$NotesStage, [switch]$UnifiedTaskStage)
 
 $ErrorActionPreference = 'Stop'
+if ($NotesStage -and $UnifiedTaskStage) { throw '请指定一个检查阶段。' }
 . (Join-Path $PSScriptRoot 'ReleasePackage.ps1')
 . (Join-Path $PSScriptRoot 'CheckRun.ps1')
 $repository = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -29,21 +30,25 @@ try {
     $executable = Join-Path $destination 'KageDesktopTool.exe'
     $executableHash = Read-PackageSha256 $executable
     $stateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'KageDesktopTool'
-    if ($NotesStage) {
+    if ($NotesStage -or $UnifiedTaskStage) {
         $packageId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
             [Text.Encoding]::UTF8.GetBytes([IO.Path]::TrimEndingDirectorySeparator($destination).ToUpperInvariant()))).Substring(0, 16)
-        $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "KageDesktopTool-NotesReview/$packageId"
+        $reviewDirectory = if ($UnifiedTaskStage) { 'KageDesktopTool-TaskReview' } else { 'KageDesktopTool-NotesReview' }
+        $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "$reviewDirectory/$packageId"
         $stateDirectory = Join-Path $fixture '状态'
-        @'
-@echo off
-start "" "%~dp0KageDesktopTool.exe" --notes-manual-check
-'@ | Set-Content -LiteralPath (Join-Path $destination '打开便签阶段检查.cmd') -Encoding ASCII
+        $launcher = if ($UnifiedTaskStage) { '打开统一任务阶段检查.cmd' } else { '打开便签阶段检查.cmd' }
+        $argument = if ($UnifiedTaskStage) { '--unified-task-manual-check' } else { '--notes-manual-check' }
+        $caption = if ($UnifiedTaskStage) { 'Kage 统一任务检查' } else { 'Kage 便签人工检查' }
         @"
-先通过托盘正常退出正在运行的 Kage 实例，再双击「打开便签阶段检查.cmd」。保留整个目录。
+@echo off
+start "" "%~dp0KageDesktopTool.exe" $argument
+"@ | Set-Content -LiteralPath (Join-Path $destination $launcher) -Encoding ASCII
+        @"
+先通过托盘正常退出正在运行的 Kage 实例，再双击「$launcher」。保留整个目录。
 源码提交：$commit
 EXE SHA256：$executableHash
 隔离检查目录：$fixture
-首次运行在桌面展示便签。托盘图标「Kage 便签人工检查」可打开便签区、创建 Folder 或进入设置。
+首次运行在桌面展示便签。托盘图标「$caption」可打开便签区、创建 Folder 或进入设置。
 可在检查目录下使用「迁移目标」演练根目录迁移。请使用检查用便签和 Folder 内容。
 检查结束从检查托盘退出，随后可重新启动日常实例。检查数据保留在上面的隔离目录。
 逐文件摘要与工作区状态见 manual-review.json。
