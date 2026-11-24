@@ -15,13 +15,14 @@ internal sealed partial class UnifiedTask
     private const int PreviewHeight = 400;
     private static readonly Brush PreviewBackground = Brushes.WhiteSmoke;
     private long previewRevision;
-    private bool previewPending, placeholderRequested, renderingPreview;
+    private bool previewPending, placeholderRequested, renderingPreview, clearFailed;
 
     private void ConfigurePreview()
     {
         var enabled = 1;
-        Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(Handle, 7, ref enabled, sizeof(int))); // FORCE_ICONIC_REPRESENTATION
-        Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(Handle, 10, ref enabled, sizeof(int))); // HAS_ICONIC_BITMAP
+        if (DwmSetWindowAttribute(Handle, 7, ref enabled, sizeof(int)) < 0   // FORCE_ICONIC_REPRESENTATION
+            || DwmSetWindowAttribute(Handle, 10, ref enabled, sizeof(int)) < 0) // HAS_ICONIC_BITMAP
+            throw new InvalidOperationException("DWM 未能启用统一任务位图。");
     }
 
     internal void InvalidatePreview()
@@ -31,14 +32,22 @@ internal sealed partial class UnifiedTask
         if (previewPending) return;
         // 立即丢弃旧图。合并同一轮布局变化，只在 Shell 提前请求占位时再刷新一次。
         previewPending = true;
-        DwmInvalidateIconicBitmaps(Handle);
+        ClearShellPreview();
         representative.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             previewPending = false;
             if (!placeholderRequested || disposed) return;
             placeholderRequested = false;
-            DwmInvalidateIconicBitmaps(Handle);
+            ClearShellPreview();
         });
+    }
+
+    private void ClearShellPreview()
+    {
+        var failed = DwmInvalidateIconicBitmaps(Handle) < 0;
+        if (failed && !clearFailed)
+            runtime.Dispatch(() => runtime.ReportStatus("Windows 暂未刷新统一任务预览，程序会重试。"));
+        clearFailed = failed;
     }
 
     private void ReplyWithPreview(int message, IntPtr dimensions)
@@ -51,7 +60,7 @@ internal sealed partial class UnifiedTask
         var output = new Size(Math.Max(1, Math.Floor(size.Width)), Math.Max(1, Math.Floor(size.Height)));
         var revision = previewRevision;
         DrawingVisual? preview = null;
-        if (!previewPending && !renderingPreview && !runtime.Exiting && !runtime.NotesPlacementPending)
+        if (!previewPending && !clearFailed && !renderingPreview && !runtime.Exiting && !runtime.NotesPlacementPending)
         {
             renderingPreview = true;
             try { preview = RenderCurrentPreview(); }
@@ -60,11 +69,16 @@ internal sealed partial class UnifiedTask
             catch (COMException) { /* 目标不能重绘时使用状态图。 */ }
             finally { renderingPreview = false; }
         }
-        if (preview == null || revision != previewRevision)
+        if (preview != null && revision == previewRevision && RenderAndSubmit(preview, output, thumbnail)) return;
+        placeholderRequested |= previewPending;
+        if (!RenderAndSubmit(StatusPreview("预览暂不可用"), output, thumbnail))
         {
-            placeholderRequested |= previewPending;
-            preview = StatusPreview("预览暂不可用");
+            clearFailed = true;
         }
+    }
+
+    private bool RenderAndSubmit(DrawingVisual preview, Size output, bool thumbnail)
+    {
         var frame = new DrawingVisual();
         using (var draw = frame.RenderOpen())
         {
@@ -73,7 +87,7 @@ internal sealed partial class UnifiedTask
         }
         var bitmap = new RenderTargetBitmap((int)output.Width, (int)output.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(frame);
-        Submit(bitmap, thumbnail);
+        return Submit(bitmap, thumbnail);
     }
 
     private DrawingVisual? RenderCurrentPreview()
@@ -216,16 +230,16 @@ internal sealed partial class UnifiedTask
         finally { DeleteObject(bitmap); }
     }
 
-    private void Submit(BitmapSource sourceBitmap, bool thumbnail)
+    private bool Submit(BitmapSource sourceBitmap, bool thumbnail)
     {
         var stride = sourceBitmap.PixelWidth * 4;
         var bitmap = AllocateBitmap(sourceBitmap.PixelWidth, sourceBitmap.PixelHeight, out var pixels);
-        if (bitmap == IntPtr.Zero) return;
+        if (bitmap == IntPtr.Zero) return false;
         try
         {
             sourceBitmap.CopyPixels(Int32Rect.Empty, pixels, stride * sourceBitmap.PixelHeight, stride);
-            if (thumbnail) DwmSetIconicThumbnail(Handle, bitmap, 0);
-            else DwmSetIconicLivePreviewBitmap(Handle, bitmap, IntPtr.Zero, 0);
+            return (thumbnail ? DwmSetIconicThumbnail(Handle, bitmap, 0)
+                : DwmSetIconicLivePreviewBitmap(Handle, bitmap, IntPtr.Zero, 0)) >= 0;
         }
         finally { DeleteObject(bitmap); }
     }

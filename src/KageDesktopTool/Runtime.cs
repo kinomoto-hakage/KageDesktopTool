@@ -688,7 +688,7 @@ internal sealed partial class Runtime : IDisposable
             ReportStatus("请先结束当前操作，再迁移或恢复存储根目录。");
             return null;
         }
-        var dialog = rootMigration = OwnTaskDialog(new RootMigrationDialog(recovering: target == null), settings);
+        var dialog = rootMigration = OwnTaskDialog(new RootMigrationDialog(recovering: target == null));
         OperationResult? result = null;
         try
         {

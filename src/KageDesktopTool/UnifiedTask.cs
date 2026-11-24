@@ -90,6 +90,7 @@ internal sealed partial class UnifiedTask : IDisposable
     internal void RetryShellRegistration()
     {
         if (registrationFailed) RegisterWithShell();
+        else if (clearFailed) InvalidatePreview();
     }
 
     private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
