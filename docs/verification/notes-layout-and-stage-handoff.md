@@ -1,6 +1,6 @@
 # 便签布局、收纳与阶段交接
 
-第 12 号工单基点为 `587608f`，实现起点为 `7ccc0b0`，最终候选为 `8d92db2bf1f0f867581eb42c575194010e5303e0`。冻结包与最终运行记录均来自干净工作区。工单待用户验收，日常便签入口由阶段门槛控制。 [实施工单](../../.scratch/folder-desktop-upgrade-implementation/issues/12-notes-layout-and-stage-handoff.md)
+第 12 号工单基点为 `587608f`，实现起点为 `7ccc0b0`，最终候选为 `8d92db2bf1f0f867581eb42c575194010e5303e0`。冻结包与最终运行记录均来自干净工作区。用户于 2026-11-24 确认本票检查完成。 [实施工单](../../.scratch/folder-desktop-upgrade-implementation/issues/12-notes-layout-and-stage-handoff.md)
 
 ## 冻结包与环境
 
@@ -43,7 +43,9 @@ dotnet run --project tests/Kage.Workspace.Checks -c Release --no-build
 ./verify-release.ps1 -PackageDirectory .scratch/manual-review/notes-12-8d92db2 -OnlyCheck desktop-visibility -TimeoutSeconds 150
 ```
 
-## 用户检查
+## 用户验收
+
+2026-11-24 用户确认本票检查完成并勾选剩余验收项，第 12 号工单关闭。用户验收以票据勾选为准。下方保留检查步骤及工程实测的覆盖范围。
 
 若日常实例仍在运行，先从托盘正常退出。双击阶段启动器，保留整个检查包。检查数据存放在 `%LOCALAPPDATA%\KageDesktopTool-NotesReview\87769F8BAE75A2CE`，可用其中的「迁移目标」演练迁移。结束时从「Kage 便签人工检查」托盘菜单退出，随后可再次运行日常实例。 [阶段启动器](../../.scratch/manual-review/notes-12-8d92db2/打开便签阶段检查.cmd) · [包内说明](../../.scratch/manual-review/notes-12-8d92db2/人工检查说明.txt)
 
@@ -52,4 +54,4 @@ dotnet run --project tests/Kage.Workspace.Checks -c Release --no-build
 3. 用隔离 Folder 检查零间距、隐藏仍占位、同屏没有空位及腾出空间后的找回。打开普通应用和使用 Win+D 时检查桌面层级。
 4. 用实际读屏核对 Tab 顺序、分隔线范围、书签和保存反馈。也可联验图片导入、回收与永久删除、迁移后继续编辑。
 
-本机已实测单屏 150% 和 WPF 自动化语义。实际读屏语音、其他 DPI、多屏和混合 DPI、物理拔屏、全部角边的物理 Esc、其他 Windows 构建仍待对应环境核对。第 10、11 号前置工单依然开放，实际跨 1 GiB 的容量提醒、常用第三方应用的 WebP 原图接收及前置票未完成的硬件组合仍需验收。阶段用户检查通过并闭合前置票后方可开放日常便签入口。 [资源验收](notes-resources-and-capacity.md) · [迁移验收](notes-migration-and-format-recovery.md)
+本机工程检查覆盖单屏 150% 和 WPF 自动化语义。实际读屏语音、其他 DPI、多屏和混合 DPI、物理拔屏、全部角边的物理 Esc、其他 Windows 构建缺少独立工程实测记录。第 10、11 号工单的跟踪状态及剩余检查仍见各自记录，其中包括实际跨 1 GiB 的容量提醒、常用第三方应用的 WebP 原图接收和硬件组合。日常便签入口继续按阶段门槛管理。 [资源验收](notes-resources-and-capacity.md) · [迁移验收](notes-migration-and-format-recovery.md)
