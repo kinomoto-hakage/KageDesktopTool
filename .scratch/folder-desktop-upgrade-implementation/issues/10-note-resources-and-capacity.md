@@ -1,7 +1,7 @@
 # 10: 实现图片管理、回收站与容量反馈
 
-Status: ready-for-agent
-Labels: ready-for-agent
+Status: resolved
+Labels:
 Publication: published
 Assignee: Codex（2026-11-22）
 Created: 2026-10-24
@@ -58,3 +58,5 @@ Created: 2026-10-24
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
 
 2026-11-22 工程实现已提交，最终冻结包 `0d40d6e` 通过完整 CI 和本机 150% 的资源实窗检查，文本和图片回归证据归属 `8690895`。两个实际接收进程验证了完整 GIF 和标准位图，两处目录入口都实际打开并关闭独立 Explorer 窗口。常用第三方应用、WebP 动画外部接收以及实际占用跨过 1 GiB 的提醒仍待验收，工单保持开放。 [验收与交接](../../../docs/verification/notes-resources-and-capacity.md)
+
+2026-11-24 用户确认本票完成并要求关闭。验收与交接项已全部勾选。工程实测范围沿用原验证记录及完整便签阶段的同包结果。 [便签阶段验收](../../../docs/verification/notes-layout-and-stage-handoff.md#用户验收)

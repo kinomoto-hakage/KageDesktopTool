@@ -1,7 +1,7 @@
 # 11: 实现整体迁移、格式保护与中断恢复
 
-Status: ready-for-agent
-Labels: ready-for-agent
+Status: resolved
+Labels:
 Publication: published
 Assignee: Codex（2026-11-23）
 Created: 2026-10-24
@@ -56,3 +56,5 @@ Created: 2026-10-24
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
 
 2026-11-23 工程实现 `0ec3ab0`，最终冻结候选 `3cd5320`。完整 CI、118 项隔离业务检查、联合跨盘迁移和本机单屏 150% 三项实窗检查通过。新进程及旧版存储组件已分别验证，首次失败证据和恢复记录均保留。第 10 号工单仍开放，收纳、共同占位及完整便签阶段继续在第 12 号联验。尚未完成的硬件和故障组合见验收记录。 [验收与交接](../../../docs/verification/notes-migration-and-format-recovery.md)
+
+2026-11-24 用户确认本票完成并要求关闭。第 10 号前置工单已关闭，验收与交接项已全部勾选。原迁移和恢复证据与完整便签阶段的同包结果均已留档。 [便签阶段验收](../../../docs/verification/notes-layout-and-stage-handoff.md#用户验收)
