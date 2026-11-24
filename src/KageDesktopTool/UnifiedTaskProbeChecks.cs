@@ -1233,7 +1233,7 @@ internal static class UnifiedTaskProbeChecks
     }
 
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         {

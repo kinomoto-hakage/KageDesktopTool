@@ -28,9 +28,13 @@ internal static class UnifiedTaskWindowsChecks
         IntPtr shellBefore = IntPtr.Zero;
         var shellOpen = false;
         var exit = 1;
+        session.Defer(() =>
+        {
+            if (shellOpen && ObserveSwitcher(null, shellBefore))
+                throw new InvalidOperationException("Shell 切换界面尚未恢复。");
+        });
         session.Defer(() => { if (WindowsDesktop.IsWindow(original)) SetForegroundWindow(original); });
         session.Defer(() => runtime?.Dispose());
-        session.Defer(DismissShell);
         app.Startup += async (_, _) =>
         {
             try
@@ -66,6 +70,11 @@ internal static class UnifiedTaskWindowsChecks
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 RequireOwned(settings, representative);
                 await CaptureShell("02-设置");
+                var navigation = UnifiedTaskProbeChecks.Descendants(settings).OfType<ListBox>().First();
+                navigation.SelectedItem = navigation.Items.OfType<ListBoxItem>().Single(item => Equals(item.Content, "恢复与状态"));
+                var restore = UnifiedTaskProbeChecks.Descendants(settings).OfType<Button>()
+                    .Single(button => Equals(button.Content, "恢复状态备份"));
+                await CaptureNative("02-设置原生提示", settings, restore);
                 settings.Close();
                 Require(!runtime.Exiting && WindowsDesktop.IsWindow(representative), "关闭设置影响统一任务");
 
@@ -138,6 +147,8 @@ internal static class UnifiedTaskWindowsChecks
             finally
             {
                 string? error = null;
+                try { if (!session.Input.HasPendingInput) await DismissShell(); }
+                catch (Exception failure) { error = failure.ToString(); }
                 try { await session.RestoreAsync(); }
                 catch (Exception failure) { error += failure.ToString(); }
                 if (error != null) exit = 1;
@@ -240,11 +251,18 @@ internal static class UnifiedTaskWindowsChecks
             session.Defer(CloseDialog);
             try
             {
+                owner.Activate();
+                await DesktopCheckSession.WaitAsync(() =>
+                {
+                    owner.UpdateLayout();
+                    return button.IsVisible && PresentationSource.FromVisual(button) != null;
+                }, "原生对话框入口未连接到可见窗口");
                 await session.Input.ClickAsync(DesktopInputTarget.For(runtime, owner, button));
                 await DesktopCheckSession.WaitAsync(() =>
                 {
                     var active = WindowsDesktop.GetForegroundWindow();
-                    if (GetWindow(active, 4) != handle) return false;
+                    GetWindowThreadProcessId(active, out var process);
+                    if (process != Environment.ProcessId || GetWindow(active, 4) != handle || WindowClass(active) != "#32770") return false;
                     dialog = active;
                     return true;
                 }, "真实原生模态窗口未出现或归属不符");
