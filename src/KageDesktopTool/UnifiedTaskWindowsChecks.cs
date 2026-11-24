@@ -113,27 +113,64 @@ internal static class UnifiedTaskWindowsChecks
                         "真实便签或毛玻璃 Folder 没有显示");
                     await CaptureShell("05-普通与毛玻璃及便签");
                     await CaptureNative("06-便签原生文件选择", notes, notes.ImportImagesButton);
-                    notes.Body.Text = "仅收纳前能预览的隔离正文 7741";
+                    notes.Body.Text = "切换后的隔离正文 7741";
                     await DesktopCheckSession.WaitAsync(() => workspace.Notes!.Items[0].Body.Contains("7741", StringComparison.Ordinal), "隔离便签未保存");
-                    await CaptureShell("07-收纳前");
-                    await CaptureTaskbar("07-收纳前", peek: true);
+                    notes.AddNote.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await DesktopCheckSession.WaitAsync(() => notes.Index.SelectedIndex == 1, "第二条隔离便签未显示");
+                    notes.Body.Text = "切换前的隔离正文 8852";
+                    await DesktopCheckSession.WaitAsync(() => workspace.Notes!.Items[1].Body.Contains("8852", StringComparison.Ordinal), "第二条隔离便签未保存");
+                    await CaptureShell("07-切换便签前");
+                    await CaptureTaskbar("07-切换便签", peek: true, change: async () =>
+                    {
+                        notes.Index.SelectedIndex = 0;
+                        await DesktopCheckSession.WaitAsync(() => notes.Body.Text.Contains("7741", StringComparison.Ordinal),
+                            "切换后正文未显示");
+                    });
+                    await CaptureShell("08-切换便签后", settle: false);
 
-                    Require(await runtime.NotesLayout!.RequestStowAsync(), "便签未能收纳");
-                    runtime.ToggleFolderVisibility();
-                    Require(!notes.IsVisible && runtime.NotesLayout.Bookmark.IsVisible && !workspace.Snapshot.FoldersVisible,
-                        "收纳后须仅保留书签，Folder 须全部隐藏");
-                    RequireOwned(runtime.NotesLayout.Bookmark, representative);
-                    await CaptureShell("08-立即收纳及隐藏", settle: false);
-                    await CaptureTaskbar("08-立即收纳及隐藏", peek: true);
+                    var layout = runtime.NotesLayout!;
+                    await CaptureTaskbar("09-收纳便签", peek: true, change: async () =>
+                    {
+                        Require(await layout.RequestStowAsync(), "便签未能收纳");
+                        Require(!notes.IsVisible && layout.Bookmark.IsVisible && workspace.Snapshot.FoldersVisible,
+                            "收纳便签应仅关闭正文窗并展示书签");
+                        RequireOwned(layout.Bookmark, representative);
+                    });
+                    await CaptureShell("09-收纳后", settle: false);
+                    await CaptureTaskbar("10-隐藏全部 Folder", peek: true, change: () =>
+                    {
+                        runtime.ToggleFolderVisibility();
+                        Require(!workspace.Snapshot.FoldersVisible && layout.Bookmark.IsVisible, "隐藏 Folder 改变了书签");
+                        return Task.CompletedTask;
+                    });
+                    await CaptureShell("10-隐藏后", settle: false);
                     runtime.ToggleFolderVisibility();
                     Require(workspace.Snapshot.FoldersVisible && runtime.Headers[frosted.Id].NativeHost.MatchesVisibility(true),
                         "删除前毛玻璃 Folder 应实际可见");
-                    await CaptureShell("09-删除前");
-                    await CaptureTaskbar("09-删除前", peek: true);
-                    Require((await workspace.DeleteFolderAsync(frosted.Id, FolderDeleteChoice.KeepContents)).Succeeded, "隔离 Folder 删除失败");
-                    runtime.Render();
-                    await CaptureShell("10-立即删除", settle: false);
-                    await CaptureTaskbar("10-立即删除", peek: true);
+                    await CaptureShell("11-删除前");
+                    await CaptureTaskbar("11-删除毛玻璃 Folder", peek: true, change: async () =>
+                    {
+                        Require((await workspace.DeleteFolderAsync(frosted.Id, FolderDeleteChoice.KeepContents)).Succeeded, "隔离 Folder 删除失败");
+                        runtime.Render();
+                    });
+                    await CaptureShell("11-删除后", settle: false);
+                    try
+                    {
+                        await CaptureTaskbar("12-工作区无合法位置", peek: true, change: async () =>
+                        {
+                            // 只收窄隔离工作区的可用区域，保留实际显示分辨率、DPI 与 Shell 状态。
+                            var confined = displays[0] with { Width = 12, Height = 12 };
+                            Require((await workspace.RefreshAsync([confined])).Succeeded, "隔离工作区空间不足夹具刷新失败");
+                            runtime.Render();
+                            Require(workspace.Snapshot.Folders.All(item => !item.Visible) && !layout.Bookmark.IsVisible
+                                && !notes.IsVisible && WindowsDesktop.IsWindowVisible(representative), "无合法位置时仍须保留统一任务");
+                        });
+                    }
+                    finally
+                    {
+                        await workspace.RefreshAsync(displays);
+                        runtime.Render();
+                    }
                 }
                 Require(!runtime.Exiting && WindowsDesktop.IsWindowVisible(representative), "场景变化后统一任务消失");
                 Write("result", new { status = "NeedsReview", gatePassed = false, hwnd = representative.ToInt64(),
@@ -171,7 +208,7 @@ internal static class UnifiedTaskWindowsChecks
             if (!settle)
             {
                 await Task.Delay(300);
-                Capture(name + "-WinTab-初帧");
+                if (ObserveSwitcher(name + "-WinTab-初帧", previous)) Capture(name + "-WinTab-初帧");
             }
             await Task.Delay(settle ? 1050 : 750);
             Require(ObserveSwitcher(name + "-WinTab", previous), "Win+Tab 取证时统一任务切换界面不在前景");
@@ -184,7 +221,7 @@ internal static class UnifiedTaskWindowsChecks
                 if (!settle)
                 {
                     await Task.Delay(250);
-                    Capture(name + "-AltTab-初帧");
+                    if (ObserveSwitcher(name + "-AltTab-初帧", previous)) Capture(name + "-AltTab-初帧");
                 }
                 await Task.Delay(settle ? 700 : 450);
                 Require(ObserveSwitcher(name + "-AltTab", previous), "Alt+Tab 取证时统一任务切换界面不在前景");
@@ -194,7 +231,7 @@ internal static class UnifiedTaskWindowsChecks
             if (WindowsDesktop.IsWindow(previous)) SetForegroundWindow(previous);
         }
 
-        async Task CaptureTaskbar(string name, bool peek)
+        async Task CaptureTaskbar(string name, bool peek, Func<Task>? change = null)
         {
             var taskbar = FindWindow("Shell_TrayWnd", null);
             var buttons = await Task.Run(() => AutomationElement.FromHandle(taskbar).FindAll(TreeScope.Descendants,
@@ -225,8 +262,19 @@ internal static class UnifiedTaskWindowsChecks
             {
                 await Hover(point, hit);
                 await Task.Delay(1500);
+                Require(WindowAt(point) == hit || WindowsDesktop.IsChild(hit, WindowAt(point)), "Peek 取证前缩略图失去命中");
                 Capture(name + "-Peek");
+                if (change != null)
+                {
+                    await change();
+                    await Task.Delay(200);
+                    Require(WindowAt(point) == hit || WindowsDesktop.IsChild(hit, WindowAt(point)), "变更后任务栏缩略图已离开检查位置");
+                    Capture(name + "-变更初帧");
+                    await Task.Delay(400);
+                    Capture(name + "-变更稳定");
+                }
             }
+            else Require(change == null, "未能打开真实 Peek，无法验证变更后的缓存");
             await session.Input.HoverAsync(new DesktopInputTarget(app.Dispatcher, "离开任务栏",
                 () => Task.FromResult(new Point(button.X, Math.Max(0, button.Y - 220))),
                 () => new Point(button.X, Math.Max(0, button.Y - 220))));
@@ -247,6 +295,7 @@ internal static class UnifiedTaskWindowsChecks
         async Task CaptureNative(string name, Window owner, Button button)
         {
             var handle = new WindowInteropHelper(owner).Handle;
+            var originalPopup = GetLastActivePopup(handle);
             IntPtr dialog = IntPtr.Zero;
             session.Defer(CloseDialog);
             try
@@ -277,7 +326,10 @@ internal static class UnifiedTaskWindowsChecks
 
             async Task CloseDialog()
             {
-                if (!WindowsDesktop.IsWindow(dialog) || GetWindow(dialog, 4) != handle) return;
+                if (dialog == IntPtr.Zero) dialog = GetLastActivePopup(handle);
+                GetWindowThreadProcessId(dialog, out var process);
+                if (dialog == originalPopup || process != Environment.ProcessId || GetWindow(dialog, 4) != handle
+                    || WindowClass(dialog) != "#32770" || !WindowsDesktop.IsWindow(dialog)) return;
                 PostMessage(dialog, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
                 await DesktopCheckSession.WaitAsync(() => !WindowsDesktop.IsWindow(dialog), "原生模态窗未关闭");
             }
@@ -286,7 +338,15 @@ internal static class UnifiedTaskWindowsChecks
         async Task DismissShell()
         {
             if (!shellOpen) return;
-            if (ObserveSwitcher(null, shellBefore)) await session.Input.KeyAsync(keys, 0x1B);
+            if (ObserveSwitcher(null, shellBefore))
+            {
+                var foreground = WindowsDesktop.GetForegroundWindow();
+                var close = new DesktopInputTarget(app.Dispatcher, "关闭已经核对的 Shell 切换界面",
+                    UnifiedTaskProbeChecks.Cursor, () => UnifiedTaskProbeChecks.Cursor().GetAwaiter().GetResult(), () =>
+                        Require(WindowsDesktop.GetForegroundWindow() == foreground, "Shell 已离开前景，停止发送 Esc"));
+                await session.Input.KeyAsync(close, 0x1B);
+                await DesktopCheckSession.WaitAsync(() => !ObserveSwitcher(null, shellBefore), "Shell 未退出切换界面", attempts: 20);
+            }
             shellOpen = false;
         }
 
@@ -337,6 +397,8 @@ internal static class UnifiedTaskWindowsChecks
     private static extern IntPtr FindWindow(string className, string? title);
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
