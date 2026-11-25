@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -37,10 +38,22 @@ internal sealed partial class UnifiedTask
         representative.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             previewPending = false;
-            if (!placeholderRequested || disposed) return;
-            placeholderRequested = false;
-            ClearShellPreview();
+            if (disposed) return;
+            if (placeholderRequested)
+            {
+                placeholderRequested = false;
+                ClearShellPreview();
+            }
+            PrimeEmptyThumbnail();
         });
+    }
+
+    private void PrimeEmptyThumbnail()
+    {
+        if (runtime.Exiting || clearFailed || CurrentDialog() != IntPtr.Zero
+            || runtime.Headers.Values.Any(IsShownFolder) || IsShown(runtime.NotesPanel) || IsShown(runtime.NotesLayout?.Bookmark)) return;
+        // Alt+Tab 冷启动时可能先使用缓存而未请求当前 HWND；空任务可提前交付安全的状态图。
+        clearFailed = !RenderAndSubmit(StatusPreview(EmptyStatus()), new Size(PreviewWidth, PreviewHeight), thumbnail: true);
     }
 
     private void ClearShellPreview()
