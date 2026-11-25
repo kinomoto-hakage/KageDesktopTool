@@ -10,7 +10,7 @@ internal sealed partial class Runtime
 
     internal async Task OpenNotesPanelAsync(bool activate)
     {
-        if (Exiting || openingNotes || Migrating) return;
+        if (Exiting || checkingExit || openingNotes || Migrating || activate && TaskEntry?.ModalAllows() == false) return;
         if (NotesLayout is { } existing)
         {
             if (activate) await existing.OpenAsync(activate: true);
@@ -36,7 +36,11 @@ internal sealed partial class Runtime
             }
             NotesPanel = new NotesWindow(Workspace);
             TaskEntry?.Own(NotesPanel, parent: null, dialog: false);
-            if (TaskEntry is { } task) NotesPanel.PreviewChanged += task.InvalidatePreview;
+            if (TaskEntry is { } task)
+            {
+                NotesPanel.PreviewChanged += task.InvalidatePreview;
+                task.TrackPanel(NotesPanel);
+            }
             NotesLayout = new NotesDesktopLayout(this, NotesPanel);
             if (activate) await NotesLayout.OpenAsync(activate: true);
             else NotesLayout.Sync();

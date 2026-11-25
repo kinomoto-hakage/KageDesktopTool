@@ -58,6 +58,8 @@ internal sealed class StyleDialog : Window
     private bool invalidRgb;
     private bool syncing;
     private bool saving;
+    internal bool Saving => saving;
+    internal bool HasDraft => Interaction.HasChanges || invalidHex || invalidRgb;
     private string layoutNotice = "";
     private string saveError = "";
 

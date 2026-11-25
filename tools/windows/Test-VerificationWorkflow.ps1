@@ -102,6 +102,16 @@ try {
     Expect-Failure { Test-CheckProcess $unknownIdentity } '状态未知'
     $reused = Get-CheckProcessState $identity -Query { param($processId) [pscustomobject]@{ State='Alive'; Reason='复用'; Executable='C:\其他应用.exe'; StartedTicks=1 } }
     if ($reused.state -ne 'Exited') { throw 'PID 复用没有识别为原进程已结束。' }
+    $identity | Add-Member -NotePropertyName evidence -NotePropertyValue $first.evidence
+    $manualPath = Join-Path $first.evidence 'manual-recovery.json'
+    $manual = [pscustomobject]@{ status='ManuallyRecovered'; normalMessageLoopExit=$true; fixtureRemoved=$true
+        processId=$identity.processId; executable=$identity.executable; processStarted=$identity.processStarted; ended=(Get-Date).ToUniversalTime().ToString('o') }
+    Save-CheckJson $manualPath $manual
+    $unknownQuery = { param($processId) [pscustomobject]@{ State='Unknown'; Reason='拒绝访问' } }
+    if ((Get-CheckProcessState $identity -Query $unknownQuery).state -ne 'Exited') { throw '已核对完整身份的人工退出恢复记录未生效。' }
+    $manual.executable += '.other'
+    Save-CheckJson $manualPath $manual
+    if ((Get-CheckProcessState $identity -Query $unknownQuery).state -ne 'Unknown') { throw '人工恢复记录身份不符时不能判定原进程退出。' }
     $self.Dispose()
     Write-Output '执行器契约通过：遗漏入口、临时日志、正式状态写入、计划覆盖、超时存活、恢复去重、独立证据和进程身份。'
 } finally {

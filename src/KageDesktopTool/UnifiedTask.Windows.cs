@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -10,9 +11,14 @@ namespace Kage.Desktop;
 internal sealed partial class UnifiedTask
 {
     private readonly Dictionary<IntPtr, long> dialogActivity = new();
+    private readonly HashSet<Window> modalWindows = [];
+    private Window? lastPanel;
     private WinEventCallback? windowEvent;
     private IntPtr windowEvents, foregroundEvents;
     private IntPtr lastDialog;
+    private IntPtr lastForeground, foregroundBeforeSwitcher;
+    private Window? panelBeforeSwitcher;
+    private bool switcherOpen;
 
     private static IntPtr HandleOf(Window? window) => window == null ? IntPtr.Zero : new WindowInteropHelper(window).Handle;
 
@@ -20,7 +26,11 @@ internal sealed partial class UnifiedTask
         && IsShown(HandleOf(window));
 
     private static bool IsShown(IntPtr window) => WindowsDesktop.IsWindowVisible(window) && !IsIconic(window)
-        && DwmGetWindowAttribute(window, 14, out var cloak, sizeof(int)) == 0 && cloak == 0;
+        && IsUncloaked(window);
+
+    private static bool IsUncloaked(IntPtr window) => DwmGetWindowAttribute(window, 14, out var cloak, sizeof(int)) == 0 && cloak == 0;
+    internal bool IsOnCurrentDesktop(Window window) => IsUncloaked(HandleOf(window));
+    internal bool OwnsTaskWindow(IntPtr hwnd) => hwnd == Handle || InOwnerChain(hwnd);
 
     private bool IsShownFolder(FolderHeader folder)
     {
@@ -31,6 +41,42 @@ internal sealed partial class UnifiedTask
     }
 
     private bool IsPanel(IntPtr hwnd) => hwnd == HandleOf(runtime.NotesPanel) || hwnd == HandleOf(runtime.NotesLayout?.Bookmark);
+
+    internal void TrackPanel(Window window)
+    {
+        window.Activated += (_, _) => lastPanel = window;
+        window.IsKeyboardFocusWithinChanged += (_, e) => { if (e.NewValue is true) lastPanel = window; };
+        window.PreviewMouseDown += (_, _) => lastPanel = window;
+        window.Closed += (_, _) => { if (ReferenceEquals(lastPanel, window)) lastPanel = null; };
+    }
+
+    internal void RecordPanelPointerUse(FolderHeader folder) => lastPanel = folder;
+
+    private bool ActivatePanel(Window? panel)
+    {
+        if (panel is FolderHeader folder)
+            return IsShownFolder(folder) && IsWindowEnabled(folder.Handle) && WindowsDesktop.FocusFolder(folder.Handle);
+        return IsShown(panel) && IsWindowEnabled(HandleOf(panel)) && ActivateWindow(HandleOf(panel));
+    }
+
+    private bool ActivateWindow(IntPtr hwnd) => runtime.PreserveSelectionWhileActivating(hwnd, () => SetForegroundWindow(hwnd));
+
+    internal bool ModalAllows(Window? allowed = null)
+    {
+        var modal = CurrentDialog(modalOnly: true);
+        if (modal != IntPtr.Zero)
+        {
+            if (modal == HandleOf(allowed)) return true;
+            ActivateWindow(modal);
+            runtime.ReportTaskBlocked("请先处理当前工具对话框，再继续操作。");
+            return false;
+        }
+        if (!HasRemoteModal()) return true;
+        BlockRemoteModal();
+        return false;
+    }
+
+    private void BlockRemoteModal() => runtime.ReportTaskBlocked("其他虚拟桌面上的工具对话框正在等待处理。请自行返回该桌面处理后重试。");
 
     private bool InOwnerChain(IntPtr hwnd)
     {
@@ -48,14 +94,33 @@ internal sealed partial class UnifiedTask
     private bool IsDialog(IntPtr hwnd) => hwnd != Handle && !IsPanel(hwnd) && InOwnerChain(hwnd)
         && (HwndSource.FromHwnd(hwnd)?.RootVisual is Window || IsNativeDialog(hwnd));
 
-    private IntPtr CurrentDialog()
+    private bool IsModal(IntPtr hwnd) => modalWindows.Any(window => HandleOf(window) == hwnd)
+        || IsNativeDialog(hwnd) && GetWindow(hwnd, 4) is var owner && owner != IntPtr.Zero && !IsWindowEnabled(owner);
+
+    private bool HasRemoteModal()
+    {
+        if (IsWindowEnabled(Handle)) return false;
+        var found = false;
+        EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
+        {
+            found = IsWindowEnabled(hwnd) && WindowsDesktop.IsWindowVisible(hwnd) && !IsIconic(hwnd)
+                && IsDialog(hwnd) && IsModal(hwnd) && !IsShown(hwnd);
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private IntPtr CurrentDialog(bool modalOnly = false)
     {
         var foreground = WindowsDesktop.GetForegroundWindow();
         var best = IntPtr.Zero;
         var bestActivity = long.MinValue;
         EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
         {
-            if (!IsWindowEnabled(hwnd) || !IsShown(hwnd) || !IsDialog(hwnd)) return true;
+            if (!IsWindowEnabled(hwnd) || !IsShown(hwnd) || !IsDialog(hwnd)
+                || modalOnly && !IsModal(hwnd)) return true;
+            // 按原生叠放次序查找，已被选择器禁用的所有者无需参与。
+            if (modalOnly) { best = hwnd; return false; }
             var lastActive = hwnd == foreground ? long.MaxValue : dialogActivity.GetValueOrDefault(hwnd);
             if (lastActive <= bestActivity) return true;
             best = hwnd;
@@ -67,12 +132,32 @@ internal sealed partial class UnifiedTask
 
     private void StartWindowObservation()
     {
+        lastForeground = WindowsDesktop.GetForegroundWindow();
         windowEvent = ObserveWindow;
         // 本进程 HWND 的可见性与位置可在原生模态消息循环内改变。
         windowEvents = SetWinEventHook(0x8001, 0x8018, IntPtr.Zero, windowEvent, (uint)Environment.ProcessId, 0, 0);
         foregroundEvents = SetWinEventHook(3, 3, IntPtr.Zero, windowEvent, 0, 0, 0);
         if (windowEvents == IntPtr.Zero || foregroundEvents == IntPtr.Zero)
             throw new InvalidOperationException("无法观察统一任务的窗口变化。");
+    }
+
+    private void ObserveTaskActivation(IntPtr hwnd)
+    {
+        var inSwitcher = WindowsDesktop.IsTaskSwitchSurface(hwnd, includeTaskbar: false);
+        if (inSwitcher && !switcherOpen)
+        {
+            foregroundBeforeSwitcher = lastForeground;
+            panelBeforeSwitcher = lastPanel;
+        }
+        else if (switcherOpen && !inSwitcher)
+        {
+            // Shell 可能直接激活上次使用的 owned popup。退出切换器并返回原 HWND 时保留现场。
+            if (hwnd != Handle && hwnd != foregroundBeforeSwitcher && OwnsTaskWindow(hwnd))
+                QueueActivation(hwnd, panelBeforeSwitcher);
+            panelBeforeSwitcher = null;
+        }
+        switcherOpen = inSwitcher;
+        lastForeground = hwnd;
     }
 
     private void StopWindowObservation()
@@ -87,6 +172,7 @@ internal sealed partial class UnifiedTask
         switch (kind)
         {
             case 3: // EVENT_SYSTEM_FOREGROUND
+                ObserveTaskActivation(hwnd);
                 if (threadId == GetCurrentThreadId() && IsDialog(hwnd)) dialogActivity[hwnd] = ++activity;
                 var dialog = CurrentDialog();
                 if (dialog == lastDialog) return;

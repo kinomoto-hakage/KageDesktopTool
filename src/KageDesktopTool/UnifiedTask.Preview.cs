@@ -16,6 +16,7 @@ internal sealed partial class UnifiedTask
     private static readonly Brush PreviewBackground = Brushes.WhiteSmoke;
     private long previewRevision;
     private bool previewPending, placeholderRequested, renderingPreview, clearFailed;
+    internal Action<DrawingContext>? DrawCheckMarkers { private get; set; }
 
     private void ConfigurePreview()
     {
@@ -84,6 +85,12 @@ internal sealed partial class UnifiedTask
         {
             draw.DrawRectangle(PreviewBackground, null, new Rect(output));
             draw.DrawRectangle(new VisualBrush(preview), null, new Rect(output));
+            if (DrawCheckMarkers is { } mark)
+            {
+                draw.PushTransform(new ScaleTransform(output.Width / PreviewWidth, output.Height / PreviewHeight));
+                mark(draw);
+                draw.Pop();
+            }
         }
         var bitmap = new RenderTargetBitmap((int)output.Width, (int)output.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(frame);

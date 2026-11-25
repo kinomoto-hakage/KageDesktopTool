@@ -68,6 +68,7 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public bool FoldersVisible { get; init; } = true;
     public bool DesktopDoubleClickEnabled { get; init; } = true;
     public bool NotificationsEnabled { get; init; } = true;
+    public bool TaskOnCurrentDesktopOnly { get; init; }
     public PendingRootMigration? RootMigration { get; init; }
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
     public NotesLayoutSnapshot? NotesLayout { get; init; }
@@ -109,6 +110,7 @@ public interface IDesktopWorkspace
     Task<OperationResult> SetStartupAsync(bool enabled);
     Task<OperationResult> SetNotificationsAsync(bool enabled);
     Task<OperationResult> SetDesktopDoubleClickAsync(bool enabled);
+    Task<OperationResult> SetTaskOnCurrentDesktopOnlyAsync(bool currentOnly);
     Task<OperationResult> RestoreBackupAsync();
     Task<OperationResult> ConfirmPendingCreateAsync();
     Task<OperationResult> RefreshAsync(IReadOnlyList<DisplayArea> displays);
@@ -177,6 +179,8 @@ public sealed record WorkspaceState
     public RetainedFolder[] RetainedFolders { get; init; } = [];
     public bool NotificationsEnabled { get; init; } = true;
     public bool DesktopDoubleClickEnabled { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TaskOnCurrentDesktopOnly { get; init; }
     public PendingRootMigration? PendingRootMigration { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NotesArea? NotesArea { get; init; }

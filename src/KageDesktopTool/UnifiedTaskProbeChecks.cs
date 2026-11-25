@@ -25,9 +25,18 @@ internal static class UnifiedTaskProbeChecks
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    internal static int Run(string phase = "preview", string? existingFixture = null)
+    internal static Point FindMarkedTaskPoint(bool close, double dpi) => Representative.FindTaskViewPoint(close, dpi, product: true);
+
+    internal static void PaintTaskMarkers(DrawingContext draw)
+    {
+        draw.DrawRectangle(Brushes.Magenta, null, new Rect(8, 8, 20, 20));
+        draw.DrawRectangle(Brushes.Cyan, null, new Rect(612, 372, 20, 20));
+    }
+
+    internal static int Run(string phase = "preview", string? existingFixture = null, bool product = false)
     {
         if (phase is not ("preview" or "desktops" or "desktops-modal" or "dialogs" or "close" or "peek" or "peek-transparent" or "peek-minimized" or "recovery" or "restart-child" or "lock")) throw new ArgumentException("未知统一任务实验阶段", nameof(phase));
+        if (product && phase is not ("desktops" or "desktops-modal" or "recovery" or "restart-child" or "lock")) throw new ArgumentException("未知正式统一任务恢复阶段", nameof(phase));
         using var session = new DesktopCheckSession("unified-task-probe", new PointerEventAdapter());
         var evidence = DesktopCheckSession.EvidenceFor("unified-task-probe");
         var workspaceFixture = phase == "recovery" ? Path.Combine(evidence, "recovery-fixture") : existingFixture ?? session.DirectoryPath;
@@ -86,40 +95,53 @@ internal static class UnifiedTaskProbeChecks
                     windowsBuild = $"{windowsVersion?.GetValue("CurrentBuild")}.{windowsVersion?.GetValue("UBR")}", displays = WindowsDesktop.Displays(),
                     processId = Environment.ProcessId, processStarted = Process.GetCurrentProcess().StartTime.ToUniversalTime(),
                     executable = Environment.ProcessPath, fixture = session.DirectoryPath, workspaceFixture,
-                    phase, candidate = "屏内全透明 WPF 代表窗口＋真实 Folder＋DWM 自定义位图；跨桌面独立试验内部 Shell 固定接口",
+                    phase, product, candidate = product ? "正式 Runtime、Folder、便签与统一任务" : "屏内全透明 WPF 代表窗口＋真实 Folder＋DWM 自定义位图",
                     contractRevision = "2026-11-13：仅允许用户从全部桌面列表显式选择已移动远端任务时由 Shell 原生切换" });
-                IDesktopWorkspace workspace = new DesktopWorkspace(new JsonWorkspaceStore(Path.Combine(workspaceFixture, "状态")), new NoStartup());
-                Require((await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded, "隔离工作区初始化失败");
+                var shortcuts = Directory.CreateDirectory(Path.Combine(workspaceFixture, "快捷方式")).FullName;
+                IDesktopWorkspace workspace = new DesktopWorkspace(new JsonWorkspaceStore(Path.Combine(workspaceFixture, "状态")), new NoStartup(), new WindowsFolderShell(shortcuts));
+                Require((await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: product)).Succeeded, "隔离工作区初始化失败");
                 if (phase != "restart-child")
                     Require((await workspace.SelectRootAsync(Path.Combine(workspaceFixture, "内容"))).Succeeded, "隔离根目录建立失败");
                 session.ShowDesktop();
-                runtime = new Runtime(workspace, Path.Combine(session.DirectoryPath, "结果"));
-                representative = new Representative(trace, phase != "peek-minimized", phase == "peek-minimized");
-                representative.Activated = () =>
+                runtime = new Runtime(workspace, Path.Combine(session.DirectoryPath, "结果"), enableUnifiedTask: product);
+                if (product)
                 {
-                    var root = new WindowInteropHelper(representative.Window).Handle;
-                    if (GetForegroundWindow() != root || runtime.Exiting) return;
-                    var popup = root;
-                    for (var depth = 0; depth < 8; depth++)
+                    Require(runtime.TaskEntry != null, "正式 Runtime 未建立统一任务");
+                    await runtime.OpenNotesPanelAsync(activate: false);
+                    Require(runtime.NotesPanel != null, "正式 Runtime 未建立便签区");
+                }
+                else
+                {
+                    representative = new Representative(trace, phase != "peek-minimized", phase == "peek-minimized");
+                    representative.Activated = () =>
                     {
-                        var next = GetLastActivePopup(popup);
-                        if (next == IntPtr.Zero || next == popup) break;
-                        popup = next;
-                    }
-                    if (popup != root && IsWindowEnabled(popup) && WindowsDesktop.IsWindowVisible(popup)
-                        && DwmGetWindowAttribute(popup, 14, out var cloaked, 4) == 0 && cloaked == 0)
-                    { SetForegroundWindow(popup); return; }
-                    var panel = runtime.Headers.Values.FirstOrDefault(header => header.IsVisible && IsWindowEnabled(header.Handle));
-                    if (panel != null) { panel.Activate(); panel.Focus(); }
-                    else SetForegroundWindow(FindWindow("Progman", null));
-                };
-                representative.Update([], "没有可见面板");
+                        var root = new WindowInteropHelper(representative.Window).Handle;
+                        if (GetForegroundWindow() != root || runtime.Exiting) return;
+                        var popup = root;
+                        for (var depth = 0; depth < 8; depth++)
+                        {
+                            var next = GetLastActivePopup(popup);
+                            if (next == IntPtr.Zero || next == popup) break;
+                            popup = next;
+                        }
+                        if (popup != root && IsWindowEnabled(popup) && WindowsDesktop.IsWindowVisible(popup)
+                            && DwmGetWindowAttribute(popup, 14, out var cloaked, 4) == 0 && cloaked == 0)
+                        { SetForegroundWindow(popup); return; }
+                        var panel = runtime.Headers.Values.FirstOrDefault(header => header.IsVisible && IsWindowEnabled(header.Handle));
+                        if (panel != null) { panel.Activate(); panel.Focus(); }
+                        else SetForegroundWindow(FindWindow("Progman", null));
+                    };
+                    representative.Update([], "没有可见面板");
+                }
                 if (phase == "restart-child")
                 {
                     Require(workspace.Snapshot.Folders.Count == 1 && workspace.Snapshot.Folders[0].Folder.Frosted
                         && File.ReadAllText(Path.Combine(workspace.Snapshot.Folders[0].ActualPath, "恢复保留.txt")) == "统一任务恢复字节\r\n中文",
                         "真实新进程未恢复原隔离记录、样式或文件字节");
-                    representative.Update(runtime.Headers.Values, "真实新进程恢复原内容与样式");
+                    if (product)
+                        Require(workspace.Snapshot.FoldersVisible && workspace.Snapshot.NotesLayout is { Pinned: false, Panel: null, Bookmark: not null }
+                            && workspace.Notes!.Items.Single().Body == "统一任务恢复便签", "新进程未恢复 Folder 全体显示或保留便签收纳与正文");
+                    representative?.Update(runtime.Headers.Values, "真实新进程恢复原内容与样式");
                     await Snapshot("28-process-restarted");
                     Write("restart-result.json", new { status = "NeedsReview", gatePassed = false, restoredContents = true, processId = Environment.ProcessId });
                     exit = 2;
@@ -139,7 +161,7 @@ internal static class UnifiedTaskProbeChecks
                 }
                 if (phase == "desktops")
                 {
-                    await ProbeVirtualDesktop();
+                    await ProbeVirtualDesktop(workspace);
                     exit = 2;
                     return;
                 }
@@ -159,7 +181,7 @@ internal static class UnifiedTaskProbeChecks
                 {
                     Require((await workspace.CreateFolderAsync("统一任务夹具甲")).Succeeded, "Peek 夹具建立失败");
                     runtime.Render();
-                    representative.Update(runtime.Headers.Values, "任务栏与 Peek 候选");
+                    representative!.Update(runtime.Headers.Values, "任务栏与 Peek 候选");
                     await Task.Delay(1200);
                     await HoverTaskbar("21-visible");
                     var released = runtime.Headers.Values.ToArray();
@@ -178,7 +200,7 @@ internal static class UnifiedTaskProbeChecks
                 Require((await workspace.CreateFolderAsync("统一任务夹具甲")).Succeeded, "首个真实 Folder 建立失败");
                 runtime.Render();
                 await Task.Delay(600);
-                representative.Update(runtime.Headers.Values, "一个普通 Folder");
+                representative!.Update(runtime.Headers.Values, "一个普通 Folder");
                 await Snapshot("02-one-plain");
 
                 Require((await workspace.CreateFolderAsync("统一任务夹具乙")).Succeeded, "第二个真实 Folder 建立失败");
@@ -243,6 +265,8 @@ internal static class UnifiedTaskProbeChecks
         };
         app.Run();
         return exit;
+
+        IntPtr TaskHandle() => runtime!.TaskEntry?.Handle ?? new WindowInteropHelper(representative!.Window).Handle;
 
         async Task Snapshot(string name)
         {
@@ -363,9 +387,21 @@ internal static class UnifiedTaskProbeChecks
             Require((await workspace.ApplyAppearanceAsync(style)).Succeeded && (await workspace.ToggleFolderAsync(folder.Folder.Id)).Succeeded, "恢复夹具样式／展开保存失败");
             await workspace.RefreshAsync(WindowsDesktop.Displays()); runtime!.Render();
             var before = workspace.Snapshot.Folders.Select(item => item.Folder).ToArray();
-            var root = new WindowInteropHelper(representative!.Window).Handle;
-            using (var pin = new DesktopPinCandidate()) { pin.Pin(root); Require(pin.IsPinned(root), "恢复前候选固定失败"); }
-            representative.Update(runtime.Headers.Values, "Explorer 重建前的真实面板组合");
+            var root = TaskHandle();
+            using (var pin = new DesktopPinCandidate())
+            {
+                if (!product) pin.Pin(root);
+                await DesktopCheckSession.WaitAsync(() => pin.IsPinned(root), "恢复前统一任务固定失败");
+            }
+            if (product)
+            {
+                var notes = runtime.NotesPanel!;
+                notes.Body.Text = "统一任务恢复便签";
+                Require(await runtime.NotesLayout!.RequestStowAsync(), "Explorer 检查前便签未保存收纳");
+                runtime.ToggleFolderVisibility();
+                Require(!workspace.Snapshot.FoldersVisible, "Explorer 检查前 Folder 未隐藏");
+            }
+            representative?.Update(runtime.Headers.Values, "Explorer 重建前的真实面板组合");
             await Snapshot("24-before-explorer");
             var journal = DesktopRecoveryChecks.CreateJournal(session.DirectoryPath, Path.Combine(evidence, "explorer"));
             var originalExplorerPaths = DesktopRecoveryChecks.ExplorerPaths();
@@ -381,15 +417,22 @@ internal static class UnifiedTaskProbeChecks
                 await DesktopCheckSession.WaitAsync(() => WindowsDesktop.Host() != IntPtr.Zero, "Explorer 宿主未恢复");
                 await runtime.RefreshDesktopSessionAsync();
                 await DesktopCheckSession.WaitAsync(() => runtime.DesktopAvailable, "Folder 未随 Explorer 重建恢复");
-                representative.RegisterWithShell();
+                representative?.RegisterWithShell();
                 await Task.Delay(600);
                 using var pin = await DesktopPinCandidate.WaitReadyAsync((attempt, error) =>
                     trace.Add(new { operation = "WaitForShellServices", attempt, hresult = error.HResult, error = error.Message }));
                 var fixedBeforeRepair = pin.IsPinned(root);
-                if (!fixedBeforeRepair) pin.Pin(root);
+                if (!product && !fixedBeforeRepair) pin.Pin(root);
                 Write("explorer-pin-recovery.json", new { fixedBeforeRepair, fixedAfterRepair = pin.IsPinned(root) });
+                if (product)
+                {
+                    await DesktopCheckSession.WaitAsync(() => pin.IsPinned(root) && runtime.TaskEntry?.ShellNotice == null,
+                        "正式 Runtime 未恢复原统一任务的固定显示");
+                    Require(runtime.TaskEntry?.Handle == root && !workspace.Snapshot.FoldersVisible
+                        && workspace.Snapshot.NotesLayout is { Pinned: false, Panel: null, Bookmark: not null }, "Explorer 改变代表身份或会话显隐");
+                }
                 Require(workspace.Snapshot.Folders.Select(item => item.Folder).SequenceEqual(before), "Explorer 重建改变了隔离记录或有效几何／样式");
-                representative.Update(runtime.Headers.Values, "Explorer 重建后的面板组合");
+                representative?.Update(runtime.Headers.Values, "Explorer 重建后的面板组合");
                 await Snapshot("25-explorer-restored");
                 await ObserveTray();
             });
@@ -413,16 +456,17 @@ internal static class UnifiedTaskProbeChecks
                 }
             }
             Require(File.ReadAllText(Path.Combine(workspace.Snapshot.Folders.Single().ActualPath, "恢复保留.txt")) == "统一任务恢复字节\r\n中文", "Explorer 恢复改变文件字节");
-            runtime.Dispose(); representative.CompleteExit();
+            runtime.Dispose(); representative?.CompleteExit();
             var token = Guid.NewGuid().ToString("N");
             File.WriteAllText(Path.Combine(workspaceFixture, "restart-owner.json"), JsonSerializer.Serialize(new { token }));
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true,
                 ArgumentList = { "--unified-task-restart-child-check", workspaceFixture } };
+            if (product) start.ArgumentList.Add("--product");
             start.Environment["KAGE_CHECK_EVIDENCE_DIRECTORY"] = Path.Combine(evidence, "restart-child");
             start.Environment["KAGE_UNIFIED_RESTART_TOKEN"] = token;
             var child = restartChild = Process.Start(start)!;
             Write("restart-process.json", new { processId = child.Id, processStarted = child.StartTime.ToUniversalTime(), executable = Environment.ProcessPath,
-                command = new[] { Environment.ProcessPath, "--unified-task-restart-child-check", workspaceFixture } });
+                command = start.ArgumentList.Prepend(Environment.ProcessPath) });
             // 子进程存活时保留父检查；外层执行器超时后仍由父身份阻断后续输入。
             await child.WaitForExitAsync();
             Write("restart-exit.json", new { processId = child.Id, child.ExitCode, processExited = child.HasExited });
@@ -468,7 +512,7 @@ internal static class UnifiedTaskProbeChecks
             Require((await workspace.ApplyAppearanceAsync(appearance)).Succeeded, "锁屏夹具样式保存失败");
             runtime!.Render();
             var before = workspace.Snapshot.Folders.Select(item => item.Folder).ToArray();
-            var root = new WindowInteropHelper(representative!.Window).Handle;
+            var root = TaskHandle();
             var cursor = await Cursor();
             var journal = new DesktopRecoveryJournal(Path.Combine(evidence, "lock-recovery.json"), session.DirectoryPath, (int)cursor.X, (int)cursor.Y, []);
             var locked = false; var unlocked = false;
@@ -476,10 +520,11 @@ internal static class UnifiedTaskProbeChecks
             using var currentProcess = Process.GetCurrentProcess();
             var targetSession = currentProcess.SessionId;
             Require(WTSRegisterSessionNotification(root, 0), "锁屏会话通知注册失败");
-            session.Defer(() => { representative.SessionChanged = null; if (!WTSUnRegisterSessionNotification(root)) throw new InvalidOperationException("会话通知注销失败"); });
-            representative.SessionChanged = (change, sessionId) =>
+            var source = HwndSource.FromHwnd(root);
+            HwndSourceHook sessionHook = (IntPtr hwnd, int message, IntPtr reason, IntPtr sessionId, ref bool handled) =>
             {
-                if (sessionId != targetSession) return;
+                if (message != 0x2B1 || sessionId.ToInt32() != targetSession) return IntPtr.Zero;
+                var change = reason.ToInt32();
                 // 先保存会话事实；证据 IO 错误交主流程处理，不能逃出原生窗口消息。
                 if (change == 7) locked = true;
                 if (change == 8) unlocked = true;
@@ -490,8 +535,11 @@ internal static class UnifiedTaskProbeChecks
                     trace.Add(new { operation = "WtsSessionChange", change, sessionId, time = DateTimeOffset.Now });
                 }
                 catch (Exception error) { eventErrors.Add(error); }
+                return IntPtr.Zero;
             };
-            representative.Update(runtime.Headers.Values, "真实锁屏前的组合");
+            session.Defer(() => { source.RemoveHook(sessionHook); if (!WTSUnRegisterSessionNotification(root)) throw new InvalidOperationException("会话通知注销失败"); });
+            source.AddHook(sessionHook);
+            representative?.Update(runtime.Headers.Values, "真实锁屏前的组合");
             await Snapshot("32-before-lock");
             journal.Checkpoint("LockRequested");
             if (!LockWorkStation())
@@ -504,7 +552,7 @@ internal static class UnifiedTaskProbeChecks
             await Task.Delay(1200);
             await DesktopCheckSession.WaitAsync(() => runtime.DesktopAvailable, "解锁后原生桌面宿主未恢复");
             Require(workspace.Snapshot.Folders.Select(item => item.Folder).SequenceEqual(before), "锁屏／解锁改变隔离记录、样式或几何");
-            representative.Update(runtime.Headers.Values, "真实解锁后的组合");
+            representative?.Update(runtime.Headers.Values, "真实解锁后的组合");
             await Snapshot("33-after-unlock");
             await ObserveTray();
             systemRecoveryVerified = true;
@@ -514,15 +562,15 @@ internal static class UnifiedTaskProbeChecks
             Write("lock-result.json", new { status = "NeedsReview", gatePassed = false, locked, unlocked, recordsUnchanged = true });
         }
 
-        async Task ProbeVirtualDesktop()
+        async Task ProbeVirtualDesktop(IDesktopWorkspace workspace)
         {
             var desktops = new DesktopPinCandidate();
             session.Defer(desktops.Dispose);
             var before = desktops.DesktopIds();
             var original = desktops.CurrentDesktop();
-            var hwnd = new WindowInteropHelper(representative!.Window).Handle;
-            desktops.Pin(hwnd);
-            Require(desktops.IsPinned(hwnd), "内部 Shell 窗口固定没有生效");
+            var hwnd = TaskHandle();
+            if (!product) desktops.Pin(hwnd);
+            await DesktopCheckSession.WaitAsync(() => desktops.IsPinned(hwnd), "默认 Shell 窗口固定没有生效");
             Write("desktop-before.json", new { original, before, pinned = desktops.IsPinned(hwnd) });
             Guid? created = null;
             // 只允许删除本次新建且仍为当前的桌面，不能用快捷键猜测用户桌面身份。
@@ -549,12 +597,15 @@ internal static class UnifiedTaskProbeChecks
             created = added[0];
             Write("desktop-checkpoint.json", new { phase = "Created", original, before, created });
             Require(desktops.CurrentDesktop() == created, "新建桌面未成为当前桌面，停止系统操作");
-            representative.Update([], "第二个虚拟桌面的空状态");
+            representative?.Update([], "第二个虚拟桌面的空状态");
             await Snapshot("08-second-desktop");
             var pinnedOnCurrent = desktops.OnCurrent(hwnd);
             desktops.Unpin(hwnd);
-            representative.Update([], "用户取消全桌面显示的候选");
+            representative?.Update([], "用户取消全桌面显示的候选");
             await Snapshot("09-unpinned");
+            if (product)
+                Require(pinnedOnCurrent && !desktops.IsPinned(hwnd) && workspace.Snapshot.TaskOnCurrentDesktopOnly
+                    && runtime!.TaskEntry!.Handle == hwnd && !runtime.Exiting, "正式 Runtime 抢回用户取消固定或未记录其选择");
             Write("desktop-result.json", new { gatePassed = false, status = "NeedsReview", original, created,
                 pinnedOnCurrent, unpinned = !desktops.IsPinned(hwnd),
                 scope = "未改变系统 Alt+Tab 与任务栏的当前／全部桌面范围。需要分别核对真实 Shell 画面。" });
@@ -566,7 +617,7 @@ internal static class UnifiedTaskProbeChecks
             runtime!.Render();
             var desktops = new DesktopPinCandidate(); session.Defer(desktops.Dispose);
             var before = desktops.DesktopIds(); var original = desktops.CurrentDesktop(); Guid? created = null;
-            var root = new WindowInteropHelper(representative!.Window).Handle;
+            var root = TaskHandle();
             var cursor = await Cursor();
             var journal = new DesktopRecoveryJournal(Path.Combine(evidence, "scope-recovery.json"), session.DirectoryPath, (int)cursor.X, (int)cursor.Y, []);
             var scopes = new DesktopScopeProbeSettings();
@@ -591,12 +642,18 @@ internal static class UnifiedTaskProbeChecks
             };
             session.Defer(desktopRecovery);
             var style = runtime.CreateAppearance(workspace.Snapshot.Folders.Single().Folder.Id)!;
-            style.Owner = representative.Window; style.ShowInTaskbar = false;
+            if (product)
+            {
+                runtime.TaskEntry!.DrawCheckMarkers = PaintTaskMarkers;
+                runtime.TaskEntry.InvalidatePreview();
+            }
+            else { style.Owner = representative!.Window; style.ShowInTaskbar = false; }
             await ObserveWpfModal(style, async () =>
             {
                 var modal = new WindowInteropHelper(style).Handle;
-                desktops.Pin(root);
-                representative.UpdateDialog(style);
+                if (!product) desktops.Pin(root);
+                await DesktopCheckSession.WaitAsync(() => desktops.IsPinned(root), "默认统一任务在模态打开前未固定");
+                representative?.UpdateDialog(style);
                 await session.Input.KeyAsync(globalKeys, 0x44, 0x5B, 0x11);
                 await Task.Delay(1200);
                 var added = desktops.DesktopIds().Except(before).ToArray();
@@ -605,8 +662,8 @@ internal static class UnifiedTaskProbeChecks
                 journal.CaptureSystemState(new { original, before, created, scope = scopes.Original });
                 Require(desktops.CurrentDesktop() == created, "模态场景未进入新增桌面");
                 Write("29-modal-desktop-state.json", new { current = desktops.CurrentDesktop(), rootOnCurrent = desktops.OnCurrent(root), modalOnCurrent = desktops.OnCurrent(modal) });
-                if (desktops.OnCurrent(modal)) representative.UpdateDialog(style);
-                else representative.Update(runtime.Headers.Values, "当前桌面无可交互对话框，保留面板组合");
+                if (desktops.OnCurrent(modal)) representative?.UpdateDialog(style);
+                else representative?.Update(runtime.Headers.Values, "当前桌面无可交互对话框，保留面板组合");
                 var activationBefore = desktops.CurrentDesktop();
                 await ActivateFromTaskView(style, "30-pinned-modal-activation", requireExpected: desktops.OnCurrent(modal));
                 var activationAfter = desktops.CurrentDesktop();
@@ -621,6 +678,14 @@ internal static class UnifiedTaskProbeChecks
                 await Task.Delay(300);
                 desktops.SwitchFixtureDesktop(created.Value);
                 await Task.Delay(800);
+                if (product)
+                {
+                    runtime.ShowSettings();
+                    Require(desktops.CurrentDesktop() == created && !app.Windows.OfType<SettingsWindow>().Any()
+                        && runtime.Feedback.Entries.Any(item => item.Summary.Contains("其他虚拟桌面上的工具对话框")),
+                        "远端模态应提示并保留所在桌面，设置不另开窗口");
+                    Write("30-remote-modal-block.json", new { desktop = desktops.CurrentDesktop(), modalOnCurrent = desktops.OnCurrent(modal), blocked = true });
+                }
                 foreach (var mode in new[] { 1, 0 })
                 {
                     desktops.SwitchFixtureDesktop(original);
@@ -630,7 +695,7 @@ internal static class UnifiedTaskProbeChecks
                     desktops.SwitchFixtureDesktop(created.Value);
                     await Task.Delay(800);
                     Require(desktops.CurrentDesktop() == created, "范围验收前不在夹具桌面");
-                    representative.Update(runtime.Headers.Values, "用户移动任务后：远端模态不应自动召回");
+                    representative?.Update(runtime.Headers.Values, "用户移动任务后：远端模态不应自动召回");
                     await session.Input.HoldKeysAsync(globalKeys, [0x12, 0x09], async () =>
                     {
                         await Task.Delay(900);
@@ -796,9 +861,18 @@ internal static class UnifiedTaskProbeChecks
             await session.Input.KeyAsync(globalKeys, 0x09, 0x5B);
             shellOpen = true;
             await Task.Delay(1300);
-            var point = representative!.FindTaskViewPoint(close: false);
+            var dpi = WindowsDesktop.GetDpiForWindow(TaskHandle()) / 96d;
+            Point FindPoint() => product ? FindMarkedTaskPoint(close: false, dpi) : representative!.FindTaskViewPoint(close: false);
+            var point = FindPoint();
             var target = new DesktopInputTarget(app.Dispatcher, "经双角标定位的统一任务激活入口",
-                () => Task.FromResult(point), () => point);
+                () => Task.FromResult(Validate()), Validate);
+            Point Validate()
+            {
+                Require((FindPoint() - point).Length <= 4 && WindowsDesktop.IsTaskSwitchSurface(GetForegroundWindow())
+                    && WindowsDesktop.IsTaskSwitchSurface(WindowsDesktop.WindowFromPoint(new() { X = (int)point.X, Y = (int)point.Y })),
+                    "已无法核对隔离任务卡片的实时位置");
+                return point;
+            }
             DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, name + "-before.png"));
             await session.Input.ClickAsync(target);
             shellOpen = false;
@@ -808,7 +882,7 @@ internal static class UnifiedTaskProbeChecks
             var expectedHandle = expected == null ? FindWindow("Progman", null) : new WindowInteropHelper(expected).Handle;
             Write(name + ".json", new { expected = expectedHandle.ToInt64(), actual = active.ToInt64(),
                 expectedEnabled = IsWindowEnabled(expectedHandle),
-                ownerEnabled = IsWindowEnabled(new WindowInteropHelper(representative.Window).Handle),
+                ownerEnabled = IsWindowEnabled(TaskHandle()),
                 correct = active == expectedHandle });
             Require(!requireExpected || active == expectedHandle, "从真实统一任务激活未返回当前合法目标");
         }
@@ -996,7 +1070,6 @@ internal static class UnifiedTaskProbeChecks
         internal int CloseMessages { get; private set; }
         internal Action? ExitRequested { get; set; }
         internal Action? Activated { get; set; }
-        internal Action<int, int>? SessionChanged { get; set; }
 
         internal Representative(List<object> trace, bool transparent = false, bool minimized = false)
         {
@@ -1089,14 +1162,15 @@ internal static class UnifiedTaskProbeChecks
                 var scale = Math.Min(640.0 / value.PixelWidth, 400.0 / value.PixelHeight);
                 drawing.DrawImage(value, new Rect(0, 0, value.PixelWidth * scale, value.PixelHeight * scale));
                 // 仅隔离实验用双角标，供真实 Shell 点击前确定本候选的缩略图范围。
-                drawing.DrawRectangle(Brushes.Magenta, null, new Rect(8, 8, 20, 20));
-                drawing.DrawRectangle(Brushes.Cyan, null, new Rect(612, 372, 20, 20));
+                PaintTaskMarkers(drawing);
             }
             frame = Render(marked, 640, 400); image.Source = frame;
             Record("Invalidate", DwmInvalidateIconicBitmaps(handle));
         }
 
-        internal Point FindTaskViewPoint(bool close)
+        internal Point FindTaskViewPoint(bool close) => FindTaskViewPoint(close, VisualTreeHelper.GetDpi(Window).DpiScaleX);
+
+        internal static Point FindTaskViewPoint(bool close, double dpi, bool product = false)
         {
             var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
             using var bitmap = new System.Drawing.Bitmap(screen.Width, screen.Height);
@@ -1116,17 +1190,17 @@ internal static class UnifiedTaskProbeChecks
                 "角标存在歧义，拒绝点击其他应用");
             var scaleX = (b.X + b.Width / 2 - a.X - a.Width / 2) / 604;
             var scaleY = (b.Y + b.Height / 2 - a.Y - a.Height / 2) / 364;
-            Require(scaleX is > .1 and < 3 && Math.Abs(scaleX - scaleY) < .02, "双角标比例不符合本候选，拒绝关闭");
+            var tolerance = product ? Math.Max(scaleX, scaleY) * .2 : .02;
+            Require(scaleX is > .1 and < 3 && scaleY is > .1 and < 3 && Math.Abs(scaleX - scaleY) < tolerance,
+                $"双角标比例不符合任务卡片（{scaleX:F3}，{scaleY:F3}），拒绝点击");
             var left = a.X + a.Width / 2 - 18 * scaleX;
             var top = a.Y + a.Height / 2 - 18 * scaleY;
-            var dpi = VisualTreeHelper.GetDpi(Window).DpiScaleX;
             return close ? new Point(left + 640 * scaleX - 20 * dpi, top - 18 * dpi)
                 : new Point(left + 320 * scaleX, top + 200 * scaleY);
         }
 
         private IntPtr Hook(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
         {
-            if (message == 0x2B1) SessionChanged?.Invoke(wp.ToInt32(), lp.ToInt32());
             if (message == WindowsDesktop.TaskbarCreated && !disposing)
                 Window.Dispatcher.BeginInvoke(() =>
                 {

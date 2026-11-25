@@ -160,6 +160,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("中断迁移不同字节及归属冲突保留证据", MigrationRecoveryChecks.ConflictingContents),
     ("全体显隐保留占位、失败回退与会话状态", DesktopVisibilityChecks.Session),
     ("全体显隐开关兼容旧状态与保存失败", DesktopVisibilityChecks.Preference),
+    ("统一任务桌面范围兼容旧配置与重启", DesktopVisibilityChecks.TaskDesktopScope),
     ("桌面会话不可用保留内容及恢复状态", DesktopSessionChecks.Availability),
     ("桌面会话恢复不打断或重复文件移动", DesktopSessionChecks.DuringMove)
 };

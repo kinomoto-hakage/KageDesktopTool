@@ -15,7 +15,24 @@ internal static class WindowsDesktop
 {
     internal static readonly int TaskbarCreated = (int)RegisterWindowMessage("TaskbarCreated");
 
+    internal static uint ExplorerProcessId()
+    {
+        GetWindowThreadProcessId(GetShellWindow(), out var process);
+        return process;
+    }
+
     internal static void FocusDesktop() => SetForegroundWindow(FindWindow("Progman", null));
+
+    internal static bool FocusFolder(IntPtr window)
+    {
+        // Explorer 子窗口的顶层前景和键盘焦点是两个 HWND。
+        var root = GetAncestor(window, 2); // GA_ROOT
+        if (root == IntPtr.Zero) return false;
+        SetForegroundWindow(root);
+        SetFocus(window);
+        var focused = GetFocus();
+        return focused == window || IsChild(window, focused);
+    }
 
     // 通知区域位于主任务栏；不能使用可能处于其他 DPI 的设置窗口计算图标尺寸。
     internal static System.Drawing.Size TrayIconSize()
@@ -197,6 +214,18 @@ internal static class WindowsDesktop
         return shell != 0 && shell == process;
     }
 
+    internal static bool IsTaskSwitchSurface(IntPtr hwnd, bool includeTaskbar = true)
+    {
+        var root = GetAncestor(hwnd, 2);
+        if (!IsClass(root, "XamlExplorerHostIslandWindow") && !IsClass(root, "MultitaskingViewFrame")
+            && !IsClass(root, "TaskSwitcherWnd")
+            && !(includeTaskbar && (IsClass(root, "Shell_TrayWnd") || IsClass(root, "Shell_SecondaryTrayWnd"))))
+            return false;
+        GetWindowThreadProcessId(root, out var owner);
+        GetWindowThreadProcessId(GetShellWindow(), out var shell);
+        return shell != 0 && owner == shell;
+    }
+
     private static bool IsClass(IntPtr window, string expected)
     {
         var name = new StringBuilder(32);
@@ -269,6 +298,8 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetFocus();
     [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT point, uint flags);

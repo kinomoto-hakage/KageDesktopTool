@@ -45,6 +45,7 @@ internal sealed class MoveDialog : Window
 
     internal void Cancel()
     {
+        if (finished || cancellation.IsCancellationRequested) return;
         cancellation.Cancel();
         status.Text = "已请求取消，正在核对当前项目；此前完成的移动保留。";
         cancel.IsEnabled = false;

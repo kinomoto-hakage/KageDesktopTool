@@ -517,6 +517,17 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         return new(Outcome.Success, "图标选择已保存。");
     });
 
+    public Task<OperationResult> SetTaskOnCurrentDesktopOnlyAsync(bool currentOnly) => Run(() =>
+    {
+        if (blocked) return Locked();
+        if (state.TaskOnCurrentDesktopOnly == currentOnly) return new(Outcome.Skipped, "统一任务的桌面范围未改变。");
+        var next = state with { TaskOnCurrentDesktopOnly = currentOnly };
+        store.Save(next);
+        state = next;
+        snapshot = snapshot with { TaskOnCurrentDesktopOnly = currentOnly };
+        return new(Outcome.Success, "已记住 Windows 中选择的统一任务桌面范围。");
+    }, preserveLayout: true);
+
     public AppearanceInteraction? BeginAppearance(Guid id)
     {
         var current = snapshot;
@@ -685,6 +696,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         snapshot = new(state.Root, state.StartupEnabled, state.IconChoice, rendered.AsReadOnly(), blocked, messages.AsReadOnly())
             { DesktopAvailable = desktopAvailable, NotificationsEnabled = state.NotificationsEnabled,
                 FoldersVisible = snapshot.FoldersVisible, DesktopDoubleClickEnabled = state.DesktopDoubleClickEnabled,
+                TaskOnCurrentDesktopOnly = state.TaskOnCurrentDesktopOnly,
                 RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery), NotesLayout = notesPlacement };
     }
 }

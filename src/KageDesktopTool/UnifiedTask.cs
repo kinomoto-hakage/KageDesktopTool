@@ -17,12 +17,12 @@ internal sealed partial class UnifiedTask : IDisposable
     private long activity;
     private bool disposed;
     private bool shellRegistered;
-    private bool registrationFailed;
     internal IntPtr Handle { get; }
 
     internal UnifiedTask(Runtime runtime)
     {
         this.runtime = runtime;
+        pinPending = !runtime.Workspace.Snapshot.TaskOnCurrentDesktopOnly;
         var workArea = SystemParameters.WorkArea;
         // 代表使用通过先行验证的屏内全透明窗口，实际面板继续使用各自的桌面宿主。
         representative = new Window
@@ -50,11 +50,12 @@ internal sealed partial class UnifiedTask : IDisposable
         }
     }
 
-    internal void Own(Window window, Window? parent, bool dialog)
+    internal void Own(Window window, Window? parent, bool dialog, bool modal = false)
     {
         window.ShowInTaskbar = false;
         window.Owner = parent ?? representative;
         if (!dialog) return;
+        if (modal) modalWindows.Add(window);
         window.Activated += (_, _) =>
         {
             dialogActivity[HandleOf(window)] = ++activity;
@@ -63,6 +64,7 @@ internal sealed partial class UnifiedTask : IDisposable
         window.IsVisibleChanged += (_, _) => InvalidatePreview();
         window.Closed += (_, _) =>
         {
+            modalWindows.Remove(window);
             InvalidatePreview();
         };
     }
@@ -70,27 +72,11 @@ internal sealed partial class UnifiedTask : IDisposable
     internal MessageBoxResult ShowPrompt(Window? owner, string question, string title, MessageBoxButton buttons)
         => MessageBox.Show(owner ?? representative, question, title, buttons);
 
-    internal void RegisterWithShell()
+    private void RegisterWithShell()
     {
-        if (disposed) return;
-        try
-        {
-            WithTaskbar(taskbar => taskbar.AddTab(Handle));
-            shellRegistered = true;
-            registrationFailed = false;
-            InvalidatePreview();
-        }
-        catch (COMException)
-        {
-            if (!registrationFailed) runtime.ReportStatus("统一任务暂无法与任务栏重新连接，仍可从托盘操作。");
-            registrationFailed = true;
-        }
-    }
-
-    internal void RetryShellRegistration()
-    {
-        if (registrationFailed) RegisterWithShell();
-        else if (clearFailed) InvalidatePreview();
+        WithTaskbar(taskbar => taskbar.AddTab(Handle));
+        shellRegistered = true;
+        InvalidatePreview();
     }
 
     private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
@@ -99,7 +85,7 @@ internal sealed partial class UnifiedTask : IDisposable
         switch (message)
         {
             case 0x0006 when (wp.ToInt64() & 0xffff) != 0: // WM_ACTIVATE
-                representative.Dispatcher.BeginInvoke(DispatcherPriority.Input, ActivateToolWindow);
+                QueueActivation(Handle, lastPanel);
                 break;
             case 0x0084: // WM_NCHITTEST
                 handled = true;
@@ -107,7 +93,7 @@ internal sealed partial class UnifiedTask : IDisposable
             case 0x0010: // WM_CLOSE
             case 0x0112 when (wp.ToInt64() & 0xfff0) == 0xf060: // SC_CLOSE
                 handled = true;
-                runtime.Dispatch(() => runtime.ReportStatus("请从托盘退出 KageDesktopTool。"));
+                runtime.RequestExit();
                 break;
             case 0x0323: // WM_DWMSENDICONICTHUMBNAIL
             case 0x0326: // WM_DWMSENDICONICLIVEPREVIEWBITMAP
@@ -121,15 +107,30 @@ internal sealed partial class UnifiedTask : IDisposable
         return IntPtr.Zero;
     }
 
-    private void ActivateToolWindow()
+    private void QueueActivation(IntPtr activated, Window? recentPanel) => representative.Dispatcher.BeginInvoke(
+        DispatcherPriority.Input, new Action(() => ActivateToolWindow(activated, recentPanel)));
+
+    private void ActivateToolWindow(IntPtr activated, Window? recentPanel)
     {
-        if (disposed || runtime.Exiting || WindowsDesktop.GetForegroundWindow() != Handle) return;
-        var dialog = CurrentDialog();
-        if (dialog != IntPtr.Zero) SetForegroundWindow(dialog);
-        else if (IsShown(runtime.NotesPanel)) runtime.NotesPanel!.Activate();
-        else if (runtime.Headers.Values.FirstOrDefault(IsShownFolder) is { } folder) folder.Activate();
-        else WindowsDesktop.FocusDesktop();
-        LowerRepresentative();
+        if (disposed || runtime.Exiting || WindowsDesktop.GetForegroundWindow() != activated) return;
+        try
+        {
+            var modal = CurrentDialog(modalOnly: true);
+            if (modal != IntPtr.Zero) { ActivateWindow(modal); return; }
+            if (HasRemoteModal())
+            {
+                BlockRemoteModal();
+                WindowsDesktop.FocusDesktop();
+                return;
+            }
+            var dialog = CurrentDialog();
+            if (dialog != IntPtr.Zero && ActivateWindow(dialog)) return;
+            if (ActivatePanel(recentPanel) || ActivatePanel(runtime.NotesPanel)) return;
+            foreach (var folder in runtime.Workspace.Snapshot.Folders)
+                if (runtime.Headers.TryGetValue(folder.Folder.Id, out var header) && ActivatePanel(header)) return;
+            WindowsDesktop.FocusDesktop();
+        }
+        finally { LowerRepresentative(); }
     }
 
     private void LowerRepresentative() => WindowsDesktop.SetWindowPos(Handle, new IntPtr(1), 0, 0, 0, 0, 0x13);

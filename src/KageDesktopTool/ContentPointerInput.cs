@@ -32,7 +32,8 @@ internal sealed class ContentPointerInput : IDisposable
     private long lastPointerDown;
     private Point lastPointerScreen;
     private string? lastPointerPath;
-    internal bool Active => origin != null || boxing || menuOpen || contents.Renaming;
+    internal bool Active => ActiveOutsideRename || contents.Renaming;
+    internal bool ActiveOutsideRename => origin != null || boxing || menuOpen;
     internal bool OwnsCommandWindow(IntPtr window) => menuOpen && ShellContextMenu.OwnsWindow(window);
 
     internal ContentPointerInput(FolderContents contents)

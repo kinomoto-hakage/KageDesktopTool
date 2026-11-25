@@ -24,6 +24,7 @@ internal sealed class WindowsSelectionInput : IDisposable
     private IntPtr keyboardHook;
     private IntPtr foregroundHook;
     private bool disposed;
+    private bool taskSwitcherActive;
     private (IntPtr Window, uint From, uint Through) visibilityForeground;
 
     internal WindowsSelectionInput(Runtime runtime, SelectionCoordinator selection)
@@ -48,10 +49,13 @@ internal sealed class WindowsSelectionInput : IDisposable
     }
 
     private bool InFolder(IntPtr window)
+        => FolderAt(window) != null;
+
+    private FolderHeader? FolderAt(IntPtr window)
     {
         foreach (var header in runtime.Headers.Values)
-            if (header.OwnsInputWindow(window)) return true;
-        return false;
+            if (header.OwnsInputWindow(window)) return header;
+        return null;
     }
 
     private bool OnDesktop(IntPtr window)
@@ -73,7 +77,12 @@ internal sealed class WindowsSelectionInput : IDisposable
             var window = press || kind == WindowsMouseMessage.LeftUp
                 ? WindowsDesktop.WindowFromPoint(input.Point) : IntPtr.Zero;
             if (keyboardHook != IntPtr.Zero) desktopGesture.Observe(kind, input.Point, input.Time, window);
-            if (press && !InFolder(window) && !selection.OwnsCommandWindow(window)) QueueClear();
+            if (press)
+            {
+                if (FolderAt(window) is { } folder) runtime.TaskEntry?.RecordPanelPointerUse(folder);
+                else if (!selection.OwnsCommandWindow(window)
+                    && (runtime.TaskEntry == null || !WindowsDesktop.IsTaskSwitchSurface(window))) QueueClear();
+            }
         }
         return CallNextHookEx(mouseHook, code, message, data);
     }
@@ -92,7 +101,12 @@ internal sealed class WindowsSelectionInput : IDisposable
 
     private void Foreground(IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time)
     {
-        if (disposed || window == IntPtr.Zero || OnDesktop(window) || selection.OwnsCommandWindow(window)) return;
+        if (disposed || window == IntPtr.Zero) return;
+        var fromTaskSwitcher = taskSwitcherActive;
+        taskSwitcherActive = runtime.TaskEntry != null && WindowsDesktop.IsTaskSwitchSurface(window);
+        if (taskSwitcherActive || window == runtime.TaskEntry?.Handle
+            || fromTaskSwitcher && runtime.TaskEntry?.OwnsTaskWindow(window) == true
+            || OnDesktop(window) || selection.OwnsCommandWindow(window)) return;
         if (!WindowsDesktop.IsDesktopRoot(window)) ResetDesktopGesture();
         var (target, from, through) = visibilityForeground;
         if (window == target && unchecked(time - from) <= unchecked(through - from)) return;

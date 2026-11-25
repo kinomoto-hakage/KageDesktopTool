@@ -67,6 +67,31 @@ internal static class DesktopVisibilityChecks
         Check(restarted.Snapshot is { DesktopDoubleClickEnabled: false, FoldersVisible: true }, "仅持久化开关，重启恢复显示");
     }
 
+    internal static async Task TaskDesktopScope()
+    {
+        using var fixture = new Fixture();
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content });
+        var store = new FailingStore(fixture.Store);
+        DisplayArea[] displays = [new(0, 0, 1200, 900)];
+        IDesktopWorkspace workspace = new DesktopWorkspace(store, new TestStartup());
+        await workspace.InitializeAsync(displays);
+        Check(!workspace.Snapshot.TaskOnCurrentDesktopOnly, "缺少桌面范围设置时默认全桌面共享");
+        Check((await workspace.CreateFolderAsync("共享内容")).Succeeded, "建立共享 Folder");
+        var record = workspace.Snapshot.Folders.Single().Folder;
+        var layout = workspace.BeginLayout(record.Id)!;
+        store.FailOnSave = store.Saves + 1;
+        Check((await workspace.SetTaskOnCurrentDesktopOnlyAsync(true)).Outcome == Outcome.Failed
+            && !workspace.Snapshot.TaskOnCurrentDesktopOnly && !layout.Closed, "范围保存失败保留原状态与布局交互");
+        Check((await workspace.SetTaskOnCurrentDesktopOnlyAsync(true)).Succeeded && !layout.Closed, "范围可重试并在布局交互期间保存");
+        layout.Cancel();
+        IDesktopWorkspace restarted = new DesktopWorkspace(store, new TestStartup());
+        await restarted.InitializeAsync(displays);
+        Check(restarted.Snapshot.TaskOnCurrentDesktopOnly && restarted.Snapshot.Folders.Single().Folder == record,
+            "重启记住 Windows 范围选择，并沿用原内容与布局");
+        Check((await restarted.SetTaskOnCurrentDesktopOnlyAsync(false)).Succeeded && !restarted.Snapshot.TaskOnCurrentDesktopOnly,
+            "再次选择全桌面显示可恢复默认范围");
+    }
+
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);

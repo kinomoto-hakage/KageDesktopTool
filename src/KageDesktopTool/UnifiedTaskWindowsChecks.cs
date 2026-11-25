@@ -16,7 +16,7 @@ namespace Kage.Desktop;
 
 internal static class UnifiedTaskWindowsChecks
 {
-    internal static int Run(bool entryOnly)
+    internal static int Run(bool entryOnly, bool activationExit = false)
     {
         using var session = new DesktopCheckSession("unified-task-product", new UnifiedTaskProbeChecks.PointerEventAdapter());
         var evidence = DesktopCheckSession.EvidenceFor("unified-task-product");
@@ -28,6 +28,10 @@ internal static class UnifiedTaskWindowsChecks
         IntPtr shellBefore = IntPtr.Zero;
         var shellOpen = false;
         var exit = 1;
+        Action? verifyClosed = null;
+        Task? finalGesture = null;
+        Task? restoring = null;
+        var normalShutdown = false;
         session.Defer(() =>
         {
             if (shellOpen && ObserveSwitcher(null, shellBefore))
@@ -40,10 +44,12 @@ internal static class UnifiedTaskWindowsChecks
             try
             {
                 using var os = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+                WindowsDesktop.GetCursorPos(out var cursor);
                 Write("environment", new
                 {
                     windowsBuild = $"{os?.GetValue("CurrentBuild")}.{os?.GetValue("UBR")}", displays = WindowsDesktop.Displays(),
-                    processId = Environment.ProcessId, executable = Environment.ProcessPath, fixture = session.DirectoryPath, entryOnly
+                    processId = Environment.ProcessId, executable = Environment.ProcessPath, fixture = session.DirectoryPath, entryOnly, activationExit,
+                    initialForeground = original.ToInt64(), initialCursor = new { cursor.X, cursor.Y }
                 });
                 var content = Path.Combine(session.DirectoryPath, "内容");
                 Directory.CreateDirectory(content);
@@ -55,10 +61,15 @@ internal static class UnifiedTaskWindowsChecks
                 var displays = WindowsDesktop.Displays();
                 Require((await workspace.InitializeAsync(displays, enableNotesLayout: true)).Succeeded, "初始化隔离工作区失败");
                 session.ShowDesktop();
-                runtime = new Runtime(workspace, enableUnifiedTask: true);
+                runtime = new Runtime(workspace, enableUnifiedTask: true, onIsolatedShutdown: activationExit ? VerifyClosedAndRestore : null);
                 var entry = runtime.TaskEntry ?? throw new InvalidOperationException("正式 Runtime 没有建立统一任务。");
                 var representative = entry.Handle;
                 Require(WindowsDesktop.IsWindowVisible(representative), "零 Folder 时代表窗口不可见");
+                if (activationExit)
+                {
+                    await CheckActivationAndExit(workspace, state, entry);
+                    return;
+                }
                 await CaptureShell("01-零窗口");
                 await CaptureTaskbar("01-零窗口", peek: false);
 
@@ -96,6 +107,18 @@ internal static class UnifiedTaskWindowsChecks
                     foreach (var style in app.Windows.OfType<StyleDialog>().ToArray()) style.Close();
                     await openStyle;
                 }
+
+                runtime.ShowFolderAction(folder.Id, rename: false);
+                var deletion = runtime.ActiveFolderAction ?? throw new InvalidOperationException("未打开隔离 Folder 操作窗口。");
+                try
+                {
+                    Require(PostMessage(representative, 0x0010, IntPtr.Zero, IntPtr.Zero), "无法向统一任务提交关闭请求");
+                    await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.Any(item => item.Summary.Contains("Folder 操作窗口再退出")),
+                        "统一任务关闭未走托盘退出的操作保护");
+                    Require(!runtime.Exiting && deletion.IsVisible && workspace.Snapshot.Folders.Any(item => item.Folder.Id == folder.Id),
+                        "退出等待必须保留操作窗口及 Folder");
+                }
+                finally { deletion.Close(); }
 
                 if (!entryOnly)
                 {
@@ -183,19 +206,172 @@ internal static class UnifiedTaskWindowsChecks
             }
             finally
             {
-                string? error = null;
-                try { if (!session.Input.HasPendingInput) await DismissShell(); }
-                catch (Exception failure) { error = failure.ToString(); }
-                try { await session.RestoreAsync(); }
-                catch (Exception failure) { error += failure.ToString(); }
-                if (error != null) exit = 1;
-                Write("recovery", new { restored = error == null, error, inputPending = session.Input.HasPendingInput,
-                    remaining = app.Windows.OfType<Window>().Where(window => window.IsVisible).Select(window => window.Title).ToArray() });
-                app.Shutdown();
+                if (!normalShutdown)
+                {
+                    await RestoreOnce();
+                    app.Shutdown();
+                }
             }
         };
         app.Run();
         return exit;
+
+        Task RestoreOnce() => restoring ??= RestoreAsync();
+
+        async Task RestoreAsync()
+        {
+            string? error = null;
+            try { if (!session.Input.HasPendingInput) await DismissShell(); }
+            catch (Exception failure) { error = failure.ToString(); }
+            try { await session.RestoreAsync(); }
+            catch (Exception failure) { error += failure.ToString(); }
+            if (error != null) exit = 1;
+            Write("recovery", new { restored = error == null, error, inputPending = session.Input.HasPendingInput,
+                remaining = app.Windows.OfType<Window>().Where(window => window.IsVisible).Select(window => window.Title).ToArray() });
+        }
+
+        async Task VerifyClosedAndRestore()
+        {
+            normalShutdown = true;
+            try
+            {
+                if (finalGesture != null) await finalGesture;
+                verifyClosed?.Invoke();
+                exit = verifyClosed == null ? 1 : 2;
+            }
+            catch (Exception error) { Write("failure", new { error = error.ToString(), gatePassed = false }); }
+            await RestoreOnce();
+        }
+
+        async Task CheckActivationAndExit(IDesktopWorkspace workspace, JsonWorkspaceStore store, UnifiedTask entry)
+        {
+            entry.DrawCheckMarkers = UnifiedTaskProbeChecks.PaintTaskMarkers;
+            entry.InvalidatePreview();
+            await ClickCard("01-零面板激活", close: false);
+            Require(WindowsDesktop.IsDesktopRoot(WindowsDesktop.GetForegroundWindow()), "空统一任务未返回当前桌面");
+
+            Require((await workspace.CreateFolderAsync("统一任务退出夹具")).Succeeded, "Folder 夹具建立失败");
+            runtime!.Render();
+            await runtime.OpenNotesPanelAsync(activate: true);
+            var notes = runtime.NotesPanel ?? throw new InvalidOperationException("真实便签没有打开。");
+            await DesktopCheckSession.WaitAsync(() => notes.IsVisible && runtime.Headers.Values.Single().NativeHost.MatchesVisibility(true), "真实面板没有显示");
+            var noteHandle = new WindowInteropHelper(notes).Handle;
+            const string text = "统一任务退出检查中的便签正文";
+            notes.Body.Text = text;
+            notes.Body.Focus();
+            notes.Body.CaretPosition = notes.Body.Document.ContentStart.GetPositionAtOffset(8)!;
+            var caret = notes.Body.CaretIndex;
+            var display = workspace.Snapshot.NotesLayout;
+            WindowsDesktop.FocusDesktop();
+            await ClickCard("02-最近便签激活", close: false);
+            await DesktopCheckSession.WaitAsync(() => WindowsDesktop.GetForegroundWindow() == noteHandle, "统一任务未返回最近可见便签");
+            Require(notes.Body.Text == text && notes.Body.CaretIndex == caret && workspace.Snapshot.NotesLayout == display,
+                "统一任务激活改变便签输入、光标或布局");
+
+            runtime.ShowSettings();
+            var settings = app.Windows.OfType<SettingsWindow>().Single();
+            var settingsHandle = new WindowInteropHelper(settings).Handle;
+            notes.Activate();
+            WindowsDesktop.FocusDesktop();
+            await ClickCard("02a-设置优先于最近面板", close: false);
+            Require(WindowsDesktop.GetForegroundWindow() == settingsHandle, "设置仍打开时应优先于最近面板");
+            settings.Close();
+
+            WindowsDesktop.FocusDesktop();
+            var folderWindow = runtime.Headers.Values.Single();
+            await session.Input.ClickAsync(DesktopInputTarget.For(runtime, folderWindow, folderWindow.CountDisplay));
+            var wasExpanded = folderWindow.Record.Expanded;
+            Write("02b-Folder按下后", new { foreground = WindowsDesktop.GetForegroundWindow().ToInt64(), focus = GetFocus().ToInt64(),
+                folder = folderWindow.Handle.ToInt64(), host = folderWindow.Host.ToInt64(), note = noteHandle.ToInt64(), expanded = wasExpanded });
+            await ClickCard("02b-最近Folder激活", close: false);
+            Write("02b-Folder激活后", new { foreground = WindowsDesktop.GetForegroundWindow().ToInt64(), focus = GetFocus().ToInt64(),
+                folder = folderWindow.Handle.ToInt64(), host = folderWindow.Host.ToInt64(), note = noteHandle.ToInt64(), expanded = folderWindow.Record.Expanded });
+            Require(folderWindow.OwnsInputWindow(GetFocus()) && folderWindow.Record.Expanded == wasExpanded,
+                "最近 Folder 激活应交还原窗口键盘焦点并保持折叠状态");
+
+            var record = workspace.Snapshot.Folders.Single();
+            var openStyle = app.Dispatcher.InvokeAsync(() => runtime.ShowAppearance(record.Folder.Id)).Task;
+            await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<StyleDialog>().Any(window => window.IsVisible), "样式窗口未打开");
+            var style = app.Windows.OfType<StyleDialog>().Single();
+            style.SelectColor("#547D8E");
+            var styleHandle = new WindowInteropHelper(style).Handle;
+            await ClickCard("03-样式模态激活", close: false);
+            Require(WindowsDesktop.GetForegroundWindow() == styleHandle && style.HasDraft, "选择任务没有保留可交互样式及草稿");
+
+            await DesktopCheckSession.WaitAsync(() => workspace.Notes!.Items.Single().Body == text, "隔离便签初始正文未保存");
+            var noteFile = Path.Combine(workspace.Snapshot.Root, store.Read().State.NotesArea!.DirectoryName, "notes.json");
+            using (File.Open(noteFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                notes.Body.Text = text + "，保存失败时保留";
+                await ClickCard("04-保存失败拦截退出", close: true);
+                await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.Any(item => item.Summary.Contains("先完成便签操作并保存")),
+                    "真实 Shell 关闭没有经过便签保存保护");
+                Require(notes.Body.Text.EndsWith("保存失败时保留", StringComparison.Ordinal) && style.HasDraft && !runtime.Exiting,
+                    "保存失败丢失了输入、样式草稿或程序");
+            }
+
+            await ClickCard("05-检查样式草稿退出确认", close: true);
+            var prompt = IntPtr.Zero;
+            await DesktopCheckSession.WaitAsync(() =>
+            {
+                prompt = WindowsDesktop.GetForegroundWindow();
+                return GetWindow(prompt, 4) == styleHandle && WindowClass(prompt) == "#32770" && GetDlgItem(prompt, 7) != IntPtr.Zero;
+            }, "提交便签后没有弹出样式退出确认");
+            Capture("05-样式退出确认");
+            var no = GetDlgItem(prompt, 7); // IDNO
+            await session.Input.ClickAsync(new DesktopInputTarget(app.Dispatcher, "退出确认中的否", () => Task.FromResult(NoButton()), NoButton));
+            Point NoButton()
+            {
+                if (WindowsDesktop.GetForegroundWindow() != prompt || !WindowsDesktop.GetWindowRect(no, out var bounds))
+                    throw new InvalidOperationException("退出确认的否按钮尚未就绪");
+                var center = new Point((bounds.Left + bounds.Right) / 2d, (bounds.Top + bounds.Bottom) / 2d);
+                Require(WindowAt(center) == no, "退出确认的否按钮已被遮挡");
+                return center;
+            }
+            await DesktopCheckSession.WaitAsync(() => !WindowsDesktop.IsWindow(prompt), "退出返回没有关闭确认");
+            Require(style.IsVisible && style.HasDraft && !runtime.Exiting && workspace.Snapshot.Folders.Single().Folder == record.Folder,
+                "取消退出应保留未应用草稿及原记录");
+            style.Close();
+            await openStyle;
+            verifyClosed = () =>
+            {
+                Require(!WindowsDesktop.IsWindow(entry.Handle) && workspace.Notes!.Items.Single().Body.EndsWith("保存失败时保留", StringComparison.Ordinal)
+                    && workspace.Snapshot.Folders.Single().Folder == record.Folder, "安全退出后代表、便签保存或 Folder 记录有误");
+                Write("result", new { status = "NeedsReview", gatePassed = false, notesSaved = true, appClosed = true, hwndRemoved = true });
+            };
+            finalGesture = ClickCard("06-无草稿关闭整个工具", close: true);
+            await finalGesture;
+            await DesktopCheckSession.WaitAsync(() => runtime.Exiting, "无草稿的真实 Shell 关闭未完成正常退出");
+        }
+
+        async Task ClickCard(string name, bool close)
+        {
+            shellBefore = WindowsDesktop.GetForegroundWindow();
+            await session.Input.KeyAsync(keys, 0x09, 0x5B);
+            shellOpen = true;
+            await DesktopCheckSession.WaitAsync(() => ObserveSwitcher(null, shellBefore), "真实 Win+Tab 未打开");
+            await Task.Delay(950);
+            Capture(name + "-定位");
+            var dpi = WindowsDesktop.GetDpiForWindow(runtime!.TaskEntry!.Handle) / 96d;
+            var point = UnifiedTaskProbeChecks.FindMarkedTaskPoint(close, dpi);
+            var root = WindowsDesktop.GetForegroundWindow();
+            var target = new DesktopInputTarget(app.Dispatcher, "用隔离双角标定位的 Win+Tab 统一任务", () => Task.FromResult(Validate()), Validate);
+            Point Validate()
+            {
+                var current = UnifiedTaskProbeChecks.FindMarkedTaskPoint(close, dpi);
+                Require(WindowsDesktop.GetForegroundWindow() == root && WindowsDesktop.IsTaskSwitchSurface(WindowAt(point)),
+                    "任务卡片落点不在已核对的 Shell 界面");
+                Require((current - point).Length <= 4, "隔离任务卡片已移动，停止发送真实点击");
+                return point;
+            }
+            await session.Input.HoverAsync(target);
+            await Task.Delay(700);
+            Capture(name + "-点击前");
+            await session.Input.ClickAsync(target);
+            await Task.Delay(600);
+            await DismissShell();
+            Capture(name + "-点击后");
+        }
 
         async Task CaptureShell(string name, bool settle = true)
         {
@@ -399,6 +575,10 @@ internal static class UnifiedTaskWindowsChecks
     private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")]
     private static extern IntPtr GetLastActivePopup(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

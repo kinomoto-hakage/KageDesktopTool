@@ -10,6 +10,7 @@ public sealed class AppearanceInteraction
     internal FolderRecord Original { get; }
     internal DisplayArea[] Displays { get; }
     public FolderRecord Draft { get; private set; }
+    public bool HasChanges => Draft != Original;
     public FolderSnapshot Preview => TryGetPreview() ?? throw new InvalidOperationException("Folder 已不存在。");
     public FolderSnapshot? TryGetPreview() => Owner.AppearancePreview(this);
     internal bool GeometryChanged => Draft.HeaderPosition != Original.HeaderPosition

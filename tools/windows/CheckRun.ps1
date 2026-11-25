@@ -32,6 +32,19 @@ function Get-CheckProcessState([object]$Attempt, [scriptblock]$Query) {
         $snapshot = & $Query ([int]$Attempt.processId)
         if ($null -eq $snapshot -or $snapshot.State -notin @('Alive','Exited','Unknown')) { throw '进程查询没有返回有效状态' }
         $result.state = $snapshot.State; $result.reason = $snapshot.Reason
+        if ($snapshot.State -eq 'Unknown' -and $Attempt.evidence -and $Attempt.processStarted -and $Attempt.executable) {
+            $manualPath = Join-Path $Attempt.evidence 'manual-recovery.json'
+            if (Test-Path -LiteralPath $manualPath -PathType Leaf) {
+                $manual = Get-Content -LiteralPath $manualPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($manual.status -eq 'ManuallyRecovered' -and $manual.normalMessageLoopExit -eq $true `
+                    -and $manual.fixtureRemoved -eq $true -and $manual.processId -eq $Attempt.processId `
+                    -and $manual.executable -eq $Attempt.executable -and $manual.processStarted `
+                    -and [DateTimeOffset]$manual.processStarted -eq [DateTimeOffset]$Attempt.processStarted `
+                    -and $manual.ended -and [DateTimeOffset]$manual.ended -ge [DateTimeOffset]$Attempt.processStarted) {
+                    $result.state = 'Exited'; $result.reason = '逐项匹配的原检查进程已由人工恢复记录确认退出'
+                }
+            }
+        }
         if ($snapshot.State -ne 'Alive') { return $result }
         if (-not $Attempt.processStarted -or -not $Attempt.executable -or -not $snapshot.Executable -or -not $snapshot.StartedTicks) { throw '无法读取完整进程身份' }
         $started = [DateTimeOffset]$Attempt.processStarted

@@ -20,12 +20,17 @@ internal sealed class FolderActionDialog : Window
     internal Button RecycleButton { get; }
     internal Button CancelButton { get; }
     internal Task<OperationResult>? Pending { get; private set; }
+    internal bool IsRename => rename;
+    internal bool Busy => busy;
+    internal bool HasRenameDraft => rename && !completed && NameInput.Text != originalName;
+    private readonly string originalName;
 
     internal FolderActionDialog(Runtime runtime, FolderSnapshot folder, bool rename)
     {
         this.runtime = runtime;
         this.rename = rename;
         folderId = folder.Folder.Id;
+        originalName = folder.Folder.Name;
         Title = rename ? "重命名 Folder" : "删除 Folder";
         Width = 530;
         SizeToContent = SizeToContent.Height;
@@ -70,11 +75,19 @@ internal sealed class FolderActionDialog : Window
 
     private void Start(FolderDeleteChoice choice)
     {
-        if (busy || completed) return;
+        if (busy || completed || runtime.Exiting) return;
         Pending = ApplyAsync(choice);
     }
 
-    private async Task<OperationResult> ApplyAsync(FolderDeleteChoice choice)
+    internal async Task<bool> SaveRenameForExitAsync()
+    {
+        if (busy || !rename || runtime.Exiting) return false;
+        if (!HasRenameDraft) return true;
+        Pending = ApplyAsync(FolderDeleteChoice.Cancel, preserveOnFailure: true);
+        return (await Pending).Succeeded;
+    }
+
+    private async Task<OperationResult> ApplyAsync(FolderDeleteChoice choice, bool preserveOnFailure = false)
     {
         busy = true;
         Enable(false);
@@ -92,11 +105,11 @@ internal sealed class FolderActionDialog : Window
                 result = await Execute(answer switch { MessageBoxResult.Yes => ConflictChoice.KeepBoth, MessageBoxResult.No => ConflictChoice.Skip, _ => ConflictChoice.Cancel });
             }
             ResultText.Text = result.Message + (result.ActualPath == null ? "" : $"\n实际位置：{result.ActualPath}");
-            completed = result.Succeeded || result.Outcome == Outcome.RecoveryRequired;
+            completed = result.Succeeded || !preserveOnFailure && result.Outcome == Outcome.RecoveryRequired;
             if (completed) CancelButton.Content = "关闭";
             runtime.Complete(rename ? "重命名 Folder" : "删除 Folder", result);
             busy = false;
-            if (result.Outcome is not (Outcome.Failed or Outcome.Conflict)) Close();
+            if (result.Succeeded || !preserveOnFailure && result.Outcome is not (Outcome.Failed or Outcome.Conflict)) Close();
             return result;
         }
         catch (Exception e)
