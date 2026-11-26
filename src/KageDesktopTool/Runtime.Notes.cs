@@ -21,15 +21,12 @@ internal sealed partial class Runtime
         openingNotes = true;
         try
         {
-            if (activate || Workspace.Notes == null)
+            var result = await Workspace.OpenNotesAsync();
+            if (Exiting || Migrating) return;
+            if (!result.Succeeded)
             {
-                var result = await Workspace.OpenNotesAsync();
-                if (Exiting || Migrating) return;
-                if (!result.Succeeded)
-                {
-                    Complete("打开便签区", result);
-                    return;
-                }
+                Complete("打开便签区", result);
+                return;
             }
             var layout = await Workspace.EnableNotesLayoutAsync();
             if (Exiting || Migrating) return;

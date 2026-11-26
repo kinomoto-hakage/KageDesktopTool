@@ -110,8 +110,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 if (WindowsPaths.Exists(residue.Source) || WindowsPaths.Exists(residue.Stage))
                     notices.Add($"先前迁移已提交，旧便签副本或暂存仍保留：{residue.Source}；{residue.Stage}。");
             if (!blocked) RecoverPending();
-            // 先核对已登记数据。便签停用时不能给不可见面板或书签保留桌面空间。
-            if (notesLayoutEnabled && state.NotesArea != null && !LoadNotes().Succeeded) notesLayoutEnabled = false;
+            // 恢复占位前只读核对已保存布局的数据。正常打开后的读写核对才可清理保护副本。
+            if (notesLayoutEnabled && state.NotesLayout != null && !CanRestoreSavedNotesLayout()) notesLayoutEnabled = false;
             PlaceAndPublish(!blocked);
             return new(blocked ? Outcome.RecoveryRequired : Outcome.Success, blocked ? string.Join("\n", notices) : "工作区已加载。");
         }

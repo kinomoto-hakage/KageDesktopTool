@@ -21,9 +21,7 @@ public sealed partial class DesktopWorkspace
     private volatile NotesSnapshot? notes;
     public NotesSnapshot? Notes => notes;
 
-    public Task<OperationResult> OpenNotesAsync() => Run(LoadNotes, preserveLayout: true);
-
-    private OperationResult LoadNotes()
+    public Task<OperationResult> OpenNotesAsync() => Run(() =>
     {
         if (blocked && (state.PendingRootMigration == null || backupRestore)) return Locked();
         try
@@ -47,6 +45,21 @@ public sealed partial class DesktopWorkspace
         {
             return new(Outcome.RecoveryRequired, $"便签数据区域不可用，已保留原记录：{e.Message}", state.NotesArea == null ? null : NotesPath);
         }
+    }, preserveLayout: true);
+
+    private bool CanRestoreSavedNotesLayout()
+    {
+        if (state.NotesArea is not { Phase: NotesAreaPhase.Ready } area) return false;
+        try
+        {
+            WindowsPaths.CheckRoot(state.Root, false);
+            var stored = ReadNotes(NotesPath, area.Id);
+            _ = ReadDeletedNotes(stored);
+            CheckNoteFormatWritable(stored);
+            return true;
+        }
+        catch (Exception error) when (error is NewerDataFormatException or IOException or UnauthorizedAccessException
+            or JsonException or InvalidDataException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     public Task<OperationResult> CreateNoteAsync() => ChangeNotesAsync(document =>

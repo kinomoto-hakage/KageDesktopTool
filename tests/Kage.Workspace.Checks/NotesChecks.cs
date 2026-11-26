@@ -216,7 +216,10 @@ internal static class NotesChecks
         Require(workspace.Snapshot.Folders.Single().Folder == folder.Folder && File.ReadAllText(personalFile) == "个人内容",
             "不接管或修改已有 Folder");
         Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.SelectedId == notes.SelectedId, "重复打开身份保持");
-        workspace = await OpenWorkspace(fixture);
+        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        Require((await workspace.InitializeAsync(Displays, enableNotesLayout: true)).Succeeded
+            && workspace.Snapshot.NotesConfigured && workspace.Snapshot.NotesLayout == null
+            && fixture.Store.Read().State.NotesLayout == null, "尚未保存便签布局时重启先保留 Folder 布局优先级");
         Require((await workspace.OpenNotesAsync()).Succeeded && workspace.Notes!.SelectedId == notes.SelectedId, "重启保持默认身份");
     }
 
