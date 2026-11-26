@@ -71,6 +71,7 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public bool TaskOnCurrentDesktopOnly { get; init; }
     public PendingRootMigration? RootMigration { get; init; }
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
+    public bool NotesConfigured { get; init; }
     public NotesLayoutSnapshot? NotesLayout { get; init; }
 }
 

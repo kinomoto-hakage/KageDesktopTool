@@ -99,16 +99,22 @@ internal static class UnifiedTaskProbeChecks
                     contractRevision = "2026-11-13：仅允许用户从全部桌面列表显式选择已移动远端任务时由 Shell 原生切换" });
                 var shortcuts = Directory.CreateDirectory(Path.Combine(workspaceFixture, "快捷方式")).FullName;
                 IDesktopWorkspace workspace = new DesktopWorkspace(new JsonWorkspaceStore(Path.Combine(workspaceFixture, "状态")), new NoStartup(), new WindowsFolderShell(shortcuts));
-                Require((await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: product)).Succeeded, "隔离工作区初始化失败");
-                if (phase != "restart-child")
-                    Require((await workspace.SelectRootAsync(Path.Combine(workspaceFixture, "内容"))).Succeeded, "隔离根目录建立失败");
+                var desktopStartup = product && phase == "restart-child";
+                if (!desktopStartup)
+                {
+                    Require((await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: product)).Succeeded, "隔离工作区初始化失败");
+                    if (phase != "restart-child")
+                        Require((await workspace.SelectRootAsync(Path.Combine(workspaceFixture, "内容"))).Succeeded, "隔离根目录建立失败");
+                }
                 session.ShowDesktop();
-                runtime = new Runtime(workspace, Path.Combine(session.DirectoryPath, "结果"), enableUnifiedTask: product);
+                var results = Path.Combine(session.DirectoryPath, "结果");
+                runtime = desktopStartup ? await Program.StartDesktopRuntimeAsync(workspace, results)
+                    : new Runtime(workspace, results, enableUnifiedTask: product);
                 if (product)
                 {
                     Require(runtime.TaskEntry != null, "正式 Runtime 未建立统一任务");
-                    await runtime.OpenNotesPanelAsync(activate: false);
-                    Require(runtime.NotesPanel != null, "正式 Runtime 未建立便签区");
+                    if (!desktopStartup) await runtime.OpenNotesPanelAsync(activate: false);
+                    await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel != null, "正式 Runtime 未建立便签区");
                 }
                 else
                 {

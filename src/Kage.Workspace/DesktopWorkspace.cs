@@ -697,6 +697,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             { DesktopAvailable = desktopAvailable, NotificationsEnabled = state.NotificationsEnabled,
                 FoldersVisible = snapshot.FoldersVisible, DesktopDoubleClickEnabled = state.DesktopDoubleClickEnabled,
                 TaskOnCurrentDesktopOnly = state.TaskOnCurrentDesktopOnly,
-                RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery), NotesLayout = notesPlacement };
+                RootMigration = state.PendingRootMigration, MigrationRecovery = Array.AsReadOnly(recovery),
+                NotesConfigured = state.NotesArea != null, NotesLayout = notesPlacement };
     }
 }

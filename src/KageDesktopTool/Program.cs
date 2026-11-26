@@ -142,8 +142,7 @@ public static class Program
         {
             var workspace = new DesktopWorkspace(new JsonWorkspaceStore(stateDirectory),
                 new WindowsStartup(Path.Combine(AppContext.BaseDirectory, "KageDesktopTool.exe")));
-            await workspace.InitializeAsync(WindowsDesktop.Displays());
-            runtime = new Runtime(workspace, stateDirectory, enableUnifiedTask: true);
+            runtime = await StartDesktopRuntimeAsync(workspace, stateDirectory);
             if (notificationRegistrationError != null)
                 runtime.Complete("通知注册", new OperationResult(Outcome.Failed, "系统通知注册不可用；操作结果仍会保存：" + notificationRegistrationError));
             instance.Listen(() => runtime.Dispatch(runtime.ShowSettings), message => runtime.Dispatch(() => runtime.ReportStatus(message)), id => runtime.Dispatch(() => runtime.ShowResults(id)));
@@ -153,5 +152,13 @@ public static class Program
         try { application.Run(); }
         finally { runtime?.Dispose(); WindowsNotifications.Unregister(); }
         return 0;
+    }
+
+    internal static async Task<Runtime> StartDesktopRuntimeAsync(IDesktopWorkspace workspace, string? resultDirectory = null)
+    {
+        await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
+        // 只恢复已登记的便签区。首次建立数据由用户从托盘明确打开。
+        return new Runtime(workspace, resultDirectory, enableNotes: true, enableUnifiedTask: true,
+            openNotesOnStartup: workspace.Snapshot.NotesConfigured);
     }
 }

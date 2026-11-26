@@ -95,7 +95,7 @@ internal sealed partial class Runtime : IDisposable
 
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
         Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false, string? isolatedStorageRoot = null,
-        bool enableUnifiedTask = false, Func<Task>? onIsolatedShutdown = null)
+        bool enableUnifiedTask = false, Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true)
     {
         Current = this;
         this.isolatedStorageRoot = isolatedStorageRoot;
@@ -198,7 +198,7 @@ internal sealed partial class Runtime : IDisposable
         try { selectionInput = new WindowsSelectionInput(this, Selection); }
         catch (Exception e) { ReportStatus("外部选择清除暂不可用：" + e.Message); }
         _ = RefreshDesktopSessionAsync();
-        if (enableNotes) Dispatch(async () => await OpenNotesPanelAsync(activate: false));
+        if (enableNotes && openNotesOnStartup) Dispatch(async () => await OpenNotesPanelAsync(activate: false));
         if (!HotkeyRegistered) ReportStatus("Ctrl+Alt+K 注册失败，可能被其他程序占用；仍可从托盘创建 Folder。");
     }
 

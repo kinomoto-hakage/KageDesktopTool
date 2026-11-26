@@ -193,8 +193,7 @@ internal static class AppearanceChecks
                     var selection = await runtime.SelectIconAsync(option.Key);
                     Check(workspace.Snapshot.IconChoice == option.Key && runtime.Tray.Icon != null, "托盘候选可切换 " + option.Name + "：" + selection.Message);
                     Check(app.Windows.Cast<Window>().All(window => ReferenceEquals(window.Icon, Runtime.ApplicationIcon)), "所有已打开窗口采用所选图标");
-                    var icons = (Forms.ToolStripMenuItem)runtime.Tray.ContextMenuStrip!.Items[2];
-                    Check(icons.DropDownItems.Cast<Forms.ToolStripMenuItem>().Single(menu => menu.Checked).Text == option.Name, "托盘选中标记正确");
+                    TraySessionChecks.Verify(runtime, option.Key);
                 }
                 await runtime.SelectIconAsync("b");
                 runtime.Dispose();

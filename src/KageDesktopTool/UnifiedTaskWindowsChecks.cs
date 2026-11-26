@@ -59,9 +59,23 @@ internal static class UnifiedTaskWindowsChecks
                 state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false });
                 var workspace = new DesktopWorkspace(state, new NoStartup(), new WindowsFolderShell(shortcuts));
                 var displays = WindowsDesktop.Displays();
-                Require((await workspace.InitializeAsync(displays, enableNotesLayout: true)).Succeeded, "初始化隔离工作区失败");
                 session.ShowDesktop();
-                runtime = new Runtime(workspace, enableUnifiedTask: true, onIsolatedShutdown: activationExit ? VerifyClosedAndRestore : null);
+                System.Windows.Forms.ToolStripMenuItem? notesEntry = null;
+                if (!entryOnly && !activationExit)
+                {
+                    runtime = await Program.StartDesktopRuntimeAsync(workspace);
+                    Require(!workspace.Snapshot.RecoveryRequired, "普通启动未加载隔离工作区");
+                    Require(state.Read().State.NotesArea == null && workspace.Notes == null, "尚未打开便签区时普通启动不得初始化数据");
+                    runtime.Tray.Text = "Kage 整合检查 " + Guid.NewGuid().ToString("N")[..8];
+                    notesEntry = runtime.Tray.ContextMenuStrip!.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
+                        .SingleOrDefault(item => item.Text == "打开便签区")
+                        ?? throw new InvalidOperationException("普通启动的托盘缺少打开便签区入口。");
+                }
+                else
+                {
+                    Require((await workspace.InitializeAsync(displays, enableNotesLayout: true)).Succeeded, "初始化隔离工作区失败");
+                    runtime = new Runtime(workspace, enableUnifiedTask: true, onIsolatedShutdown: activationExit ? VerifyClosedAndRestore : null);
+                }
                 var entry = runtime.TaskEntry ?? throw new InvalidOperationException("正式 Runtime 没有建立统一任务。");
                 var representative = entry.Handle;
                 Require(WindowsDesktop.IsWindowVisible(representative), "零 Folder 时代表窗口不可见");
@@ -129,7 +143,11 @@ internal static class UnifiedTaskWindowsChecks
                     draft.SetHex("#80548B");
                     Require((await workspace.ApplyAppearanceAsync(draft)).Succeeded, "无法保存毛玻璃样式");
                     runtime.Render();
-                    await runtime.OpenNotesPanelAsync(activate: true);
+                    await TraySessionChecks.ClickEntryAsync(runtime, session.Input, notesEntry!);
+                    await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel != null, "从普通启动的托盘入口未打开便签区");
+                    var opened = workspace.Notes!;
+                    Require(opened.Items.Count == 1 && opened.Items[0].Id == opened.SelectedId
+                        && state.Read().State.NotesArea?.Phase == NotesAreaPhase.Ready, "首次从正式入口打开时应只建立一条默认便签");
                     var notes = runtime.NotesPanel!;
                     RequireOwned(notes, representative);
                     await DesktopCheckSession.WaitAsync(() => notes.IsVisible && runtime.Headers[frosted.Id].FrostedVisible,
