@@ -20,10 +20,11 @@ public sealed partial class DesktopWorkspace
     private readonly Dictionary<Guid, HashSet<NoteImage>> committedNoteImages = [];
     private volatile NotesSnapshot? notes;
     public NotesSnapshot? Notes => notes;
+    private bool NotesOpenBlocked => blocked && (state.PendingRootMigration == null || backupRestore);
 
     public Task<OperationResult> OpenNotesAsync() => Run(() =>
     {
-        if (blocked && (state.PendingRootMigration == null || backupRestore)) return Locked();
+        if (NotesOpenBlocked) return Locked();
         try
         {
             WindowsPaths.CheckRoot(state.Root, false);
@@ -49,7 +50,7 @@ public sealed partial class DesktopWorkspace
 
     private bool CanRestoreSavedNotesLayout()
     {
-        if (state.NotesArea is not { Phase: NotesAreaPhase.Ready } area) return false;
+        if (NotesOpenBlocked || state.NotesArea is not { Phase: NotesAreaPhase.Ready } area) return false;
         try
         {
             WindowsPaths.CheckRoot(state.Root, false);

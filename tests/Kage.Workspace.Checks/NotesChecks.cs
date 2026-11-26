@@ -478,6 +478,15 @@ internal static class NotesChecks
         Require(opened.Succeeded, opened.Message);
         Require((await workspace.EnableNotesLayoutAsync()).Succeeded && workspace.Snapshot.NotesLayout?.Panel != null,
             "建立带有效面板位置的便签布局");
+        var config = Path.Combine(fixture.Home, "状态", "workspace.json");
+        using (File.Open(config, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+            var movedDisplays = Displays.Select(display => display with { X = display.X + 3000 }).ToArray();
+            Require(!(await workspace.InitializeAsync(movedDisplays, enableNotesLayout: true)).Succeeded
+                && workspace.Snapshot.NotesConfigured && workspace.Snapshot.NotesLayout == null,
+                "重启恢复位置保存失败且无法打开便签时，不能保留不可见的便签占位");
+        }
         var area = opened.ActualPath!;
         var file = Path.Combine(area, "notes.json");
         File.WriteAllText(file, "{已损坏");

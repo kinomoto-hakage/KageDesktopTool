@@ -118,6 +118,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         catch (Exception e)
         {
             blocked = true;
+            if (NotesOpenBlocked) notesLayoutEnabled = false;
             notices.Add($"工作区加载失败，停止修改并保留原状态：{e.Message}");
             Publish();
             return new(Outcome.RecoveryRequired, notices.Last());

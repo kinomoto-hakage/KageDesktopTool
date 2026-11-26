@@ -38,7 +38,7 @@ internal static class TraySessionChecks
                 runtime.ShowSettings();
                 foreach (var option in IconChoices.Options)
                 {
-                    await SelectAsync(runtime, session.Input, option.Key, evidence);
+                    await SelectAsync(runtime, session.Input, option.Key);
                     Check(app.Windows.Cast<Window>().All(window => ReferenceEquals(window.Icon, Runtime.ApplicationIcon)), "真实托盘菜单切换并同步所有打开窗口：" + option.Name);
                 }
                 File.AppendAllText(log, $"实际任务栏资源：{runtime.Tray.Icon!.Size}；显示缩放：{string.Join(';', WindowsDesktop.Displays().Select(display => display.Scale))}\n");
@@ -59,7 +59,7 @@ internal static class TraySessionChecks
                 runtime.Tray.Text = "Kage 托盘检查 " + Guid.NewGuid().ToString("N")[..8];
                 Verify(runtime, "b");
                 Check(workspace.Snapshot.IconChoice == "b", "重建工作区及运行时恢复 B");
-                await SelectAsync(runtime, session.Input, "c", evidence);
+                await SelectAsync(runtime, session.Input, "c");
                 Check(true, "恢复后真实菜单继续有效");
                 result = 0;
             }
@@ -85,9 +85,9 @@ internal static class TraySessionChecks
         }
     }
 
-    internal static async Task SelectAsync(Runtime runtime, IDesktopCheckGestures input, string key, string evidence)
+    internal static async Task SelectAsync(Runtime runtime, IDesktopCheckGestures input, string key)
     {
-        var (menu, rectangle) = await OpenMenuAsync(runtime, input);
+        var menu = await OpenMenuAsync(runtime, input);
         var choices = IconChoicesMenu(menu);
         await ClickReady(runtime, input, menu, choices);
         await WaitUntil(() => choices.DropDown.Visible, "图标方案子菜单未实际展开。");
@@ -97,46 +97,53 @@ internal static class TraySessionChecks
             "真实菜单点击后方案尚未保存或菜单未关闭。");
         Verify(runtime, key);
         await Task.Delay(250);
-        using var capture = new System.Drawing.Bitmap((int)Math.Ceiling(rectangle.Width), (int)Math.Ceiling(rectangle.Height));
-        using var graphics = System.Drawing.Graphics.FromImage(capture);
-        graphics.CopyFromScreen((int)rectangle.Left, (int)rectangle.Top, 0, 0, capture.Size);
-        capture.Save(Path.Combine(evidence, $"04-真实托盘-{key}.png"));
     }
 
     internal static async Task ClickEntryAsync(Runtime runtime, IDesktopCheckGestures input, Forms.ToolStripMenuItem item)
     {
-        var (menu, _) = await OpenMenuAsync(runtime, input);
-        await input.ClickAsync(ShellTarget(runtime, item.Text ?? "托盘命令", Center(menu, item), menu.Handle));
+        var menu = await OpenMenuAsync(runtime, input);
+        await ClickReady(runtime, input, menu, item);
     }
 
-    private static async Task<(Forms.ContextMenuStrip Menu, Rect Bounds)> OpenMenuAsync(Runtime runtime, IDesktopCheckGestures input)
+    private static async Task<Forms.ContextMenuStrip> OpenMenuAsync(Runtime runtime, IDesktopCheckGestures input)
     {
         var button = await FindTrayButtonAsync(runtime.Tray.Text, overflow => input.ClickAsync(
-            ShellTarget(runtime, "展开通知区域", Center(overflow.Bounds), overflow.Root)));
-        await input.RightClickAsync(ShellTarget(runtime, "实际通知区域 Kage 图标", Center(button.Bounds), button.Root));
+            CheckedTarget(runtime, "展开通知区域", overflow.CurrentCenter, overflow.Root)));
+        await input.RightClickAsync(CheckedTarget(runtime, "实际通知区域 Kage 图标", button.CurrentCenter, button.Root));
         var menu = runtime.Tray.ContextMenuStrip!;
         await WaitUntil(() => menu.Visible && menu.IsHandleCreated && WindowsDesktop.IsWindowVisible(menu.Handle), "真实托盘菜单未出现。");
-        return (menu, button.Bounds);
+        return menu;
     }
 
-    private static DesktopInputTarget ShellTarget(Runtime runtime, string description, Point point, IntPtr expected)
+    private static DesktopInputTarget CheckedTarget(Runtime runtime, string description, Func<Point> center, IntPtr expected)
     {
-        IntPtr Hit() => WindowAt(point);
         Point Verify()
         {
+            var point = center();
             if (!HitsWindow(point, expected)) throw new InvalidOperationException("实际通知区域目标已被遮挡：" + description);
             return point;
         }
         return new(runtime.Controller.Dispatcher, description, () => Task.FromResult(Verify()), Verify,
-            observe: _ => new(point, Hit(), $"目标 HWND={expected}"));
+            observe: point => new(point ?? new Point(double.NaN, double.NaN),
+                point is { } hitPoint ? WindowAt(hitPoint) : IntPtr.Zero, $"目标 HWND={expected}"));
     }
 
-    private sealed record TrayButton(Rect Bounds, IntPtr Root);
+    private sealed record TrayButton(AutomationElement Element, int[] Identity, string Name, Rect Bounds, IntPtr Root)
+    {
+        internal Point CurrentCenter()
+        {
+            var properties = Element.Current;
+            if (properties.IsOffscreen || properties.Name != Name || properties.BoundingRectangle != Bounds
+                || !Element.GetRuntimeId().SequenceEqual(Identity))
+                throw new InvalidOperationException("通知区域按钮身份或落点已变化：" + Name);
+            return Center(Bounds);
+        }
+    }
 
-    private static (string Name, TrayButton Button) ReadButton(AutomationElement element, IntPtr root)
+    private static TrayButton ReadButton(AutomationElement element, IntPtr root)
     {
         var properties = element.Current;
-        return (properties.Name, new(properties.IsOffscreen ? Rect.Empty : properties.BoundingRectangle, root));
+        return new(element, element.GetRuntimeId(), properties.Name, properties.IsOffscreen ? Rect.Empty : properties.BoundingRectangle, root);
     }
 
     private static async Task<TrayButton> FindTrayButtonAsync(string caption, Func<TrayButton, Task> openOverflow)
@@ -150,14 +157,15 @@ internal static class TraySessionChecks
                 .SelectMany(handle => AutomationElement.FromHandle(handle).FindAll(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
                     .Select(element => ReadButton(element, handle)))
-                .Where(button => !button.Button.Bounds.IsEmpty && button.Button.Bounds.Width > 0
-                    && HitsWindow(Center(button.Button.Bounds), button.Button.Root)).ToArray();
-            var button = buttons.FirstOrDefault(button => button.Name.Contains(caption, StringComparison.Ordinal)).Button;
-            if (button != null && button == previous) return button;
+                .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
+                    && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
+            var button = buttons.FirstOrDefault(button => button.Name.Contains(caption, StringComparison.Ordinal));
+            if (button != null && previous != null && button.Root == previous.Root && button.Bounds == previous.Bounds
+                && button.Identity.SequenceEqual(previous.Identity)) return button;
             previous = button;
             if (button == null && !overflowOpened)
             {
-                var overflow = buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons").Button;
+                var overflow = buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons");
                 if (overflow != null)
                 {
                     await openOverflow(overflow);
@@ -212,7 +220,14 @@ internal static class TraySessionChecks
             if (!menu.Visible || !menu.IsHandleCreated || !WindowsDesktop.IsWindowVisible(menu.Handle)) return false;
             return HitsWindow(Center(menu, item), menu.Handle);
         }, "托盘菜单项目的真实窗口命中尚未就绪。");
-        await input.ClickAsync(ShellTarget(runtime, item.Text ?? "托盘命令", Center(menu, item), menu.Handle));
+        var handle = menu.Handle;
+        Point CurrentCenter()
+        {
+            if (!menu.Visible || !menu.IsHandleCreated || menu.Handle != handle || !item.Available || !menu.Items.Contains(item))
+                throw new InvalidOperationException("托盘菜单项已退出当前菜单。");
+            return Center(menu, item);
+        }
+        await input.ClickAsync(CheckedTarget(runtime, item.Text ?? "托盘命令", CurrentCenter, handle));
     }
 
     private static async Task WaitUntil(Func<bool> condition, string message = "真实托盘交互未在时限内完成。")
@@ -228,5 +243,4 @@ internal static class TraySessionChecks
         public string? ReadCommand() => null;
         public void WriteCommand(string? command) => throw new InvalidOperationException("托盘检查不得修改自启。");
     }
-
 }
