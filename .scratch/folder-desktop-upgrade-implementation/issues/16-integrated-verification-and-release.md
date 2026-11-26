@@ -1,9 +1,9 @@
 # 16: 完成候选包整体验收与统一发行
 
-Status: ready-for-agent
+Status: claimed
 Labels: ready-for-agent
 Publication: published
-Assignee: unassigned
+Assignee: Codex
 Created: 2026-10-24
 
 **What to build:** 冻结统一候选完整包，完成专项及组合回归、日志定稿、限制核对与用户整体验收，交付统一正式发行结果。
@@ -53,3 +53,5 @@ Created: 2026-10-24
 ## Comments
 
 2026-10-24 用户确认 16 张合并方案并回复“按此发布”。本票按批准的粒度及依赖发布为 ready-for-agent；发布票据不表示已经实现、运行验收或发行产品。
+
+2026-11-26 从干净的集成分支 `d2d825d` 认领。第 02–15 号工单均已关闭；第 01 号工单的阶段用户验收已由 `7198173` 勾选，原自动采样失败和人工观察仍分别留证。开始整合回归时优先复查已发生过停滞的 Explorer 捕获释放链路及组合物理像素证据。独立运行保留原始结果，受测开发包使用开发身份。
