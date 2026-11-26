@@ -473,10 +473,15 @@ internal static class NotesChecks
         var workspace = await OpenWorkspace(fixture);
         var opened = await workspace.OpenNotesAsync();
         Require(opened.Succeeded, opened.Message);
+        Require((await workspace.EnableNotesLayoutAsync()).Succeeded && workspace.Snapshot.NotesLayout?.Panel != null,
+            "建立带有效面板位置的便签布局");
         var area = opened.ActualPath!;
         var file = Path.Combine(area, "notes.json");
         File.WriteAllText(file, "{已损坏");
-        workspace = await OpenWorkspace(fixture);
+        workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        Require((await workspace.InitializeAsync(Displays, enableNotesLayout: true)).Succeeded
+            && workspace.Snapshot.NotesConfigured && workspace.Snapshot.NotesLayout == null,
+            "重启遇到损坏便签时保留原登记，便签停用且不占用 Folder 空间");
         Require(!(await workspace.OpenNotesAsync()).Succeeded && workspace.Notes == null && File.ReadAllText(file) == "{已损坏",
             "损坏时保留原件");
         var reserved = Path.GetFileName(area);

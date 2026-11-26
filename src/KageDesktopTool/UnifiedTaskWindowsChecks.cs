@@ -65,7 +65,6 @@ internal static class UnifiedTaskWindowsChecks
                 {
                     runtime = await Program.StartDesktopRuntimeAsync(workspace);
                     Require(!workspace.Snapshot.RecoveryRequired, "普通启动未加载隔离工作区");
-                    Require(state.Read().State.NotesArea == null && workspace.Notes == null, "尚未打开便签区时普通启动不得初始化数据");
                     runtime.Tray.Text = "Kage 整合检查 " + Guid.NewGuid().ToString("N")[..8];
                     notesEntry = runtime.Tray.ContextMenuStrip!.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
                         .SingleOrDefault(item => item.Text == "打开便签区")
@@ -143,11 +142,16 @@ internal static class UnifiedTaskWindowsChecks
                     draft.SetHex("#80548B");
                     Require((await workspace.ApplyAppearanceAsync(draft)).Succeeded, "无法保存毛玻璃样式");
                     runtime.Render();
+                    Require(state.Read().State.NotesArea == null && workspace.Notes == null && !workspace.Snapshot.NotesConfigured,
+                        "普通启动后，用户首次点开便签区前不应写入便签数据");
                     await TraySessionChecks.ClickEntryAsync(runtime, session.Input, notesEntry!);
                     await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel != null, "从普通启动的托盘入口未打开便签区");
                     var opened = workspace.Notes!;
                     Require(opened.Items.Count == 1 && opened.Items[0].Id == opened.SelectedId
-                        && state.Read().State.NotesArea?.Phase == NotesAreaPhase.Ready, "首次从正式入口打开时应只建立一条默认便签");
+                        && opened.Items[0] is { Title: "默认便签", Body.Length: 0 }
+                        && state.Read().State.NotesArea?.Phase == NotesAreaPhase.Ready
+                        && workspace.Snapshot is { NotesConfigured: true, NotesLayout.Pinned: true },
+                        "首次从正式入口打开时应只建立一条固定区内的空白默认便签");
                     var notes = runtime.NotesPanel!;
                     RequireOwned(notes, representative);
                     await DesktopCheckSession.WaitAsync(() => notes.IsVisible && runtime.Headers[frosted.Id].FrostedVisible,

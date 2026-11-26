@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
@@ -20,12 +21,15 @@ internal sealed partial class Runtime
         openingNotes = true;
         try
         {
-            var result = await Workspace.OpenNotesAsync();
-            if (Exiting || Migrating) return;
-            if (!result.Succeeded)
+            if (activate || Workspace.Notes == null)
             {
-                Complete("打开便签区", result);
-                return;
+                var result = await Workspace.OpenNotesAsync();
+                if (Exiting || Migrating) return;
+                if (!result.Succeeded)
+                {
+                    Complete("打开便签区", result);
+                    return;
+                }
             }
             var layout = await Workspace.EnableNotesLayoutAsync();
             if (Exiting || Migrating) return;
@@ -43,7 +47,12 @@ internal sealed partial class Runtime
             }
             NotesLayout = new NotesDesktopLayout(this, NotesPanel);
             if (activate) await NotesLayout.OpenAsync(activate: true);
-            else NotesLayout.Sync();
+            else
+            {
+                NotesLayout.Sync();
+                if (Workspace.Snapshot.NotesLayout is { Panel: null, Bookmark: null, Notice: { } notice })
+                    Complete("加载便签布局", new OperationResult(Outcome.Failed, notice));
+            }
         }
         finally { openingNotes = false; }
     }

@@ -21,7 +21,9 @@ public sealed partial class DesktopWorkspace
     private volatile NotesSnapshot? notes;
     public NotesSnapshot? Notes => notes;
 
-    public Task<OperationResult> OpenNotesAsync() => Run(() =>
+    public Task<OperationResult> OpenNotesAsync() => Run(LoadNotes, preserveLayout: true);
+
+    private OperationResult LoadNotes()
     {
         if (blocked && (state.PendingRootMigration == null || backupRestore)) return Locked();
         try
@@ -45,7 +47,7 @@ public sealed partial class DesktopWorkspace
         {
             return new(Outcome.RecoveryRequired, $"便签数据区域不可用，已保留原记录：{e.Message}", state.NotesArea == null ? null : NotesPath);
         }
-    }, preserveLayout: true);
+    }
 
     public Task<OperationResult> CreateNoteAsync() => ChangeNotesAsync(document =>
     {
@@ -212,6 +214,7 @@ public sealed partial class DesktopWorkspace
         var next = state with { NotesArea = area };
         store.Save(next);
         state = next;
+        if (!snapshot.NotesConfigured) snapshot = snapshot with { NotesConfigured = true };
     }
 
     private string StagedNotesPath(Guid id) => Path.Combine(state.Root, $".kage-notes-{id:N}");
