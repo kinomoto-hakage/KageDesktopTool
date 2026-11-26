@@ -130,6 +130,9 @@ internal static class TraySessionChecks
 
     private sealed record TrayButton(AutomationElement Element, int[] Identity, string Name, Rect Bounds, IntPtr Root)
     {
+        internal bool Matches(TrayButton? other) => other != null && Root == other.Root && Name == other.Name
+            && Bounds == other.Bounds && Identity.SequenceEqual(other.Identity);
+
         internal Point CurrentCenter()
         {
             var properties = Element.Current;
@@ -150,6 +153,7 @@ internal static class TraySessionChecks
     {
         var overflowOpened = false;
         TrayButton? previous = null;
+        var stable = 0;
         for (var attempt = 0; attempt < 100; attempt++)
         {
             var buttons = new[] { "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }
@@ -160,17 +164,17 @@ internal static class TraySessionChecks
                 .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
                     && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
             var button = buttons.FirstOrDefault(button => button.Name.Contains(caption, StringComparison.Ordinal));
-            if (button != null && previous != null && button.Root == previous.Root && button.Bounds == previous.Bounds
-                && button.Identity.SequenceEqual(previous.Identity)) return button;
-            previous = button;
-            if (button == null && !overflowOpened)
+            var current = button ?? (overflowOpened ? null
+                : buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons"));
+            stable = current?.Matches(previous) == true ? stable + 1 : 1;
+            previous = current;
+            if (current != null && stable >= 3)
             {
-                var overflow = buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons");
-                if (overflow != null)
-                {
-                    await openOverflow(overflow);
-                    overflowOpened = true;
-                }
+                if (button != null) return button;
+                await openOverflow(current);
+                overflowOpened = true;
+                stable = 0;
+                previous = null;
             }
             await Task.Delay(80);
         }
