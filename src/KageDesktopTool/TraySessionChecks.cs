@@ -95,7 +95,7 @@ internal static class TraySessionChecks
         Click(center, right: true);
         var menu = runtime.Tray.ContextMenuStrip!;
         await WaitUntil(() => menu.Visible, "真实右键后托盘菜单未显示。");
-        var choices = (Forms.ToolStripMenuItem)menu.Items[2];
+        var choices = IconChoicesMenu(menu);
         await ClickReady(menu, choices);
         await WaitUntil(() => choices.DropDown.Visible, "图标方案子菜单未实际展开。");
         var option = choices.DropDownItems.Cast<Forms.ToolStripMenuItem>().Single(item => item.Text == IconChoices.Options.Single(option => option.Key == key).Name);
@@ -173,10 +173,14 @@ internal static class TraySessionChecks
         using var actualPixels = actual.ToBitmap(); using var expectedPixels = expected.ToBitmap();
         if (!Enumerable.Range(0, actual.Width).All(x => Enumerable.Range(0, actual.Height).All(y => actualPixels.GetPixel(x, y) == expectedPixels.GetPixel(x, y))))
             throw new InvalidOperationException("真实 NotifyIcon 资源与已提交方案不符。");
-        var choices = (Forms.ToolStripMenuItem)runtime.Tray.ContextMenuStrip!.Items[2];
+        var choices = IconChoicesMenu(runtime.Tray.ContextMenuStrip!);
         if (choices.DropDownItems.Cast<Forms.ToolStripMenuItem>().Single(item => item.Checked).Text != IconChoices.Options.Single(option => option.Key == key).Name)
             throw new InvalidOperationException("菜单选中方案不符。");
     }
+
+    private static Forms.ToolStripMenuItem IconChoicesMenu(Forms.ContextMenuStrip menu) =>
+        menu.Items.OfType<Forms.ToolStripMenuItem>().SingleOrDefault(item => item.Text == "图标方案")
+        ?? throw new InvalidOperationException("托盘菜单缺少图标方案入口。");
 
     private static Point Center(Forms.ToolStrip menu, Forms.ToolStripItem item)
     {
