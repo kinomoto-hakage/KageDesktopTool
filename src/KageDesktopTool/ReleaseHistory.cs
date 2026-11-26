@@ -24,7 +24,11 @@ internal sealed record ReleaseHistory(string RunningVersion, string BuildLabel, 
             var document = JsonSerializer.Deserialize<HistoryDocument>(File.ReadAllText(Path.Combine(directory, "release-history.json")), JsonOptions);
             if (document?.SchemaVersion != 1 || document.Releases == null || document.Releases.Length == 0)
                 throw new InvalidDataException("无有效正式历史。");
-            var releases = document.Releases.Select(ValidateReleased).OrderByDescending(release => release.PublishedOn, StringComparer.Ordinal).ToArray();
+            IEnumerable<ReleaseEntry> entries = document.Releases;
+            // 正式身份候选用于验证确切发行包。开发构建只读取已经公开的历史。
+            if (channel == "Official" && document.Candidate is { } candidate && candidate.Version == runningVersion)
+                entries = entries.Append(candidate);
+            var releases = entries.Select(ValidateReleased).OrderByDescending(release => release.PublishedOn, StringComparer.Ordinal).ToArray();
             if (releases.Select(release => release.Version).Distinct(StringComparer.Ordinal).Count() != releases.Length)
                 throw new InvalidDataException("版本重复。");
             ReleaseEntry? unpublished = null;
@@ -79,7 +83,7 @@ internal sealed record ReleaseHistory(string RunningVersion, string BuildLabel, 
     }
 
     private sealed record BuildInfo(int SchemaVersion, string? Channel, string? Version);
-    private sealed record HistoryDocument(int SchemaVersion, ReleaseEntry[]? Releases);
+    private sealed record HistoryDocument(int SchemaVersion, ReleaseEntry[]? Releases, ReleaseEntry? Candidate);
     private sealed record ChangesDocument(int SchemaVersion, ReleaseEntry? Changes);
 }
 

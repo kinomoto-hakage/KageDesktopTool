@@ -150,7 +150,9 @@ internal sealed class NotesDesktopLayout : IDisposable
 
     internal void Sync()
     {
-        if (disposed || reflecting || interaction != null || runtime.NotesPlacementPending
+        if (disposed || reflecting) return;
+        panel.RefreshWriteAvailability();
+        if (interaction != null || runtime.NotesPlacementPending
             || Workspace.Snapshot.NotesLayout is not { } state) return;
         reflecting = true;
         try

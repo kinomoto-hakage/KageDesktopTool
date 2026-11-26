@@ -76,7 +76,7 @@ internal sealed partial class Runtime : IDisposable
         : refreshing ? "目录与显示刷新进行中" : displayRefreshPending ? "显示刷新待处理" : null;
     internal bool NotesPlacementPending => displayRefreshPending;
     internal bool NotesInputBlocked => Exiting || Moving || Interacting || ChangingFolder || ContentInputActive
-        || ApplyingFolderVisibility || refreshing;
+        || ApplyingFolderVisibility || refreshing || Workspace.Snapshot.RecoveryRequired;
     internal bool ContentInputActive => Headers.Values.Any(header => header.Contents.InputActive);
     internal bool DraggingFiles { get; set; }
     internal bool Moving => moveDialog != null || DraggingFiles || Migrating;

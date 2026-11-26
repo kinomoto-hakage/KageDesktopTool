@@ -52,8 +52,8 @@ internal sealed partial class NotesWindow : Window
     private DesktopNote Current => workspace.Notes!.Items.FirstOrDefault(item => item.Id == presentedId) ?? presentedNote!;
     private BodyEditor CurrentEditor => editors[Current.Id];
     private bool Renaming => rename.Visibility == Visibility.Visible;
-    private bool MigrationReadOnly => readingDuringMigration || workspace.Snapshot.RootMigration != null;
-    private bool CurrentReadOnly => MigrationReadOnly || workspace.Notes?.DamagedDefaultId == Current.Id;
+    private bool WorkspaceReadOnly => readingDuringMigration || workspace.Snapshot.RecoveryRequired || workspace.Snapshot.RootMigration != null;
+    private bool CurrentReadOnly => WorkspaceReadOnly || workspace.Notes?.DamagedDefaultId == Current.Id;
     private bool BodyChanged => Current.Body != CurrentEditor.Accepted.Text
         || !(Current.ImagePlacements ?? []).SequenceEqual(CurrentEditor.Accepted.Images);
 
@@ -90,7 +90,7 @@ internal sealed partial class NotesWindow : Window
         {
             if (updatingList || Index.SelectedItem is not NoteRow requested) return;
             SelectRow(presentedId, scroll: false);
-            if (!leaving || MigrationReadOnly) await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
+            if (!leaving || WorkspaceReadOnly) await SelectAsync(requested.Id, focusIndex: Index.IsKeyboardFocusWithin);
         };
         Index.PreviewKeyDown += IndexKeyDown;
         title.PreviewMouseDoubleClick += (_, e) => { if (e.ChangedButton == MouseButton.Left) BeginRename(); };
@@ -137,11 +137,15 @@ internal sealed partial class NotesWindow : Window
             }));
         };
         PresentSelection(focusBody: false, focusIndex: false);
-        if (workspace.Snapshot.RootMigration != null)
-        {
-            Body.IsReadOnly = rename.IsReadOnly = true;
-            AddNote.IsEnabled = openRecycleBin.IsEnabled = false;
-        }
+        RefreshWriteAvailability();
+    }
+
+    internal void RefreshWriteAvailability()
+    {
+        if (leaving || closing || Importing || committingTitle) return;
+        Body.IsReadOnly = rename.IsReadOnly = CurrentReadOnly;
+        AddNote.IsEnabled = openRecycleBin.IsEnabled = !WorkspaceReadOnly;
+        importImages.IsEnabled = !CurrentReadOnly;
     }
 
     internal async Task<bool> TryHideAsync()
@@ -204,7 +208,7 @@ internal sealed partial class NotesWindow : Window
             finally
             {
                 readingDuringMigration = false;
-                AddNote.IsEnabled = openRecycleBin.IsEnabled = !MigrationReadOnly;
+                AddNote.IsEnabled = openRecycleBin.IsEnabled = !WorkspaceReadOnly;
                 if (Current.Id != workspace.Notes!.SelectedId) PresentSelection(focusBody: false, focusIndex: false);
             }
             return true;
@@ -282,7 +286,7 @@ internal sealed partial class NotesWindow : Window
     private Task SelectAsync(Guid id, bool focusIndex = false)
     {
         if (id == Current.Id) return Task.CompletedTask;
-        if (!MigrationReadOnly) return NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
+        if (!WorkspaceReadOnly) return NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
         PresentSelection(focusBody: false, focusIndex, readOnlySelection: id);
         return Task.CompletedTask;
     }
@@ -302,9 +306,9 @@ internal sealed partial class NotesWindow : Window
         }
         finally
         {
-            body.IsReadOnly = MigrationReadOnly || workspace.Notes?.DamagedDefaultId == presentedId;
-            Body.IsReadOnly = rename.IsReadOnly = CurrentReadOnly;
+            body.IsReadOnly = WorkspaceReadOnly || workspace.Notes?.DamagedDefaultId == presentedId;
             leaving = false;
+            RefreshWriteAvailability();
             edits.Release();
         }
     }
@@ -349,7 +353,7 @@ internal sealed partial class NotesWindow : Window
                 if (titleDraft != null)
                 {
                     committingTitle = false;
-                    rename.IsReadOnly = leaving || Importing;
+                    rename.IsReadOnly = leaving || Importing || CurrentReadOnly;
                 }
             }
             if (closing) return false;
@@ -375,7 +379,7 @@ internal sealed partial class NotesWindow : Window
 
     private async void IndexKeyDown(object sender, KeyEventArgs e)
     {
-        if (leaving && !MigrationReadOnly || Importing) { e.Handled = true; return; }
+        if (leaving && !WorkspaceReadOnly || Importing) { e.Handled = true; return; }
         if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -392,7 +396,7 @@ internal sealed partial class NotesWindow : Window
         else if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
-            if (!MigrationReadOnly && Current.Id != workspace.Notes!.Items[0].Id) await RecycleAsync(Current.Id);
+            if (!WorkspaceReadOnly && Current.Id != workspace.Notes!.Items[0].Id) await RecycleAsync(Current.Id);
         }
         else if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.None)
         {

@@ -198,6 +198,27 @@ internal static class NotesEditorChecks
                 var finalized = workspace.Notes.Items[0];
                 Capture("01-纸面与编辑.png");
 
+                var workspacePath = Path.Combine(session.DirectoryPath, "状态", "workspace.json");
+                var workspaceBytes = File.ReadAllBytes(workspacePath);
+                try
+                {
+                    File.WriteAllText(workspacePath, "{\"Version\":42}");
+                    Require(!(await workspace.InitializeAsync(displays, enableNotesLayout: true)).Succeeded
+                        && workspace.Snapshot.RecoveryRequired, "加载较新工作区时进入恢复锁定");
+                    runtime.Render();
+                    Require(panel.Body.IsReadOnly && !panel.AddNote.IsEnabled, "已打开便签立即切换为只读");
+                    await Click(panel.Body);
+                    await Key(panel.Body, 0x31);
+                    Require(panel.Body.Text == finalized.Body, "真实键盘输入无法改变只读便签正文");
+                }
+                finally
+                {
+                    File.WriteAllBytes(workspacePath, workspaceBytes);
+                    Require((await workspace.InitializeAsync(displays, enableNotesLayout: true)).Succeeded, "恢复原隔离工作区配置");
+                    runtime.Render();
+                }
+                Require(!panel.Body.IsReadOnly && panel.AddNote.IsEnabled && workspace.Notes.Items[0] == finalized,
+                    "解除恢复锁定后编辑入口恢复且原内容照旧");
                 Require(await panel.TryLeaveAsync(), "正常退出前保存");
                 runtime.Dispose();
                 await CheckChildAsync("interrupt", 41);

@@ -293,15 +293,22 @@ internal sealed partial class NotesWindow
                 UpdateProgress();
                 await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
             }
-            editor.Box.IsReadOnly = false;
-            if (!closing && success.Count > 0) editor.Box.InsertPictures(start, end, success);
+            if (CurrentReadOnly && success.Count > 0)
+            {
+                failures.Add("工作区等待恢复，本批图片未插入正文。");
+                success.Clear();
+            }
+            if (!closing && success.Count > 0)
+            {
+                editor.Box.IsReadOnly = false;
+                editor.Box.InsertPictures(start, end, success);
+            }
         }
         finally
         {
             await workspace.ReleaseStagedNoteImagesAsync(stagedImages);
             importCancellation = null;
-            editor.Box.IsReadOnly = rename.IsReadOnly = false;
-            importImages.IsEnabled = AddNote.IsEnabled = true;
+            RefreshWriteAvailability();
             cancelImport.Visibility = Visibility.Collapsed;
             edits.Release();
         }

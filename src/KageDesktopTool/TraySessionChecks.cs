@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -124,8 +125,12 @@ internal static class TraySessionChecks
             return point;
         }
         return new(runtime.Controller.Dispatcher, description, () => Task.FromResult(Verify()), Verify,
-            observe: point => new(point ?? new Point(double.NaN, double.NaN),
-                point is { } hitPoint ? WindowAt(hitPoint) : IntPtr.Zero, $"目标 HWND={expected}"));
+            observe: point =>
+            {
+                if (point == null && WindowsDesktop.GetCursorPos(out var cursor)) point = new Point(cursor.X, cursor.Y);
+                return new(point ?? new Point(double.NaN, double.NaN), point is { } hitPoint ? WindowAt(hitPoint) : IntPtr.Zero,
+                    $"目标 HWND={expected}；{description}");
+            });
     }
 
     private sealed record TrayButton(AutomationElement Element, int[] Identity, string Name, Rect Bounds, IntPtr Root)
@@ -139,7 +144,12 @@ internal static class TraySessionChecks
             if (properties.IsOffscreen || properties.Name != Name || properties.BoundingRectangle != Bounds
                 || !Element.GetRuntimeId().SequenceEqual(Identity))
                 throw new InvalidOperationException("通知区域按钮身份或落点已变化：" + Name);
-            return Center(Bounds);
+            var point = Center(Bounds);
+            var buttonsAtPoint = ButtonsUnder(Root).Where(element => !element.Current.IsOffscreen
+                && element.Current.BoundingRectangle.Contains(point)).ToArray();
+            if (buttonsAtPoint.Length == 0 || buttonsAtPoint.Any(element => !element.GetRuntimeId().SequenceEqual(Identity)))
+                throw new InvalidOperationException("通知区域同一窗口内的实际落点不再唯一命中：" + Name);
+            return point;
         }
     }
 
@@ -148,6 +158,10 @@ internal static class TraySessionChecks
         var properties = element.Current;
         return new(element, element.GetRuntimeId(), properties.Name, properties.IsOffscreen ? Rect.Empty : properties.BoundingRectangle, root);
     }
+
+    private static IEnumerable<AutomationElement> ButtonsUnder(IntPtr root) => AutomationElement.FromHandle(root)
+        .FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+        .Cast<AutomationElement>();
 
     private static async Task<TrayButton> FindTrayButtonAsync(string caption, Func<TrayButton, Task> openOverflow)
     {
@@ -158,9 +172,7 @@ internal static class TraySessionChecks
         {
             var buttons = new[] { "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }
                 .Select(name => FindWindow(name, null)).Where(WindowsDesktop.IsWindowVisible)
-                .SelectMany(handle => AutomationElement.FromHandle(handle).FindAll(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
-                    .Select(element => ReadButton(element, handle)))
+                .SelectMany(handle => ButtonsUnder(handle).Select(element => ReadButton(element, handle)))
                 .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
                     && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
             var button = buttons.FirstOrDefault(button => button.Name.Contains(caption, StringComparison.Ordinal));
@@ -229,7 +241,10 @@ internal static class TraySessionChecks
         {
             if (!menu.Visible || !menu.IsHandleCreated || menu.Handle != handle || !item.Available || !menu.Items.Contains(item))
                 throw new InvalidOperationException("托盘菜单项已退出当前菜单。");
-            return Center(menu, item);
+            var point = Center(menu, item);
+            if (menu.GetItemAt(menu.PointToClient(new System.Drawing.Point((int)point.X, (int)point.Y))) != item)
+                throw new InvalidOperationException("托盘菜单内的实际落点已移出当前项。");
+            return point;
         }
         await input.ClickAsync(CheckedTarget(runtime, item.Text ?? "托盘命令", CurrentCenter, handle));
     }
