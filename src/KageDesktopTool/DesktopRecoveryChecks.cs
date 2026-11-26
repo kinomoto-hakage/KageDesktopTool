@@ -191,7 +191,7 @@ internal static class DesktopRecoveryChecks
                 TraySessionChecks.Verify(runtime, "b");
                 Check(workspace.Snapshot.IconChoice == "b", "Explorer 恢复保留已提交 B 图标及任务栏 DPI 尺寸");
                 await CheckTray();
-                await TraySessionChecks.SelectAsync(runtime, "c", evidence);
+                await TraySessionChecks.SelectAsync(runtime, inputSession.Input, "c", evidence);
                 Check(workspace.Snapshot.IconChoice == "c", "Explorer 恢复后真实菜单仍可切换并保存方案");
                 FileMoveChecks.DesktopVisibility(true);
                 await VerifyInput(first, "Explorer 重启恢复");
