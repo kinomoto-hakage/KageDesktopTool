@@ -55,7 +55,7 @@ internal static class NotesResourceChecks
         var area = Path.GetDirectoryName(notesFile)!;
         var assetFile = Directory.GetFiles(area).Single(file => file.EndsWith(asset.Digest, StringComparison.Ordinal));
         var saved = Path.Combine(session.DirectoryPath, "另存动画.gif");
-        await NotesImageChecks.EnterImageDialogAsync(session, panel, saved, async () =>
+        await NotesImageChecks.EnterImageDialogAsync(session, panel, saved, "另存图片", async () =>
             await PictureCommandAsync(await PictureAsync(), "另存为…"));
         await DesktopCheckSession.WaitAsync(() => File.Exists(saved), "真实文件选择器另存原格式");
         Require(File.ReadAllBytes(saved).SequenceEqual(original), "另存完全保留 GIF 字节");
@@ -83,7 +83,7 @@ internal static class NotesResourceChecks
         await Click(panel, (ListBoxItem)panel.Index.Items[1]);
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == note
             && Children<NotePicture>(editor).Any(picture => picture.Failed), "缺失图保留占位及上下文菜单");
-        await NotesImageChecks.EnterImageDialogAsync(session, panel, source, async () =>
+        await NotesImageChecks.EnterImageDialogAsync(session, panel, source, "选择文件修复图片", async () =>
             await PictureCommandAsync(await PictureAsync(allowFailed: true), "选择文件修复…"));
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.SingleOrDefault()?.Image.StorageId != Guid.Empty
             && workspace.Notes.Items[^1].ImagePlacements?.Count == 1, "重新选择文件修复单处图片");

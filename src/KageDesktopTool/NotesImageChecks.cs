@@ -269,10 +269,10 @@ internal static class NotesImageChecks
     }
 
     private static async Task CheckFileDialogAsync(DesktopCheckSession session, NotesWindow panel, string path)
-        => await EnterImageDialogAsync(session, panel, path,
+        => await EnterImageDialogAsync(session, panel, path, "导入便签图片",
             () => session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.ImportImagesButton)));
 
-    internal static async Task EnterImageDialogAsync(DesktopCheckSession session, NotesWindow panel, string path, Func<Task> openDialog)
+    internal static async Task EnterImageDialogAsync(DesktopCheckSession session, NotesWindow panel, string path, string title, Func<Task> openDialog)
     {
         var owner = new WindowInteropHelper(panel).Handle;
         Clipboard.SetText(path);
@@ -287,7 +287,7 @@ internal static class NotesImageChecks
                 if (click.IsFaulted || click.IsCanceled) return true;
                 foreground = WindowsDesktop.GetForegroundWindow();
                 foregroundOwner = GetWindow(foreground, 4);
-                if (foreground == IntPtr.Zero || foreground == owner || foregroundOwner != owner) return false;
+                if (!IsExpectedDialog(foreground)) return false;
                 handle = foreground;
                 return HasVisibleEdit(handle);
             }, "系统文件选择器已完成加载且显示文件名编辑控件");
@@ -304,7 +304,7 @@ internal static class NotesImageChecks
 
             Point DialogPoint()
             {
-                if (GetWindow(handle, 4) != owner || WindowsDesktop.GetForegroundWindow() != handle
+                if (!IsExpectedDialog(handle) || WindowsDesktop.GetForegroundWindow() != handle
                     || GetAncestor(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }), 2) != handle)
                     throw new IOException("文件选择器已失去当前项目的窗口归属或前台焦点。");
                 return point;
@@ -312,14 +312,28 @@ internal static class NotesImageChecks
         }
         catch (Exception error)
         {
-            var evidence = DesktopCheckSession.EvidenceFor("notes-images");
-            try { DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, $"文件选择器中断-{Guid.NewGuid():N}.png")); }
+            try
+            {
+                var evidence = DesktopCheckSession.EvidenceFor("notes-images");
+                DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, $"文件选择器中断-{Guid.NewGuid():N}.png"));
+            }
             catch (Exception captureError) { throw new AggregateException("文件选择器检查及失败截图均未完成。", error, captureError); }
             throw new InvalidOperationException($"文件选择器检查中断。前台={foreground}；前台所有者={foregroundOwner}；目标便签={owner}；打开操作={click.Status}。", error);
         }
         finally
         {
-            if (handle != IntPtr.Zero && GetWindow(handle, 4) == owner) PostMessage(handle, 0x10, IntPtr.Zero, IntPtr.Zero);
+            if (IsExpectedDialog(handle)) PostMessage(handle, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        bool IsExpectedDialog(IntPtr candidate)
+        {
+            if (candidate == IntPtr.Zero || candidate == owner || GetWindow(candidate, 4) != owner) return false;
+            var windowClass = new StringBuilder(64);
+            GetClassName(candidate, windowClass, windowClass.Capacity);
+            if (windowClass.ToString() != "#32770") return false;
+            var caption = new StringBuilder(128);
+            GetWindowText(candidate, caption, caption.Capacity);
+            return caption.ToString() == title;
         }
     }
 
@@ -394,6 +408,7 @@ internal static class NotesImageChecks
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, ChildWindowCallback callback, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder title, int length);
     private delegate bool ChildWindowCallback(IntPtr window, IntPtr parameter);
 
     private static byte[] Encode(BitmapEncoder encoder, int width = 32, int height = 32)

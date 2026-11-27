@@ -549,9 +549,9 @@ internal static class UnifiedTaskProbeChecks
                 if (change == 8) unlocked = true;
                 try
                 {
+                    trace.Add(new { operation = "WtsSessionChange", change, sessionId = sessionId.ToInt32(), time = DateTimeOffset.Now });
                     if (change == 7) journal.Checkpoint("Locked");
                     if (change == 8) journal.Checkpoint("Unlocked");
-                    trace.Add(new { operation = "WtsSessionChange", change, sessionId = sessionId.ToInt32(), time = DateTimeOffset.Now });
                 }
                 catch (Exception error) { eventErrors.Add(error); }
                 return IntPtr.Zero;

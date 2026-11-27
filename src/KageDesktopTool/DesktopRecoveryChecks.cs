@@ -284,24 +284,29 @@ internal static class DesktopRecoveryChecks
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             Check(true, stage + "：真实点击展开／折叠");
             var startX = header.Record.X;
+            var startY = header.Record.Y;
             await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, header.NameDisplay), async hold =>
             {
                 await hold.MoveAsync(hold.Start + new Vector(24, 10));
-                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.X == startX + 24,
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.X == startX + 24 && header.Record.Y == startY + 10,
                     stage + "：真实拖动未产生预期的位置预览");
             });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.X == startX + 24 && ReadSaved().X == startX + 24, stage + "：真实鼠标拖动位置已保存");
+            var moved = ReadSaved();
+            Check(moved.X == startX + 24 && moved.Y == startY + 10 && moved.X == header.Record.X && moved.Y == header.Record.Y,
+                stage + "：真实鼠标拖动位置已保存");
             var grip = header.ResizeGrip;
             var width = header.Record.HeaderWidth;
+            var height = header.Record.BodyHeight;
             await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, grip), async hold =>
             {
                 await hold.MoveAsync(hold.Start + new Vector(18, 12));
-                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.HeaderWidth > width + 10,
-                    stage + "：真实缩放未产生预期的宽度预览");
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.HeaderWidth > width + 10 && header.Record.BodyHeight > height + 7,
+                    stage + "：真实缩放未产生预期的宽高预览");
             });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.HeaderWidth > width + 10 && ReadSaved().HeaderWidth == header.Record.HeaderWidth,
+            var resized = ReadSaved();
+            Check(resized.HeaderWidth > width + 10 && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
                 stage + "：真实鼠标缩放已保存");
 
             FolderRecord ReadSaved() => new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.Folders
