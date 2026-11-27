@@ -278,12 +278,17 @@ internal static class NotesImageChecks
         Clipboard.SetText(path);
         var click = openDialog();
         IntPtr handle = IntPtr.Zero;
+        IntPtr foreground = IntPtr.Zero;
+        IntPtr foregroundOwner = IntPtr.Zero;
         try
         {
             await DesktopCheckSession.WaitAsync(() =>
             {
-                handle = WindowsDesktop.GetForegroundWindow();
-                if (handle == IntPtr.Zero || handle == owner || GetWindow(handle, 4) != owner) return false;
+                if (click.IsFaulted || click.IsCanceled) return true;
+                foreground = WindowsDesktop.GetForegroundWindow();
+                foregroundOwner = GetWindow(foreground, 4);
+                if (foreground == IntPtr.Zero || foreground == owner || foregroundOwner != owner) return false;
+                handle = foreground;
                 return HasVisibleEdit(handle);
             }, "系统文件选择器已完成加载且显示文件名编辑控件");
             await click;
@@ -304,6 +309,13 @@ internal static class NotesImageChecks
                     throw new IOException("文件选择器已失去当前项目的窗口归属或前台焦点。");
                 return point;
             }
+        }
+        catch (Exception error)
+        {
+            var evidence = DesktopCheckSession.EvidenceFor("notes-images");
+            try { DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, $"文件选择器中断-{Guid.NewGuid():N}.png")); }
+            catch (Exception captureError) { throw new AggregateException("文件选择器检查及失败截图均未完成。", error, captureError); }
+            throw new InvalidOperationException($"文件选择器检查中断。前台={foreground}；前台所有者={foregroundOwner}；目标便签={owner}；打开操作={click.Status}。", error);
         }
         finally
         {

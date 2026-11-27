@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "candidate": {
     "version": "1.2.0",
-    "publishedOn": "2026-11-26",
+    "publishedOn": "2026-11-27",
     "releaseUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.2.0",
     "added": [
       "新增桌面便签，可保存文字、图片和动画，支持固定、侧边收纳、回收站及随工作区迁移。",

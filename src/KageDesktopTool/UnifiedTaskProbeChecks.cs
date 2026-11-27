@@ -249,24 +249,37 @@ internal static class UnifiedTaskProbeChecks
             }
             catch (Exception error)
             {
-                Write("failure.json", new { error = error.ToString(), gatePassed = false });
+                try { Write("failure.json", new { error = error.ToString(), gatePassed = false }); }
+                catch (Exception evidenceError) { restoreErrors.Add(new AggregateException("检查失败且证据未写入。", error, evidenceError).ToString()); }
             }
             finally
             {
-                if (shellOpen)
+                try
                 {
-                    try { await session.Input.KeyAsync(globalKeys, 0x1B); shellOpen = false; }
+                    if (shellOpen)
+                    {
+                        try { await session.Input.KeyAsync(globalKeys, 0x1B); shellOpen = false; }
+                        catch (Exception error) { restoreErrors.Add(error.ToString()); }
+                    }
+                    try { await session.RestoreAsync(); }
                     catch (Exception error) { restoreErrors.Add(error.ToString()); }
+                    try { Write("trace.json", trace); }
+                    catch (Exception error) { restoreErrors.Add(error.ToString()); }
+                    try
+                    {
+                        Write("recovery.json", new { status = restoreErrors.Count == 0 && systemRecoveryVerified ? "Restored" : "NeedsAttention",
+                            systemRecoveryVerified,
+                            inputPending = session.Input.HasPendingInput, fixture = session.DirectoryPath, errors = restoreErrors,
+                            remainingWindows = app.Windows.Cast<Window>().Where(w => w.IsVisible).Select(w => w.Title).ToArray() });
+                    }
+                    catch (Exception error) { restoreErrors.Add(error.ToString()); }
+                    if (restoreErrors.Count != 0)
+                    {
+                        exit = 1;
+                        foreach (var error in restoreErrors) Console.Error.WriteLine(error);
+                    }
                 }
-                try { await session.RestoreAsync(); }
-                catch (Exception error) { restoreErrors.Add(error.ToString()); }
-                Write("trace.json", trace);
-                Write("recovery.json", new { status = restoreErrors.Count == 0 && systemRecoveryVerified ? "Restored" : "NeedsAttention",
-                    systemRecoveryVerified,
-                    inputPending = session.Input.HasPendingInput, fixture = session.DirectoryPath, errors = restoreErrors,
-                    remainingWindows = app.Windows.Cast<Window>().Where(w => w.IsVisible).Select(w => w.Title).ToArray() });
-                if (restoreErrors.Count != 0) exit = 1;
-                app.Shutdown();
+                finally { app.Shutdown(); }
             }
         };
         app.Run();
@@ -538,7 +551,7 @@ internal static class UnifiedTaskProbeChecks
                 {
                     if (change == 7) journal.Checkpoint("Locked");
                     if (change == 8) journal.Checkpoint("Unlocked");
-                    trace.Add(new { operation = "WtsSessionChange", change, sessionId, time = DateTimeOffset.Now });
+                    trace.Add(new { operation = "WtsSessionChange", change, sessionId = sessionId.ToInt32(), time = DateTimeOffset.Now });
                 }
                 catch (Exception error) { eventErrors.Add(error); }
                 return IntPtr.Zero;

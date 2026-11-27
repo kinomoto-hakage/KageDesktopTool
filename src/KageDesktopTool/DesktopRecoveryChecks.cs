@@ -272,28 +272,40 @@ internal static class DesktopRecoveryChecks
             header.UpdateLayout();
             var togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：折叠按钮真实命中");
-            Click(togglePoint);
+            await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
             await WaitUntil(() => !header.Record.Expanded);
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
-            Click(togglePoint);
+            await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
             await WaitUntil(() => header.Record.Expanded);
             File.AppendAllText(log, $"{stage} 按钮后：前台={GetForegroundWindow()}；Folder={header.Handle}\n");
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             Check(true, stage + "：真实点击展开／折叠");
             var startX = header.Record.X;
-            var start = HeaderPoint(header);
-            await FileMoveChecks.PhysicalDrag(start, new Point(start.X + 24, start.Y + 10));
+            await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, header.NameDisplay), async hold =>
+            {
+                await hold.MoveAsync(hold.Start + new Vector(24, 10));
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.X == startX + 24,
+                    stage + "：真实拖动未产生预期的位置预览");
+            });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.X == startX + 24, stage + "：真实鼠标拖动位置已保存");
+            Check(header.Record.X == startX + 24 && ReadSaved().X == startX + 24, stage + "：真实鼠标拖动位置已保存");
             var grip = header.ResizeGrip;
             var width = header.Record.HeaderWidth;
-            var resize = grip.PointToScreen(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2));
-            await FileMoveChecks.PhysicalDrag(resize, new Point(resize.X + 18, resize.Y + 12));
+            await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, grip), async hold =>
+            {
+                await hold.MoveAsync(hold.Start + new Vector(18, 12));
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.HeaderWidth > width + 10,
+                    stage + "：真实缩放未产生预期的宽度预览");
+            });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.HeaderWidth > width + 10, stage + "：真实鼠标缩放已保存");
+            Check(header.Record.HeaderWidth > width + 10 && ReadSaved().HeaderWidth == header.Record.HeaderWidth,
+                stage + "：真实鼠标缩放已保存");
+
+            FolderRecord ReadSaved() => new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.Folders
+                .Single(folder => folder.Id == header.FolderId);
         }
 
         async Task VerifyOle(FolderHeader header)
@@ -536,8 +548,6 @@ internal static class DesktopRecoveryChecks
     private static Point HeaderPoint(FolderHeader header)
     { header.TryGetVisibleBounds(out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
     private static IntPtr Hit(Point point) => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
-    private static void Click(Point point)
-    { SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     private static Task WinD(DesktopCheckSession session, Application app)
     {
         Point Cursor() { WindowsDesktop.GetCursorPos(out var cursor); return new Point(cursor.X, cursor.Y); }
@@ -562,5 +572,4 @@ internal static class DesktopRecoveryChecks
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }
