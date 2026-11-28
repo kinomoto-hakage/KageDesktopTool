@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Kage.Workspace;
+using SkiaSharp;
 using Forms = System.Windows.Forms;
 
 namespace Kage.Desktop;
@@ -56,11 +57,11 @@ internal static class NotesResourceChecks
         var assetFile = Directory.GetFiles(area).Single(file => file.EndsWith(asset.Digest, StringComparison.Ordinal));
         var saved = Path.Combine(session.DirectoryPath, "另存动画.gif");
         await NotesImageChecks.EnterImageDialogAsync(session, panel, saved, "另存图片", async () =>
-            await PictureCommandAsync(await PictureAsync(), "另存为…"));
+            await PictureCommandAsync(await PictureAsync(editor), "另存为…"));
         await DesktopCheckSession.WaitAsync(() => File.Exists(saved), "真实文件选择器另存原格式");
         Require(File.ReadAllBytes(saved).SequenceEqual(original), "另存完全保留 GIF 字节");
 
-        await PictureCommandAsync(await PictureAsync(), "移除图片");
+        await PictureCommandAsync(await PictureAsync(editor), "移除图片");
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements == null, "移除一处图片并保存");
         Require(File.Exists(assetFile), "资源清理保留撤销所需的原图");
         await session.Input.KeyAsync(Target(panel, editor), 0x5A, 0x11);
@@ -84,13 +85,13 @@ internal static class NotesResourceChecks
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == note
             && Children<NotePicture>(editor).Any(picture => picture.Failed), "缺失图保留占位及上下文菜单");
         await NotesImageChecks.EnterImageDialogAsync(session, panel, source, "选择文件修复图片", async () =>
-            await PictureCommandAsync(await PictureAsync(allowFailed: true), "选择文件修复…"));
+            await PictureCommandAsync(await PictureAsync(editor, allowFailed: true), "选择文件修复…"));
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[^1].ImagePlacements?.SingleOrDefault()?.Image.StorageId != Guid.Empty
             && workspace.Notes.Items[^1].ImagePlacements?.Count == 1, "重新选择文件修复单处图片");
         var repaired = workspace.Notes.Items[^1].ImagePlacements!.Single().Image;
         var repairedFile = Directory.GetFiles(area).Single(file => file.EndsWith(repaired.StorageId.ToString("N"), StringComparison.Ordinal));
         File.Delete(source);
-        var fixedPicture = await PictureAsync();
+        var fixedPicture = await PictureAsync(editor);
         await DesktopCheckSession.WaitAsync(() => fixedPicture.DisplayedFrame == 2
             && Children<Button>(fixedPicture).Any(button => Equals(button.Content, "播放")), "等待 GIF 最后一帧");
         await PictureCommandAsync(fixedPicture, "复制图片");
@@ -108,6 +109,29 @@ internal static class NotesResourceChecks
         if (migrate) await VerifyMigrationAsync();
         await ReceiveAsync("原图", $"{Convert.ToHexString(SHA256.HashData(original))};3;32x32");
         await ReceiveAsync("位图", "32x32;FF0000FF");
+
+        var webp = Convert.FromBase64String(NotesImageChecks.WebP);
+        var currentEditor = panel.Body;
+        await Click(panel, currentEditor);
+        Require(currentEditor.IsKeyboardFocusWithin, "WebP 粘贴前默认便签正文取得真实焦点");
+        using (var payload = new MemoryStream(webp, writable: false))
+        {
+            var clipboardImage = new DataObject();
+            clipboardImage.SetData("image/webp", payload, autoConvert: false);
+            Clipboard.SetDataObject(clipboardImage, copy: true);
+            await session.Input.KeyAsync(Target(panel, currentEditor), 0x56, 0x11);
+            await DesktopCheckSession.WaitAsync(() => workspace.Notes.Items[0].ImagePlacements?.SingleOrDefault()?.Image.Info.Format == NoteImageFormat.WebP,
+                "通过真实剪贴板在默认便签提交 WebP 动画");
+        }
+        Clipboard.Clear();
+        var webpPicture = await PictureAsync(currentEditor);
+        await DesktopCheckSession.WaitAsync(() => webpPicture.DisplayedFrame == 2
+            && Children<Button>(webpPicture).Any(button => Equals(button.Content, "播放")), "等待 WebP 最后一帧");
+        await PictureCommandAsync(webpPicture, "复制图片");
+        await DesktopCheckSession.WaitAsync(() => Clipboard.ContainsData("image/webp")
+            && panel.ImageImportStatus.StartsWith("已复制", StringComparison.Ordinal), "WebP 原图和静态画面已提交系统剪贴板");
+        await ReceiveAsync("WebP原图", $"{Convert.ToHexString(SHA256.HashData(webp))};3;32x32");
+        await ReceiveAsync("WebP位图", "32x32;FF0000FF");
 
         var divider = workspace.BeginNotesLayout(NotesLayoutGesture.Divider)!;
         divider.SetListWidth(NotesLayoutMetrics.ListMinimum);
@@ -172,12 +196,12 @@ internal static class NotesResourceChecks
             log("通过：从存储设置提交整体迁移并验证同次编辑现场。");
         }
 
-        async Task<NotePicture> PictureAsync(bool allowFailed = false)
+        async Task<NotePicture> PictureAsync(NoteBodyEditor body, bool allowFailed = false)
         {
             NotePicture? current = null;
             await DesktopCheckSession.WaitAsync(() =>
             {
-                current = Children<NotePicture>(editor).FirstOrDefault(picture => allowFailed
+                current = Children<NotePicture>(body).FirstOrDefault(picture => allowFailed
                     ? picture.Failed : Children<Image>(picture).Any(image => image.Source != null));
                 return current != null;
             }, "便签图片控件已加载到真实视口");
@@ -229,7 +253,7 @@ internal static class NotesResourceChecks
             await child.WaitForExitAsync();
             log($"接收进程 {kind}；退出码={child.ExitCode}");
             Require(child.ExitCode == 0 && File.Exists(report) && File.ReadAllText(report) == expected,
-                $"独立{kind}接收进程在便签原图清理后仍可读取预期载荷。");
+                $"独立{kind}接收进程通过系统剪贴板读取预期载荷。");
         }
 
         async Task VerifyDirectoryAsync(string button)
@@ -284,7 +308,20 @@ internal static class NotesResourceChecks
                         File.WriteAllText(report, $"{Convert.ToHexString(SHA256.HashData(bytes))};{count};{gif.Width}x{gif.Height}");
                     }
                     break;
+                case "WebP原图":
+                    using (var stream = Clipboard.GetDataObject()?.GetData("image/webp", false) as Stream
+                        ?? throw new IOException("接收方未得到 WebP 数据流。"))
+                    using (var data = new MemoryStream())
+                    {
+                        stream.CopyTo(data);
+                        var encoded = data.ToArray();
+                        using var bytes = SKData.CreateCopy(encoded);
+                        using var codec = SKCodec.Create(bytes) ?? throw new IOException("接收方无法打开 WebP 动画。");
+                        File.WriteAllText(report, $"{Convert.ToHexString(SHA256.HashData(encoded))};{codec.FrameCount};{codec.Info.Width}x{codec.Info.Height}");
+                    }
+                    break;
                 case "位图":
+                case "WebP位图":
                     using (var image = Forms.Clipboard.GetImage() ?? throw new IOException("只读取标准位图的接收方未得到图像。"))
                     using (var bitmap = new System.Drawing.Bitmap(image))
                         File.WriteAllText(report, $"{bitmap.Width}x{bitmap.Height};{bitmap.GetPixel(0, 0).ToArgb():X8}");

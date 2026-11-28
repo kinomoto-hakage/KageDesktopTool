@@ -32,3 +32,11 @@
 源码 `e1efa010d8ea95efb8cb998b8679a50ce35bd91e`。Windows x64 自包含候选和逐文件摘要已生成，打包期间没有启动已通过的检查入口。完整包 SHA-256 为 `DE768C839A84244C0BD79ACBF77A22A0ECB4C0A638C728FD4E474E4080010E58`，ZIP 为 `2E033B9E82C8169131920A3C5575D8C5C80FDE3522056AB6B40510C2DF8126D3`。本包仍待同包验收及用户整体验收。[候选 ZIP](../../releases/ticket-16-e1efa01/KageDesktopTool-win-x64-1.2.0.zip) · [包身份](../../.scratch/check-runs/integrated-release-16/official07-package.json) · [编译与打包](../../.scratch/check-runs/integrated-release-16/official07-build-and-package.log) · [原进程恢复核对](../../.scratch/check-runs/integrated-release-16/reviewed-shell-runs-20261128.json)
 
 2026-11-28 随包检查清单、完整目录和 ZIP 重新计算的摘要均与冻结记录一致。ZIP 在含空格的临时目录解压后，逐文件校验及自包含运行检查通过。源码与工作区变化仅涉及验收记录。完整 CI 首轮在沙箱的文件原子替换阶段报设备对象错误，正常 Windows 权限下独立运行通过，构建为 0 警告、0 错误。[摘要复核](../../.scratch/check-runs/integrated-release-16/official07-identity-recheck.json) · [解压核对](../../.scratch/check-runs/integrated-release-16/official07-archive-detail.txt) · [沙箱原运行](../../.scratch/check-runs/integrated-release-16/official07-ci.log) · [正常环境 CI](../../.scratch/check-runs/integrated-release-16/official07-ci-native.log)
+
+另在正常 Windows 权限下运行未按分组筛选的业务检查，123 项通过，包含不同卷上的真实迁移、较新工作区格式保护及永久删除防复活。[全量业务日志](../../.scratch/check-runs/integrated-release-16/official07-business.log)
+
+## 审查发现与定向核对
+
+- 原实现的便签改名与恢复锁定实窗复现，已选中另一条便签时仍保留前一条的标题编辑框。初次修复验证确认锁定期间仍保留原便签和标题草稿，解锁后发送 Enter 前未核对编辑框焦点，原条目落盘尚待重试。原失败、IME 和光标恢复记录保留。[原实现](../../.scratch/check-runs/20261128T155343-a8d8f5f1/run.json) · [修复初次核对](../../.scratch/check-runs/20261128T202000-fae05641/run.json)
+- 跨进程已读回完整 GIF 与对应静态帧。追加的 WebP 用例在等待粘贴落盘时超时，原步骤未核对默认便签正文焦点，复试会先显式核对。原剪贴板已写回并实读。[原运行](../../.scratch/check-runs/20261128T202150-03c25e54/run.json)
+- 独立诊断构建的已有 Folder 冷启动中，逐图核对 Alt+Tab 初帧和 Win+Tab 稳定帧都显示保存的 Folder，样式窗口在两个界面中均显示有效内容。采集器原退出码 2 及恢复记录保留，各图只证明该诊断构建。[取证与恢复](../../.scratch/check-runs/20261128T202311-4e1656b9/run.json)

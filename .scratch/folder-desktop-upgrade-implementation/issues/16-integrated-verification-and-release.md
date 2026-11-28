@@ -77,3 +77,5 @@ Created: 2026-10-24
 2026-11-28 用户确认「保留原门槛，暂缓发行」。本票保持待验收，既有通过、失败和独立复查均保留。新修订 `e1efa01` 的本地完整候选与摘要已生成，未重跑通过项目。[包身份](../../check-runs/integrated-release-16/official07-package.json) · [交接](../../../docs/verification/integrated-verification-and-release.md#最新本地候选-e1efa01)
 
 2026-11-28 用户要求依本票完成全部项目并关闭实施票据，恢复最终同包验收。第 01 号工单按 `7198173` 已记录的阶段用户验收补齐关闭状态，其余前置票均已关闭。复核 `e1efa01` 的完整包、ZIP、检查清单摘要与源码差异。完整 CI 首轮在沙箱内的原子替换失败，正常 Windows 会话独立重试通过。旧候选结果继续保留各自身份。[摘要复核](../../check-runs/integrated-release-16/official07-identity-recheck.json) · [沙箱原运行](../../check-runs/integrated-release-16/official07-ci.log) · [正常环境 CI](../../check-runs/integrated-release-16/official07-ci-native.log)
+
+2026-11-28 双轴审查后，在隔离实窗中复现恢复锁定期间便签改名草稿跨条目，修订只读切换并保留原始失败。补足 WebP 原图／静态载荷、已有 Folder 冷启动、二维缩放落盘和任务视图退出组合的检查。独立诊断已核看初帧与样式预览。改名落盘、WebP 和新增退出组合仍需实窗复查；最终证据由修订后的确切完整包重新取得。[定向运行与恢复](../../../docs/verification/integrated-verification-and-release.md#审查发现与定向核对)

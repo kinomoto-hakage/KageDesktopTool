@@ -198,6 +198,14 @@ internal static class NotesEditorChecks
                 var finalized = workspace.Notes.Items[0];
                 Capture("01-纸面与编辑.png");
 
+                var secondTitle = workspace.Notes.Items[1].Title;
+                await Click(panel.TitleDisplay);
+                Require(panel.TitleDisplay.IsKeyboardFocusWithin, "F2 前标题按钮取得真实键盘焦点");
+                await Key(panel.TitleDisplay, 0x71);
+                await DesktopCheckSession.WaitAsync(() => panel.TitleEditor.IsKeyboardFocusWithin, "F2 启动真实标题输入");
+                await Key(panel.TitleEditor, 0x39);
+                var pendingTitle = panel.TitleEditor.Text;
+                Require(pendingTitle != finalized.Title, "进入恢复锁定前在第一条便签留下真实标题草稿");
                 var workspacePath = Path.Combine(session.DirectoryPath, "状态", "workspace.json");
                 var workspaceBytes = File.ReadAllBytes(workspacePath);
                 try
@@ -210,6 +218,9 @@ internal static class NotesEditorChecks
                     await Click(panel.Body);
                     await Key(panel.Body, 0x31);
                     Require(panel.Body.Text == finalized.Body, "真实键盘输入无法改变只读便签正文");
+                    await Click((ListBoxItem)panel.Index.Items[1]);
+                    Require(panel.Index.SelectedIndex == 0 && panel.TitleEditor.IsVisible && panel.TitleEditor.Text == pendingTitle,
+                        "只读切换不带走第一条便签的未保存标题");
                 }
                 finally
                 {
@@ -219,6 +230,12 @@ internal static class NotesEditorChecks
                 }
                 Require(!panel.Body.IsReadOnly && panel.AddNote.IsEnabled && workspace.Notes.Items[0] == finalized,
                     "解除恢复锁定后编辑入口恢复且原内容照旧");
+                await Click(panel.TitleEditor);
+                Require(panel.TitleEditor.IsKeyboardFocusWithin, "解锁后真实点击返回原标题编辑器");
+                await Key(panel.TitleEditor, 0x0D);
+                await DesktopCheckSession.WaitAsync(() => !panel.TitleEditor.IsVisible && workspace.Notes.Items[0].Title == pendingTitle,
+                    "解锁后只向第一条便签提交原草稿");
+                finalized = workspace.Notes.Items[0];
                 Require(await panel.TryLeaveAsync(), "正常退出前保存");
                 runtime.Dispose();
                 await CheckChildAsync("interrupt", 41);
@@ -226,7 +243,8 @@ internal static class NotesEditorChecks
                 var reopened = new DesktopWorkspace(disk, new NoStartup());
                 await reopened.InitializeAsync(displays);
                 Require((await reopened.OpenNotesAsync()).Succeeded && reopened.Notes!.SelectedId == first
-                    && reopened.Notes.Items[0] == finalized && reopened.Notes.Items[1].Body == secondBody, "重启精确恢复两个条目与当前选择");
+                    && reopened.Notes.Items[0] == finalized && reopened.Notes.Items[1].Title == secondTitle
+                    && reopened.Notes.Items[1].Body == secondBody, "重启精确恢复两个条目与当前选择");
                 exit = 0;
 
                 DesktopInputTarget Target(FrameworkElement element) => DesktopInputTarget.For(null, panel, element);

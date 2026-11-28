@@ -22,7 +22,7 @@ internal static class NotesImageChecks
 {
     // Pillow 生成的 32×32 红／绿／蓝三帧夹具、静态 AVIF 和双尺寸 ICO。
     internal const string Gif = "R0lGODlhIAAgAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEBAAAh+QQAFgAAACwAAAAAIAAgAAAINQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJUmRAACH5BAEiAAEALAAAAAAgACAAgQD/AAAAAAAAAAAAAAg1AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMlSZEAAIfkEASQAAQAsAAAAACAAIACBAAD/AAAAAAAAAAAACDUAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMoU6pcyVJkQAA7";
-    private const string WebP = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAHwAAHwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAB8AAB8AANwAAAJWUDhMDwAAAC8fwAcABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAFQBAABWUDhMDwAAAC8fwAcAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAGgBAABWUDhMDwAAAC8fwAcABxDR//4HIqL/AQA=";
+    internal const string WebP = "UklGRrQAAABXRUJQVlA4WAoAAAACAAAAHwAAHwAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAB8AAB8AANwAAAJWUDhMDwAAAC8fwAcABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAFQBAABWUDhMDwAAAC8fwAcAB9D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AAB8AAGgBAABWUDhMDwAAAC8fwAcABxDR//4HIqL/AQA=";
     private const string Avif = "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAMm1kYXQSAAoJGBE/9ogIaDQgMhsUx4eGZQIIIJ5QAAAARdWbC673FksXnw5ij20=";
     private const string Ico = "AAABAAIAEBAAAAAAIABaAAAAJgAAACAgAAAAACAAbgAAAIAAAACJUE5HDQoaCgAAAA1JSERSAAAAEAAAABAIAgAAAJCRaDYAAAAhSURBVHicY/zPQBpgIlE9w6gGYgATUaqQwKgGYgDJoQQAQC4BH1Q8SwkAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAIAgAAAPwY7aMAAAA1SURBVHic7dCxDQAwDMOwtP//3J6gKRt5gA3ovNl1l/fHQZIoSZQkShIliZJESaIkUZJoygejxAE/BhICGwAAAABJRU5ErkJggg==";
     private const string Apng = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACGFjVEwAAAACAAAAAh2D8lwAAAAaZmNUTAAAAAAAAAAIAAAACAAAAAAAAAAAAAEACgAA8k66YgAAABJJREFUeJxj/M+AHTDhEB+kEgDNQQEP6EHibwAAABpmY1RMAAAAAQAAAAgAAAAIAAAAAAAAAAAAAQAKAABpPVC2AAAAF2ZkQVQAAAACeJxjZPjPgBUwYRcerBIAzEIBD4VMhLYAAAAASUVORK5CYII=";
@@ -135,7 +135,7 @@ internal static class NotesImageChecks
         }
 
         var shortFile = Save("可保留.png", Encode(new PngBitmapEncoder()));
-        var slowFile = Save("后续大图.png", await Task.Run(() => Encode(new PngBitmapEncoder(), 8000, 5000)));
+        var slowFile = Save("后续大图.png", await Task.Run(CreateLargeImportImage));
         PutFiles([shortFile, .. Enumerable.Repeat(slowFile, 90)]);
         await Key(0x56, 0x11);
         await DesktopCheckSession.WaitAsync(() => panel.CancelImageImport.IsVisible && panel.ImageImportStatus.StartsWith("图片导入 ")
@@ -410,6 +410,8 @@ internal static class NotesImageChecks
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder title, int length);
     private delegate bool ChildWindowCallback(IntPtr window, IntPtr parameter);
+
+    internal static byte[] CreateLargeImportImage() => Encode(new PngBitmapEncoder(), 8000, 5000);
 
     private static byte[] Encode(BitmapEncoder encoder, int width = 32, int height = 32)
     {

@@ -308,7 +308,8 @@ internal static class DesktopRecoveryChecks
             });
             await WaitUntil(() => !runtime!.Interacting);
             var resized = ReadSaved();
-            Check(resized.HeaderWidth > width + 10 && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
+            Check(resized.HeaderWidth > width + 10 && resized.BodyHeight > height + 7
+                && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
                 stage + "：真实鼠标缩放已保存");
             return header;
 

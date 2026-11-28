@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -24,6 +25,8 @@ internal static class UnifiedTaskWindowsChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var keys = new DesktopInputTarget(app.Dispatcher, "隔离统一任务的真实 Shell 快捷键",
             UnifiedTaskProbeChecks.Cursor, () => UnifiedTaskProbeChecks.Cursor().GetAwaiter().GetResult());
+        var pausedTransfer = activationExit ? new PausedTransfer() : null;
+        DesktopCheckGestures? switchInput = null;
         Runtime? runtime = null;
         var original = WindowsDesktop.GetForegroundWindow();
         IntPtr shellBefore = IntPtr.Zero;
@@ -62,7 +65,7 @@ internal static class UnifiedTaskWindowsChecks
                 if (stylePreviewOnly) Directory.CreateDirectory(Path.Combine(content, existing.Name));
                 state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false, IconChoice = coldStartOnly ? "b" : "d",
                     Folders = stylePreviewOnly ? [existing] : [] });
-                var workspace = new DesktopWorkspace(state, new NoStartup(), new WindowsFolderShell(shortcuts));
+                var workspace = new DesktopWorkspace(state, new NoStartup(), new WindowsFolderShell(shortcuts), pausedTransfer);
                 var displays = WindowsDesktop.Displays();
                 session.ShowDesktop();
                 System.Windows.Forms.ToolStripMenuItem? notesEntry = null;
@@ -89,6 +92,7 @@ internal static class UnifiedTaskWindowsChecks
                     entry.ObserveDwmForCheck = (operation, hresult) => trace.Add(new { operation, hresult, utc = DateTimeOffset.UtcNow });
                     try
                     {
+                        await CaptureShell("01-已有Folder冷启动", settle: false, altTabFirst: true);
                         await DesktopCheckSession.WaitAsync(() => runtime.Headers.TryGetValue(existing.Id, out var header) && header.NativeHost.MatchesVisibility(true),
                             "普通启动未显示确切保存的 Folder");
                         runtime.ShowSettings();
@@ -301,12 +305,14 @@ internal static class UnifiedTaskWindowsChecks
         async Task RestoreAsync()
         {
             string? error = null;
-            try { if (!session.Input.HasPendingInput) await DismissShell(); }
+            try { if (switchInput != null) await switchInput.RestoreAsync(); }
             catch (Exception failure) { error = failure.ToString(); }
+            try { if (!session.Input.HasPendingInput && switchInput?.HasPendingInput != true) await DismissShell(); }
+            catch (Exception failure) { error += failure.ToString(); }
             try { await session.RestoreAsync(); }
             catch (Exception failure) { error += failure.ToString(); }
             if (error != null) exit = 1;
-            Write("recovery", new { restored = error == null, error, inputPending = session.Input.HasPendingInput,
+            Write("recovery", new { restored = error == null, error, inputPending = session.Input.HasPendingInput || switchInput?.HasPendingInput == true,
                 remaining = app.Windows.OfType<Window>().Where(window => window.IsVisible).Select(window => window.Title).ToArray() });
         }
 
@@ -370,6 +376,11 @@ internal static class UnifiedTaskWindowsChecks
                 "最近 Folder 激活应交还原窗口键盘焦点并保持折叠状态");
 
             var record = workspace.Snapshot.Folders.Single();
+            await VerifyRenameExitAsync(record);
+            await VerifyMigrationExitAsync(record);
+            await VerifyImportExitAsync(notes, text);
+            var noteFile = Path.Combine(workspace.Snapshot.Root, store.Read().State.NotesArea!.DirectoryName, "notes.json");
+            await VerifyResizeExitAsync(record, notes, noteFile);
             var openStyle = app.Dispatcher.InvokeAsync(() => runtime.ShowAppearance(record.Folder.Id)).Task;
             await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<StyleDialog>().Any(window => window.IsVisible), "样式窗口未打开");
             var style = app.Windows.OfType<StyleDialog>().Single();
@@ -379,13 +390,10 @@ internal static class UnifiedTaskWindowsChecks
             Require(WindowsDesktop.GetForegroundWindow() == styleHandle && style.HasDraft, "选择任务没有保留可交互样式及草稿");
 
             await DesktopCheckSession.WaitAsync(() => workspace.Notes!.Items.Single().Body == text, "隔离便签初始正文未保存");
-            var noteFile = Path.Combine(workspace.Snapshot.Root, store.Read().State.NotesArea!.DirectoryName, "notes.json");
             using (File.Open(noteFile, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 notes.Body.Text = text + "，保存失败时保留";
-                await ClickCard("04-保存失败拦截退出", close: true);
-                await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.Any(item => item.Summary.Contains("先完成便签操作并保存")),
-                    "真实 Shell 关闭没有经过便签保存保护");
+                await CloseCardAndObserveBlockAsync("04-保存失败拦截退出", "先完成便签操作并保存");
                 Require(notes.Body.Text.EndsWith("保存失败时保留", StringComparison.Ordinal) && style.HasDraft && !runtime.Exiting,
                     "保存失败丢失了输入、样式草稿或程序");
             }
@@ -422,19 +430,150 @@ internal static class UnifiedTaskWindowsChecks
             finalGesture = ClickCard("06-无草稿关闭整个工具", close: true);
             await finalGesture;
             await DesktopCheckSession.WaitAsync(() => runtime.Exiting, "无草稿的真实 Shell 关闭未完成正常退出");
+
+            async Task VerifyRenameExitAsync(FolderSnapshot folder)
+            {
+                runtime.ShowFolderAction(folder.Folder.Id, rename: true);
+                var rename = runtime.ActiveFolderAction ?? throw new InvalidOperationException("未打开 Folder 改名窗口。");
+                try
+                {
+                    rename.NameInput.Text = "?";
+                    await CloseCardAndObserveBlockAsync("02c-改名失败拦截退出", "Folder 改名尚未保存");
+                    Require(rename.IsVisible && rename.NameInput.Text == "?" && !runtime.Exiting
+                        && store.Read().State.Folders.Single() == folder.Folder && Directory.Exists(folder.ActualPath),
+                        "无效改名应保留输入和原目录");
+                }
+                finally { rename.Close(); }
+            }
+
+            async Task VerifyMigrationExitAsync(FolderSnapshot folder)
+            {
+                var nextRoot = Path.Combine(session.DirectoryPath, "退出时待取消的目标根");
+                Directory.CreateDirectory(nextRoot);
+                var sample = Path.Combine(folder.ActualPath, "迁移退出核对.txt");
+                File.WriteAllText(sample, text);
+                var original = store.Read().State;
+                var notePath = Path.Combine(original.Root, original.NotesArea!.DirectoryName, "notes.json");
+                var noteBytes = File.ReadAllBytes(notePath);
+                var migration = runtime.MigrateRootAsync(nextRoot);
+                try
+                {
+                    await pausedTransfer!.Moved.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(!File.Exists(sample) && File.Exists(Path.Combine(nextRoot, folder.Folder.Name, Path.GetFileName(sample))),
+                        "发出退出前要有已移动但未提交的真实目录");
+                    await ClickCard("02d-取消未提交迁移", close: true);
+                    Require((await migration)?.Outcome == Outcome.Cancelled, "真实 Shell 退出未取消未提交迁移");
+                    var restored = store.Read().State;
+                    Require(!runtime.Exiting && workspace.Snapshot.RootMigration == null && restored.PendingRootMigration == null
+                        && restored.Root == original.Root && File.ReadAllText(sample) == text && File.ReadAllBytes(notePath).SequenceEqual(noteBytes)
+                        && !Directory.EnumerateFileSystemEntries(nextRoot).Any(), "退出请求应等待迁移恢复，原根、Folder 和便签应完整保留");
+                }
+                finally
+                {
+                    runtime.ActiveRootMigration?.Cancel();
+                    await migration;
+                }
+            }
+
+            async Task VerifyImportExitAsync(NotesWindow panel, string originalText)
+            {
+                var source = Path.Combine(session.DirectoryPath, "退出时仍在导入的大图.png");
+                File.WriteAllBytes(source, await Task.Run(NotesImageChecks.CreateLargeImportImage));
+                var clipboard = DesktopClipboardChecks.Capture();
+                session.Defer(clipboard.Restore);
+                panel.Activate();
+                panel.Body.Focus();
+                var files = new DataObject();
+                files.SetData(DataFormats.FileDrop, Enumerable.Repeat(source, 90).ToArray());
+                Clipboard.SetDataObject(files, copy: true);
+                await session.Input.KeyAsync(DesktopInputTarget.For(null, panel, panel.Body), 0x56, 0x11);
+                await DesktopCheckSession.WaitAsync(() => panel.CancelImageImport.IsVisible, "粘贴后没有开始真实的图片导入");
+                await CloseCardAndObserveBlockAsync("02e-导入中拦截退出", "先完成便签操作并保存",
+                    beforeClick: () => Require(panel.CancelImageImport.IsVisible, "发出 Shell 关闭时导入仍在进行"));
+                Require(panel.IsVisible && !runtime.Exiting, "真实 Shell 退出在图片导入中应保留程序及便签");
+                if (panel.CancelImageImport.IsVisible)
+                {
+                    await session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.CancelImageImport));
+                    await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.StartsWith("已取消剩余项", StringComparison.Ordinal),
+                        "真实点击应结束剩余图片导入");
+                }
+                panel.Body.Text = originalText;
+                Require(await panel.TryLeaveAsync() && workspace.Notes!.Items.Single().Body == originalText,
+                    "取消剩余图片后仍可保存原便签");
+            }
+
+            async Task VerifyResizeExitAsync(FolderSnapshot folder, NotesWindow panel, string path)
+            {
+                var header = runtime.Headers[folder.Folder.Id];
+                var original = header.Record;
+                var shellKeys = switchInput = new DesktopCheckGestures(new UnifiedTaskProbeChecks.PointerEventAdapter(),
+                    detail => Write("02f-缩放期间切换失败", new { detail }));
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var before = File.ReadAllBytes(path);
+                    var draft = text + "，退出仍需保存";
+                    panel.Body.Text = draft;
+                    // 先单独核对退出入口处理尚未松开的预览，再观察实际 Shell 是否先接管捕获。
+                    await HoldResizeAsync(async () =>
+                    {
+                        await runtime.ExitAsync();
+                        Require(!runtime.Interacting && !runtime.Exiting && store.Read().State.Folders.Single().Equals(original),
+                            "退出入口应在鼠标仍按住时取消未提交缩放，不应写入预览几何");
+                    });
+                    await HoldResizeAsync(async () =>
+                    {
+                        await OpenTaskViewAsync(shellKeys);
+                        Write("02f-任务视图出现时的缩放状态", new { previewActive = runtime.Interacting });
+                    });
+                    await CloseCardAndObserveBlockAsync("02f-缩放期间进入任务视图后退出", "先完成便签操作并保存", alreadyOpen: true);
+                    Require(!runtime.Interacting && !session.Input.HasPendingInput && !runtime.Exiting
+                        && store.Read().State.Folders.Single().Equals(original),
+                        "任务视图打断缩放后应释放输入并保留原落盘几何");
+                    Require(panel.Body.Text == draft && File.ReadAllBytes(path).SequenceEqual(before),
+                        "退出保存失败时保留未保存便签和原落盘内容");
+                }
+                panel.Body.Text = text;
+                Require(await panel.TryLeaveAsync(), "缩放退出复查后恢复隔离便签基线");
+
+                Task HoldResizeAsync(Func<Task> action)
+                {
+                    WindowsDesktop.FocusDesktop();
+                    return session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.ResizeGrip), async hold =>
+                    {
+                        await hold.MoveAsync(hold.Start + new Vector(18, 12));
+                        await DesktopCheckSession.WaitAsync(() => runtime.Interacting && header.Record.HeaderWidth > original.HeaderWidth,
+                            "应有尚未松开的真实缩放预览");
+                        await action();
+                    });
+                }
+            }
+
+            async Task CloseCardAndObserveBlockAsync(string name, string summary, bool alreadyOpen = false, Action? beforeClick = null)
+            {
+                var previous = runtime.Feedback.Entries.FirstOrDefault()?.Id;
+                await ClickCard(name, close: true, alreadyOpen: alreadyOpen, beforeClick: beforeClick);
+                await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.TakeWhile(item => item.Id != previous)
+                    .Any(item => item.Summary.Contains(summary, StringComparison.Ordinal)), "未观察到此次真实任务视图退出反馈：" + summary);
+            }
         }
 
-        async Task ClickCard(string name, bool close)
+        async Task OpenTaskViewAsync(IDesktopCheckGestures input)
         {
             shellBefore = WindowsDesktop.GetForegroundWindow();
-            await session.Input.KeyAsync(keys, 0x09, 0x5B);
             shellOpen = true;
+            await input.KeyAsync(keys, 0x09, 0x5B);
             await DesktopCheckSession.WaitAsync(() => ObserveSwitcher(null, shellBefore), "真实 Win+Tab 未打开");
+        }
+
+        async Task ClickCard(string name, bool close, bool alreadyOpen = false, Action? beforeClick = null)
+        {
+            if (!alreadyOpen) await OpenTaskViewAsync(session.Input);
             await Task.Delay(950);
             Capture(name + "-定位");
             var dpi = WindowsDesktop.GetDpiForWindow(runtime!.TaskEntry!.Handle) / 96d;
             var point = UnifiedTaskProbeChecks.FindMarkedTaskPoint(close, dpi);
             var root = WindowsDesktop.GetForegroundWindow();
+            var clicking = false;
             var target = new DesktopInputTarget(app.Dispatcher, "用隔离双角标定位的 Win+Tab 统一任务", () => Task.FromResult(Validate()), Validate);
             Point Validate()
             {
@@ -442,11 +581,13 @@ internal static class UnifiedTaskWindowsChecks
                 Require(WindowsDesktop.GetForegroundWindow() == root && WindowsDesktop.IsTaskSwitchSurface(WindowAt(point)),
                     "任务卡片落点不在已核对的 Shell 界面");
                 Require((current - point).Length <= 4, "隔离任务卡片已移动，停止发送真实点击");
+                if (clicking) beforeClick?.Invoke();
                 return point;
             }
             await session.Input.HoverAsync(target);
             await Task.Delay(700);
             Capture(name + "-点击前");
+            clicking = true;
             await session.Input.ClickAsync(target);
             await Task.Delay(600);
             await DismissShell();
@@ -492,7 +633,12 @@ internal static class UnifiedTaskWindowsChecks
                     if (!settle)
                     {
                         await Task.Delay(250);
-                        if (ObserveSwitcher(name + "-AltTab-初帧", previous)) Capture(name + "-AltTab-初帧");
+                        if (altTabFirst)
+                            await DesktopCheckSession.WaitAsync(() => ObserveSwitcher(null, previous), "Alt+Tab 冷启动取证缺少首帧",
+                                attempts: 12, delay: 16);
+                        var observed = ObserveSwitcher(name + "-AltTab-初帧", previous);
+                        Require(observed || !altTabFirst, "Alt+Tab 冷启动首帧采样前已失去前景");
+                        if (observed) Capture(name + "-AltTab-初帧");
                     }
                     await Task.Delay(settle ? 700 : 450);
                     Require(ObserveSwitcher(name + "-AltTab", previous), "Alt+Tab 取证时统一任务切换界面不在前景");
@@ -656,6 +802,22 @@ internal static class UnifiedTaskWindowsChecks
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class PausedTransfer : IRootDirectoryTransfer
+    {
+        private readonly WindowsDirectoryTransfer transfer = new();
+        internal TaskCompletionSource Moved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Move(string source, string destination, CancellationToken cancellation)
+        {
+            transfer.Move(source, destination, cancellation);
+            Moved.TrySetResult();
+            if (!cancellation.WaitHandle.WaitOne(TimeSpan.FromSeconds(20))) throw new TimeoutException("未收到统一任务发出的迁移取消请求。");
+            cancellation.ThrowIfCancellationRequested();
+        }
+
+        public void Restore(string source, string destination, CancellationToken cancellation) => transfer.Restore(source, destination, cancellation);
     }
 
     private sealed class NoStartup : IStartupRegistration

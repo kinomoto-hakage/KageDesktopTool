@@ -287,6 +287,9 @@ internal sealed partial class NotesWindow : Window
     {
         if (id == Current.Id) return Task.CompletedTask;
         if (!WorkspaceReadOnly) return NavigateAsync(() => workspace.SelectNoteAsync(id), focusIndex: focusIndex);
+        // 只读浏览不会提交草稿。有草稿时保留当前条目，以便解除锁定后写回原便签。
+        if (Renaming || BodyChanged || composing.Count != 0 || Importing || rejectingBody || leaving && !readingDuringMigration)
+            return Task.CompletedTask;
         PresentSelection(focusBody: false, focusIndex, readOnlySelection: id);
         return Task.CompletedTask;
     }
