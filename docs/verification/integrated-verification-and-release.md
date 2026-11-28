@@ -27,7 +27,7 @@
 
 2026-11-28 用户确认保留最终完整包的同包验收门槛，暂缓发行。工单继续待验收，已经通过的原始记录保留。本轮未发布 GitHub Release 或版本标签。[当前公开发行](https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.1.3)
 
-## 最新本地候选 `e1efa01`
+## 本地候选 `e1efa01`
 
 源码 `e1efa010d8ea95efb8cb998b8679a50ce35bd91e`。Windows x64 自包含候选和逐文件摘要已生成，打包期间没有启动已通过的检查入口。完整包 SHA-256 为 `DE768C839A84244C0BD79ACBF77A22A0ECB4C0A638C728FD4E474E4080010E58`，ZIP 为 `2E033B9E82C8169131920A3C5575D8C5C80FDE3522056AB6B40510C2DF8126D3`。本包仍待同包验收及用户整体验收。[候选 ZIP](../../releases/ticket-16-e1efa01/KageDesktopTool-win-x64-1.2.0.zip) · [包身份](../../.scratch/check-runs/integrated-release-16/official07-package.json) · [编译与打包](../../.scratch/check-runs/integrated-release-16/official07-build-and-package.log) · [原进程恢复核对](../../.scratch/check-runs/integrated-release-16/reviewed-shell-runs-20261128.json)
 
@@ -40,3 +40,9 @@
 - 原实现的便签改名与恢复锁定实窗复现，已选中另一条便签时仍保留前一条的标题编辑框。初次修复验证确认锁定期间仍保留原便签和标题草稿，解锁后发送 Enter 前未核对编辑框焦点，原条目落盘尚待重试。原失败、IME 和光标恢复记录保留。[原实现](../../.scratch/check-runs/20261128T155343-a8d8f5f1/run.json) · [修复初次核对](../../.scratch/check-runs/20261128T202000-fae05641/run.json)
 - 跨进程已读回完整 GIF 与对应静态帧。追加的 WebP 用例在等待粘贴落盘时超时，原步骤未核对默认便签正文焦点，复试会先显式核对。原剪贴板已写回并实读。[原运行](../../.scratch/check-runs/20261128T202150-03c25e54/run.json)
 - 独立诊断构建的已有 Folder 冷启动中，逐图核对 Alt+Tab 初帧和 Win+Tab 稳定帧都显示保存的 Folder，样式窗口在两个界面中均显示有效内容。采集器原退出码 2 及恢复记录保留，各图只证明该诊断构建。[取证与恢复](../../.scratch/check-runs/20261128T202311-4e1656b9/run.json)
+
+## 最新本地候选 `e1c434c`
+
+源码 `e1c434c4432c72d94a95d0fcf7738d02e4adbaaf`。与前一候选相比，包含便签草稿保护和上述验收用例。版本为 `1.2.0`，Windows x64 自包含。完整包 SHA-256 为 `1AD46EC5C95A2ADAF29F85C5AFA18274C5C34BE3506AC9188CDC793F31016325`，ZIP SHA-256 为 `A1F3279F61813B4ADE3D1859061925437294FDBA709BD808C82926AF5405B79F`。打开 ZIP 的逐文件校验和包内运行时自检通过。实窗组合回归和用户验收仍待执行。[最新候选 ZIP](../../releases/ticket-16-e1c434c/KageDesktopTool-win-x64-1.2.0.zip) · [包与组件身份](../../.scratch/check-runs/integrated-release-16/official08-package.json) · [解压记录](../../.scratch/check-runs/integrated-release-16/official08-archive-detail.txt)
+
+冻结提交的完整 CI 与 123 项不筛选业务检查通过，包含跨卷根迁移。对上述确切包运行 `publish` 入口，退出码 0。四次诊断各自保留包摘要、原进程身份、退出码及夹具清理与桌面恢复证明。下一批从 `notes-editor`、`notes-resources` 和 `unified-task-activation-exit` 实窗开始，后续继续背景 144 组和热点三次独立复核、全部组合与实体恢复。[完整 CI](../../.scratch/check-runs/integrated-release-16/official08-ci-native.log) · [全量业务](../../.scratch/check-runs/integrated-release-16/official08-business.log) · [同包自检](../../.scratch/check-runs/20261128T203312-b90e530b/run.json) · [诊断恢复核对](../../.scratch/check-runs/integrated-release-16/recovery-title-targeted-recovery-audit.json)

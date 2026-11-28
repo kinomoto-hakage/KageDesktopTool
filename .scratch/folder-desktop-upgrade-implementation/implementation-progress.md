@@ -19,7 +19,7 @@
 | [05 完整行吸附](issues/05-row-snapping-and-folder-handoff.md)、[06 分类样式](issues/06-categorized-style-dialog.md)、[07 全体显隐](issues/07-desktop-visibility-toggle.md)、[08 便签编辑与保存](issues/08-notes-editor-and-saving.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved，各票保留验收和交接记录 |
 | [09 图片、动画与批次导入](issues/09-note-images-and-animation.md) | `codex/folder-desktop-upgrade-integration` | 已 resolved。工程包 `b46aa32` 通过完整 CI、109 项业务检查和本机 150% 实窗检查，用户确认 `7ea4e62` 人工包检查完毕。首轮剪贴板恢复缺口继续留档。[验收记录](../../docs/verification/notes-images-and-animation.md) |
 | [10 图片管理、回收站与容量反馈](issues/10-note-resources-and-capacity.md)、[11 迁移与格式恢复](issues/11-note-migration-and-format-recovery.md)、[12 布局与阶段交接](issues/12-notes-layout-and-stage-handoff.md)、[13 统一任务与预览](issues/13-unified-task-and-previews.md)、[14 激活、退出与恢复](issues/14-unified-task-activation-and-recovery.md) | `codex/folder-desktop-upgrade-integration` | 已关闭，各票保留验收和交接记录 |
-| [16 整体验收与统一发行](issues/16-integrated-verification-and-release.md) | `codex/folder-desktop-upgrade-integration` | `e1efa01` 同包验收进行中，待最终用户验收与正式发行 |
+| [16 整体验收与统一发行](issues/16-integrated-verification-and-release.md) | `codex/folder-desktop-upgrade-integration` | 最新本地候选 `e1c434c`，待最终同包 Windows 回归、用户验收与正式发行 |
 
 ## 会话与历史现场核对
 
