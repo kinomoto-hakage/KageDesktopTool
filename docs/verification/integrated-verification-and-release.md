@@ -1,6 +1,6 @@
 # 第 16 号工单整体验收记录
 
-工单正在验收。公开版本仍为 1.1.3。2026-11-28 用户要求保留通过记录，此后只补查失败或尚未执行的场景。[工单](../../.scratch/folder-desktop-upgrade-implementation/issues/16-integrated-verification-and-release.md)
+工单正在验收。2026-11-28 用户要求依原工单完成全部项目，现已恢复最终同包验收。旧候选的通过和失败记录按各自的包身份保留。[工单](../../.scratch/folder-desktop-upgrade-implementation/issues/16-integrated-verification-and-release.md)
 
 ## 完整候选 `610e9ac`
 
@@ -30,3 +30,5 @@
 ## 最新本地候选 `e1efa01`
 
 源码 `e1efa010d8ea95efb8cb998b8679a50ce35bd91e`。Windows x64 自包含候选和逐文件摘要已生成，打包期间没有启动已通过的检查入口。完整包 SHA-256 为 `DE768C839A84244C0BD79ACBF77A22A0ECB4C0A638C728FD4E474E4080010E58`，ZIP 为 `2E033B9E82C8169131920A3C5575D8C5C80FDE3522056AB6B40510C2DF8126D3`。本包仍待同包验收及用户整体验收。[候选 ZIP](../../releases/ticket-16-e1efa01/KageDesktopTool-win-x64-1.2.0.zip) · [包身份](../../.scratch/check-runs/integrated-release-16/official07-package.json) · [编译与打包](../../.scratch/check-runs/integrated-release-16/official07-build-and-package.log) · [原进程恢复核对](../../.scratch/check-runs/integrated-release-16/reviewed-shell-runs-20261128.json)
+
+2026-11-28 随包检查清单、完整目录和 ZIP 重新计算的摘要均与冻结记录一致。ZIP 在含空格的临时目录解压后，逐文件校验及自包含运行检查通过。源码与工作区变化仅涉及验收记录。完整 CI 首轮在沙箱的文件原子替换阶段报设备对象错误，正常 Windows 权限下独立运行通过，构建为 0 警告、0 错误。[摘要复核](../../.scratch/check-runs/integrated-release-16/official07-identity-recheck.json) · [解压核对](../../.scratch/check-runs/integrated-release-16/official07-archive-detail.txt) · [沙箱原运行](../../.scratch/check-runs/integrated-release-16/official07-ci.log) · [正常环境 CI](../../.scratch/check-runs/integrated-release-16/official07-ci-native.log)
