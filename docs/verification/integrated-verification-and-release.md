@@ -25,4 +25,8 @@
 
 背景完整 144 组各四轮、热点三次独立复核合计 37,890 帧，属于 `97f2e9f`。便签、三视图、平铺双向 OLE、显隐及 384 次行吸附缩放有 `3c49453` 的原始通过记录。只读库存标记 73 个入口已有其他候选的原始通过，另有同包实体检查及图审入口。保留各包及来源，尚无一个含最新修订、符合原约定的完整包完成全部组合。DPI 100%／125%／200%、物理多屏、混合 DPI、主屏切换、负坐标屏、物理热拔插及其他 Windows／显卡／HDR 组合仍缺真实环境。最终用户整体验收尚未执行。[旧背景审计](../../.scratch/check-runs/integrated-release-16/official03-backdrop-audit.json) · [吸附原运行](../../.scratch/check-runs/20261127T220040-c0233d31/run.json) · [分类库存](../../.scratch/check-runs/integrated-release-16/official06-coverage-state.json)
 
-正式放行取决于用户对同包复验要求和保留原通过记录的执行口径的确认。所有公开资产、标签、版本和平台 digest 的核对留在发布阶段。
+2026-11-28 用户确认保留最终完整包的同包验收门槛，暂缓发行。工单继续待验收，已经通过的原始记录保留。本轮未发布 GitHub Release 或版本标签。[当前公开发行](https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.1.3)
+
+## 最新本地候选 `e1efa01`
+
+源码 `e1efa010d8ea95efb8cb998b8679a50ce35bd91e`。Windows x64 自包含候选和逐文件摘要已生成，打包期间没有启动已通过的检查入口。完整包 SHA-256 为 `DE768C839A84244C0BD79ACBF77A22A0ECB4C0A638C728FD4E474E4080010E58`，ZIP 为 `2E033B9E82C8169131920A3C5575D8C5C80FDE3522056AB6B40510C2DF8126D3`。本包仍待同包验收及用户整体验收。[候选 ZIP](../../releases/ticket-16-e1efa01/KageDesktopTool-win-x64-1.2.0.zip) · [包身份](../../.scratch/check-runs/integrated-release-16/official07-package.json) · [编译与打包](../../.scratch/check-runs/integrated-release-16/official07-build-and-package.log) · [原进程恢复核对](../../.scratch/check-runs/integrated-release-16/reviewed-shell-runs-20261128.json)
