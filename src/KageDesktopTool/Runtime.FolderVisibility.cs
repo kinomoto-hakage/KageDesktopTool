@@ -94,13 +94,17 @@ internal sealed partial class Runtime
 
     private void RememberFolderVisibilityResult(OperationResult result)
     {
-        if (result.Succeeded) folderVisibilityFailure = null;
+        if (result.Succeeded)
+        {
+            folderVisibilityFailure = null;
+            TaskEntry?.InvalidatePreview();
+        }
         if (result.Outcome == Outcome.Failed) folderVisibilityFailure = result.Message;
     }
 
     private OperationResult ApplyFolderVisibility(bool visible)
     {
-        TaskEntry?.InvalidatePreview();
+        TaskEntry?.InvalidatePreview(force: true);
         var snapshot = Workspace.Snapshot;
         var foreground = WindowsDesktop.GetForegroundWindow();
         var wasFolder = Headers.Values.Any(header => header.OwnsInputWindow(foreground));

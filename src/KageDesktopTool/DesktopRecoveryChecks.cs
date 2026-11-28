@@ -196,6 +196,7 @@ internal static class DesktopRecoveryChecks
                 FileMoveChecks.DesktopVisibility(true);
                 await VerifyInput(first, "Explorer 重启恢复");
                 Screenshot("11-Explorer-恢复.png");
+                first = runtime.Headers[firstId];
                 await VerifyOle(first);
                 Check(new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.SequenceEqual(saved.RetainedFolders), "恢复及真实拖放后保留内容关联一致");
                 exit = 0;
@@ -263,6 +264,7 @@ internal static class DesktopRecoveryChecks
 
         async Task VerifyInput(FolderHeader header, string stage)
         {
+            var folderId = header.FolderId;
             await Task.Delay(250);
             header.UpdateLayout();
             Check(WindowsDesktop.IsWindowVisible(header.Handle) && header.OwnsInputWindow(Hit(HeaderPoint(header))), stage + "：头部实际命中");
@@ -273,13 +275,14 @@ internal static class DesktopRecoveryChecks
             var togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：折叠按钮真实命中");
             await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
-            await WaitUntil(() => !header.Record.Expanded);
+            await WaitExpanded(false);
+            toggle = header.ExpandButton;
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
             await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
-            await WaitUntil(() => header.Record.Expanded);
+            await WaitExpanded(true);
             File.AppendAllText(log, $"{stage} 按钮后：前台={GetForegroundWindow()}；Folder={header.Handle}\n");
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             Check(true, stage + "：真实点击展开／折叠");
@@ -310,7 +313,28 @@ internal static class DesktopRecoveryChecks
                 stage + "：真实鼠标缩放已保存");
 
             FolderRecord ReadSaved() => new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.Folders
-                .Single(folder => folder.Id == header.FolderId);
+                .Single(folder => folder.Id == folderId);
+
+            async Task WaitExpanded(bool expanded)
+            {
+                var originalHandle = header.Handle;
+                try
+                {
+                    await WaitUntil(() => runtime!.Headers.TryGetValue(folderId, out var current)
+                        && WindowsDesktop.IsWindowVisible(current.Handle) && current.Record.Expanded == expanded);
+                }
+                catch (TimeoutException error)
+                {
+                    var current = runtime!.Headers.GetValueOrDefault(folderId);
+                    var feedback = string.Join("；", runtime.Feedback.Entries.Take(3).Select(item => item.Title + " " + item.Summary));
+                    bool saved;
+                    try { saved = ReadSaved().Expanded; }
+                    catch (Exception readError) { throw new AggregateException($"{stage}：展开状态超时且未能读取落盘状态。", error, readError); }
+                    throw new InvalidOperationException($"{stage}：期待展开={expanded}；原 HWND={originalHandle}；当前 HWND={current?.Handle}；当前展开={current?.Record.Expanded}；磁盘展开={saved}；近期结果={feedback}。", error);
+                }
+                header = runtime!.Headers[folderId];
+                Check(ReadSaved().Expanded == expanded, stage + $"：真实展开标记已持久化={expanded}；HWND {originalHandle}→{header.Handle}");
+            }
         }
 
         async Task VerifyOle(FolderHeader header)

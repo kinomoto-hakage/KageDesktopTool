@@ -16,7 +16,7 @@ namespace Kage.Desktop;
 
 internal static class UnifiedTaskWindowsChecks
 {
-    internal static int Run(bool entryOnly, bool activationExit = false)
+    internal static int Run(bool entryOnly, bool activationExit = false, bool coldStartOnly = false)
     {
         using var session = new DesktopCheckSession("unified-task-product", new UnifiedTaskProbeChecks.PointerEventAdapter());
         var evidence = DesktopCheckSession.EvidenceFor("unified-task-product");
@@ -56,7 +56,7 @@ internal static class UnifiedTaskWindowsChecks
                 var shortcuts = Path.Combine(session.DirectoryPath, "快捷方式");
                 Directory.CreateDirectory(shortcuts);
                 var state = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
-                state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false });
+                state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false, IconChoice = coldStartOnly ? "b" : "d" });
                 var workspace = new DesktopWorkspace(state, new NoStartup(), new WindowsFolderShell(shortcuts));
                 var displays = WindowsDesktop.Displays();
                 session.ShowDesktop();
@@ -83,13 +83,34 @@ internal static class UnifiedTaskWindowsChecks
                     await CheckActivationAndExit(workspace, state, entry);
                     return;
                 }
-                await CaptureShell("01-零窗口");
+                await CaptureShell("01-零窗口", settle: !coldStartOnly, altTabFirst: coldStartOnly);
                 await CaptureTaskbar("01-零窗口", peek: false);
+                if (coldStartOnly)
+                {
+                    Write("result", new { status = "NeedsReview", gatePassed = false, hwnd = representative.ToInt64(),
+                        reason = "已采集普通冷启动的空任务，须核对 Win+Tab、Alt+Tab 和任务栏是否均显示状态图。" });
+                    exit = 2;
+                    return;
+                }
 
                 Require((await workspace.CreateFolderAsync("统一任务普通夹具")).Succeeded, "建立普通 Folder 失败");
                 runtime.Render();
                 var folder = workspace.Snapshot.Folders.Single().Folder;
                 await DesktopCheckSession.WaitAsync(() => runtime.Headers.Values.Single().NativeHost.MatchesVisibility(true), "普通 Folder 未挂接");
+                if (!entryOnly)
+                {
+                    var tray = runtime.Tray.ContextMenuStrip!;
+                    System.Windows.Forms.ToolStripMenuItem VisibilityEntry(string label) => tray.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
+                        .Single(item => item.Text == label);
+                    await TraySessionChecks.ClickEntryAsync(runtime, session.Input, VisibilityEntry("隐藏全部 Folder"));
+                    await DesktopCheckSession.WaitAsync(() => !workspace.Snapshot.FoldersVisible && runtime.Headers.Values.Single().NativeHost.MatchesVisibility(false),
+                        "真实托盘全体隐藏未生效");
+                    await CaptureShell("01a-仅Folder隐藏的空任务");
+                    await TraySessionChecks.ClickEntryAsync(runtime, session.Input, VisibilityEntry("显示全部 Folder"));
+                    await DesktopCheckSession.WaitAsync(() => workspace.Snapshot.FoldersVisible && runtime.Headers.Values.Single().NativeHost.MatchesVisibility(true),
+                        "真实托盘全体显示未生效");
+                    await CaptureShell("01b-空任务恢复为单Folder", settle: false);
+                }
                 runtime.ShowSettings();
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 RequireOwned(settings, representative);
@@ -395,12 +416,18 @@ internal static class UnifiedTaskWindowsChecks
             Capture(name + "-点击后");
         }
 
-        async Task CaptureShell(string name, bool settle = true)
+        async Task CaptureShell(string name, bool settle = true, bool altTabFirst = false)
         {
             if (settle) await Task.Delay(400);
             var previous = WindowsDesktop.GetForegroundWindow();
             Write(name + "-HWND", UnifiedTaskProbeChecks.OwnWindows());
             shellBefore = previous;
+            if (altTabFirst)
+            {
+                await CaptureAltTabAsync();
+                if (WindowsDesktop.IsWindow(previous)) SetForegroundWindow(previous);
+                await Task.Delay(250);
+            }
             shellOpen = true;
             await session.Input.KeyAsync(keys, 0x09, 0x5B);
             if (!settle)
@@ -413,20 +440,30 @@ internal static class UnifiedTaskWindowsChecks
             Capture(name + "-WinTab");
             Write(name + "-WinTab", await Task.Run(UnifiedTaskProbeChecks.ShellElements));
             await DismissShell();
-            await Task.Delay(250);
-            await session.Input.HoldKeysAsync(keys, [0x12, 0x09], async () =>
+            if (!altTabFirst)
             {
-                if (!settle)
-                {
-                    await Task.Delay(250);
-                    if (ObserveSwitcher(name + "-AltTab-初帧", previous)) Capture(name + "-AltTab-初帧");
-                }
-                await Task.Delay(settle ? 700 : 450);
-                Require(ObserveSwitcher(name + "-AltTab", previous), "Alt+Tab 取证时统一任务切换界面不在前景");
-                Capture(name + "-AltTab");
-                Write(name + "-AltTab", await Task.Run(UnifiedTaskProbeChecks.ShellElements));
-            });
+                await Task.Delay(250);
+                await CaptureAltTabAsync();
+            }
             if (WindowsDesktop.IsWindow(previous)) SetForegroundWindow(previous);
+
+            async Task CaptureAltTabAsync()
+            {
+                shellOpen = true;
+                await session.Input.HoldKeysAsync(keys, [0x12, 0x09], async () =>
+                {
+                    if (!settle)
+                    {
+                        await Task.Delay(250);
+                        if (ObserveSwitcher(name + "-AltTab-初帧", previous)) Capture(name + "-AltTab-初帧");
+                    }
+                    await Task.Delay(settle ? 700 : 450);
+                    Require(ObserveSwitcher(name + "-AltTab", previous), "Alt+Tab 取证时统一任务切换界面不在前景");
+                    Capture(name + "-AltTab");
+                    Write(name + "-AltTab", await Task.Run(UnifiedTaskProbeChecks.ShellElements));
+                });
+                shellOpen = false;
+            }
         }
 
         async Task CaptureTaskbar(string name, bool peek, Func<Task>? change = null)

@@ -40,6 +40,7 @@ internal sealed partial class UnifiedTask : IDisposable
         {
             ConfigurePreview();
             representative.Show();
+            PrimeEmptyThumbnail();
             LowerRepresentative();
             StartWindowObservation();
         }
@@ -76,7 +77,7 @@ internal sealed partial class UnifiedTask : IDisposable
     {
         WithTaskbar(taskbar => taskbar.AddTab(Handle));
         shellRegistered = true;
-        InvalidatePreview();
+        InvalidatePreview(force: true);
     }
 
     private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
@@ -101,7 +102,7 @@ internal sealed partial class UnifiedTask : IDisposable
                 ReplyWithPreview(message, lp);
                 break;
             case 0x02e0: // WM_DPICHANGED
-                InvalidatePreview();
+                InvalidatePreview(force: true);
                 break;
         }
         return IntPtr.Zero;

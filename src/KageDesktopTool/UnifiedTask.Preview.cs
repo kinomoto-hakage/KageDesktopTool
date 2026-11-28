@@ -17,6 +17,8 @@ internal sealed partial class UnifiedTask
     private static readonly Brush PreviewBackground = Brushes.WhiteSmoke;
     private long previewRevision;
     private bool previewPending, placeholderRequested, renderingPreview, clearFailed;
+    private (string Caption, BitmapImage Icon)? cachedEmptyThumbnail;
+    private Size thumbnailSize = new(PreviewWidth / 2, PreviewHeight / 2);
     internal Action<DrawingContext>? DrawCheckMarkers { private get; set; }
 
     private void ConfigurePreview()
@@ -27,11 +29,19 @@ internal sealed partial class UnifiedTask
             throw new InvalidOperationException("DWM 未能启用统一任务位图。");
     }
 
-    internal void InvalidatePreview()
+    internal void InvalidatePreview() => InvalidatePreview(force: false);
+
+    internal void InvalidatePreview(bool force)
     {
         if (disposed) return;
+        // 已提交的空任务图不含面板或对话框。同一状态重复通知时保留它，避免 Shell 取到短暂空缓存。
+        if (!force && !previewPending && !clearFailed && cachedEmptyThumbnail is { } cached && CurrentEmptyThumbnail() == cached) return;
         previewRevision++;
-        if (previewPending) return;
+        if (previewPending)
+        {
+            placeholderRequested |= force;
+            return;
+        }
         // 立即丢弃旧图。合并同一轮布局变化，只在 Shell 提前请求占位时再刷新一次。
         previewPending = true;
         ClearShellPreview();
@@ -39,7 +49,7 @@ internal sealed partial class UnifiedTask
         {
             previewPending = false;
             if (disposed) return;
-            if (placeholderRequested)
+            if (placeholderRequested || cachedEmptyThumbnail is { } pending && CurrentEmptyThumbnail() != pending)
             {
                 placeholderRequested = false;
                 ClearShellPreview();
@@ -50,14 +60,19 @@ internal sealed partial class UnifiedTask
 
     private void PrimeEmptyThumbnail()
     {
-        if (runtime.Exiting || clearFailed || CurrentDialog() != IntPtr.Zero
-            || runtime.Headers.Values.Any(IsShownFolder) || IsShown(runtime.NotesPanel) || IsShown(runtime.NotesLayout?.Bookmark)) return;
-        // Alt+Tab 冷启动时可能先使用缓存而未请求当前 HWND；空任务可提前交付安全的状态图。
-        clearFailed = !RenderAndSubmit(StatusPreview(EmptyStatus()), new Size(PreviewWidth, PreviewHeight), thumbnail: true);
+        var empty = CurrentEmptyThumbnail();
+        if (empty is not { } status || clearFailed || empty == cachedEmptyThumbnail) return;
+        // 主动提交可能暂时不被 DWM 接受，请求到达时仍按实际尺寸提供安全状态图。
+        if (RenderAndSubmit(StatusPreview(status.Caption), thumbnailSize, thumbnail: true)) cachedEmptyThumbnail = status;
     }
+
+    private (string Caption, BitmapImage Icon)? CurrentEmptyThumbnail() =>
+        runtime.Exiting || runtime.NotesPlacementPending || CurrentDialog() != IntPtr.Zero || runtime.Headers.Values.Any(IsShownFolder)
+        || IsShown(runtime.NotesPanel) || IsShown(runtime.NotesLayout?.Bookmark) ? null : (EmptyStatus(), Runtime.ApplicationIcon);
 
     private void ClearShellPreview()
     {
+        cachedEmptyThumbnail = null;
         var failed = DwmInvalidateIconicBitmaps(Handle) < 0;
         if (failed && !clearFailed)
             runtime.Dispatch(() => runtime.ReportStatus("Windows 暂未刷新统一任务预览，程序会重试。"));
@@ -72,9 +87,12 @@ internal sealed partial class UnifiedTask
         var height = thumbnail ? (int)(dimensions.ToInt64() & 0xffff) : client.Bottom;
         var size = Fit(PreviewWidth, PreviewHeight, new Rect(0, 0, Math.Clamp(width, 1, PreviewWidth), Math.Clamp(height, 1, PreviewHeight))).Size;
         var output = new Size(Math.Max(1, Math.Floor(size.Width)), Math.Max(1, Math.Floor(size.Height)));
+        if (thumbnail && width > 0 && height > 0) thumbnailSize = output;
         var revision = previewRevision;
-        DrawingVisual? preview = null;
-        if (!previewPending && !clearFailed && !renderingPreview && !runtime.Exiting && !runtime.NotesPlacementPending)
+        var empty = CurrentEmptyThumbnail();
+        if (empty == null) cachedEmptyThumbnail = null;
+        DrawingVisual? preview = empty is { } status ? StatusPreview(status.Caption) : null;
+        if (preview == null && !previewPending && !clearFailed && !renderingPreview && !runtime.Exiting && !runtime.NotesPlacementPending)
         {
             renderingPreview = true;
             try { preview = RenderCurrentPreview(); }
@@ -83,7 +101,12 @@ internal sealed partial class UnifiedTask
             catch (COMException) { /* 目标不能重绘时使用状态图。 */ }
             finally { renderingPreview = false; }
         }
-        if (preview != null && revision == previewRevision && RenderAndSubmit(preview, output, thumbnail)) return;
+        if (preview != null && revision == previewRevision && RenderAndSubmit(preview, output, thumbnail))
+        {
+            if (thumbnail) cachedEmptyThumbnail = empty;
+            return;
+        }
+        if (thumbnail) cachedEmptyThumbnail = null;
         placeholderRequested |= previewPending;
         if (!RenderAndSubmit(StatusPreview("预览暂不可用"), output, thumbnail))
         {

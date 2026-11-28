@@ -181,6 +181,7 @@ internal sealed partial class Runtime : IDisposable
         Tray.DoubleClick += (_, _) => Dispatch(ShowSettings);
         if (enableUnifiedTask)
         {
+            ApplyIcons(Workspace.Snapshot.IconChoice);
             try { TaskEntry = new UnifiedTask(this); }
             catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
             { ReportTaskBlocked("统一任务入口暂不可用，仍可从托盘操作。"); }
@@ -362,9 +363,9 @@ internal sealed partial class Runtime : IDisposable
         if (activeInteraction is { Closed: true }) { CancelLayoutPreview(); return; }
         FinalizeNativeHosts();
         if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles || ApplyingFolderVisibility) return;
-        TaskEntry?.InvalidatePreview();
         var snapshot = Workspace.Snapshot;
         ApplyIcons(snapshot.IconChoice);
+        TaskEntry?.InvalidatePreview();
         foreach (var obsolete in Headers.Keys.Where(id => !snapshot.Folders.Any(folder => folder.Folder.Id == id)).ToArray())
         {
             CloseHeader(Headers[obsolete]);
