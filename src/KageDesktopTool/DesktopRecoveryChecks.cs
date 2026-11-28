@@ -134,7 +134,7 @@ internal static class DesktopRecoveryChecks
                 Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle, "普通应用覆盖测试区域，不抢占正常应用");
                 await ToggleDesktop(true);
                 await Task.Delay(700);
-                await VerifyInput(first, "Win+D 进入");
+                first = await VerifyInput(first, "Win+D 进入");
                 Screenshot("11-WinD-进入.png");
                 File.AppendAllText(log, $"Win+D 退出前：前台={GetForegroundWindow()}；Folder={first.Handle}；覆盖窗口={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}\n");
                 await ToggleDesktop(false);
@@ -142,14 +142,14 @@ internal static class DesktopRecoveryChecks
                 Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle,
                     $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(coverPoint)}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
                 covering.Hide();
-                await VerifyInput(first, "Win+D 退出后显露");
+                first = await VerifyInput(first, "Win+D 退出后显露");
                 runtime.ShowSettings();
                 await Task.Delay(200);
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 Check(settings.IsVisible && GetForegroundWindow() == new WindowInteropHelper(settings).Handle,
                     "设置独立显示并获得前台焦点");
                 settings.Close();
-                await VerifyInput(first, "关闭设置");
+                first = await VerifyInput(first, "关闭设置");
 
                 Check((await runtime.SelectIconAsync("b")).Succeeded, "Explorer 重启前保存非默认 B 方案");
                 var savedFolders = workspace.Snapshot.Folders.Select(item => item.Folder).ToArray();
@@ -194,9 +194,8 @@ internal static class DesktopRecoveryChecks
                 await TraySessionChecks.SelectAsync(runtime, inputSession.Input, "c");
                 Check(workspace.Snapshot.IconChoice == "c", "Explorer 恢复后真实菜单仍可切换并保存方案");
                 FileMoveChecks.DesktopVisibility(true);
-                await VerifyInput(first, "Explorer 重启恢复");
+                first = await VerifyInput(first, "Explorer 重启恢复");
                 Screenshot("11-Explorer-恢复.png");
-                first = runtime.Headers[firstId];
                 await VerifyOle(first);
                 Check(new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.SequenceEqual(saved.RetainedFolders), "恢复及真实拖放后保留内容关联一致");
                 exit = 0;
@@ -262,7 +261,7 @@ internal static class DesktopRecoveryChecks
         void Check(bool condition, string description)
         { if (!condition) throw new Exception(description); File.AppendAllText(log, "通过：" + description + "\n"); }
 
-        async Task VerifyInput(FolderHeader header, string stage)
+        async Task<FolderHeader> VerifyInput(FolderHeader header, string stage)
         {
             var folderId = header.FolderId;
             await Task.Delay(250);
@@ -311,6 +310,7 @@ internal static class DesktopRecoveryChecks
             var resized = ReadSaved();
             Check(resized.HeaderWidth > width + 10 && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
                 stage + "：真实鼠标缩放已保存");
+            return header;
 
             FolderRecord ReadSaved() => new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.Folders
                 .Single(folder => folder.Id == folderId);

@@ -17,6 +17,7 @@
     { "name": "unified-task-entry", "arguments": ["--unified-task-check", "--entry-only"], "suites": ["unified-task-internal"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-previews", "arguments": ["--unified-task-check"], "suites": ["unified-task-internal"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-cold-start", "arguments": ["--unified-task-check", "--cold-start-only"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
+    { "name": "unified-task-style-preview", "arguments": ["--unified-task-check", "--style-preview-only"], "suites": ["unified-task-diagnostic"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-activation-exit", "arguments": ["--unified-task-check", "--activation-exit"], "suites": ["unified-task-stage"], "interactive": true, "changesSystem": false },
     { "name": "unified-task-desktops", "arguments": ["--unified-task-probe-check", "--product", "--phase=desktops"], "suites": ["unified-task-stage"], "interactive": true, "changesSystem": true },
     { "name": "unified-task-modal-desktops", "arguments": ["--unified-task-probe-check", "--product", "--phase=desktops-modal"], "suites": ["unified-task-stage"], "interactive": true, "changesSystem": true },

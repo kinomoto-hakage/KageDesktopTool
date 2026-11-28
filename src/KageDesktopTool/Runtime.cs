@@ -391,6 +391,7 @@ internal sealed partial class Runtime : IDisposable
         appearance?.RefreshFrostedStatus();
         NotesLayout?.Sync();
         settings?.Refresh();
+        TaskEntry?.InvalidatePreview();
     }
 
     internal async Task RefreshDesktopSessionAsync()

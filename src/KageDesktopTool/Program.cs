@@ -22,7 +22,7 @@ public static class Program
         if (args.Length == 1 && args[0] == "--notes-manual-check") return NotesManualChecks.Run();
         if (args.Length == 1 && args[0] == "--unified-task-manual-check") return NotesManualChecks.Run(unifiedTask: true);
         if (args.Contains("--unified-task-check")) return UnifiedTaskWindowsChecks.Run(args.Contains("--entry-only"),
-            args.Contains("--activation-exit"), args.Contains("--cold-start-only"));
+            args.Contains("--activation-exit"), args.Contains("--cold-start-only"), args.Contains("--style-preview-only"));
         if (args.Length is 2 or 3 && args[0] == "--unified-task-restart-child-check") return UnifiedTaskProbeChecks.Run("restart-child", args[1], args.Contains("--product"));
         if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview", product: args.Contains("--product"));
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);

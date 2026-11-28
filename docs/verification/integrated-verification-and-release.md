@@ -1,0 +1,28 @@
+# 第 16 号工单整体验收记录
+
+工单正在验收。公开版本仍为 1.1.3。2026-11-28 用户要求保留通过记录，此后只补查失败或尚未执行的场景。[工单](../../.scratch/folder-desktop-upgrade-implementation/issues/16-integrated-verification-and-release.md)
+
+## 完整候选 `610e9ac`
+
+源码 `610e9ac0bcaf575fa2aeef16644ea4135aec7c1b`。Windows 11 x64，交互会话 15，单屏 2560×1600，实际 144 DPI（150%）。完整包 SHA-256 为 `2D8C31440CFD7F2C3407C4A465C759A0988E5978CAD8491EF6841ED78B37D68D`，ZIP 为 `DCF8F337CFF8B7673E31077B704D3E727691F1D24B92EE3C48CC9E338AF530EE`。[摘要及组件清单](../../.scratch/check-runs/integrated-release-16/official06-package.json)
+
+| 范围 | 实际结果 | 原始证据 |
+| --- | --- | --- |
+| 完整 CI、业务与包体 | 通过完整 CI、123 项隔离业务和 ZIP 校验 | [CI](../../.scratch/check-runs/integrated-release-16/official06-ci.log) · [业务](../../.scratch/check-runs/integrated-release-16/official06-business.log) · [解压](../../.scratch/check-runs/integrated-release-16/official06-archive-detail.txt) |
+| 毛玻璃及普通 Folder 恢复 | 用户分别按实体 Win+D。Explorer、展开折叠、拖动、缩放、托盘和双向 OLE 均通过。两次退出 0，清单为 `Completed` | [毛玻璃](../../.scratch/check-runs/20261128T102216-f0d9822f/run.json) · [普通](../../.scratch/check-runs/20261128T102334-ac388e06/run.json) |
+| 锁屏、用户解锁及托盘 | 收到同会话 WTS 7／8。锁屏前后 Win+Tab 和 Alt+Tab 画面各有一个统一任务，保留记录并恢复托盘，原进程和夹具清除。原执行器按取证约定退出 2 | [运行](../../.scratch/check-runs/20261128T102524-86f011ba/run.json) · [恢复](../../.scratch/check-runs/integrated-release-16/official06-lock-inspection.json) · [画面](../../.scratch/check-runs/integrated-release-16/official06-lock-visual-comparison.png) |
+| 空任务冷启动及显隐 | 六次首先打开 Alt+Tab，初帧、稳定帧均显示 B 图标与「无 Folder」。隐藏后使用状态图，恢复后显示真实 Folder。便签切换、收纳、隐藏和删除的已核对画面未见旧便签残留 | [冷启动](../../.scratch/check-runs/integrated-release-16/official06-cold-offline-review.png) · [Alt+Tab](../../.scratch/check-runs/integrated-release-16/official06-previews-alt-offline-review.png) · [Win+Tab](../../.scratch/check-runs/integrated-release-16/official06-previews-win-offline-review.png) · [任务栏和 Peek](../../.scratch/check-runs/integrated-release-16/official06-preview-peek-offline-review.png) |
+| 激活、退出及范围恢复 | 取证显示模态获焦、保存失败阻止退出、无草稿后释放任务。虚拟桌面集合与原范围恢复。Explorer 后托盘恢复，独立新进程恢复隔离记录和内容。保留原退出 2 | [批次](../../.scratch/check-runs/integrated-release-16/official06-shell-batch.log) · [激活与退出](../../.scratch/check-runs/integrated-release-16/official06-activation-offline-review.png) · [虚拟桌面及恢复](../../.scratch/check-runs/integrated-release-16/official06-virtual-recovery-offline-review.png) |
+| 容量阈值 | 首次显示提醒后，观察器遇到原子保存期间的共享占用。仅对此失败用例独立重试，实际分配 `1,083,179,008` 字节，便签显示达到 1 GiB 且允许保存。通过 UI Automation 新建后实读两条便签，进程退出 0 并清除隔离目录 | [首次运行](../../.scratch/check-runs/integrated-release-16/official06-capacity-new-check-first.json) · [重试](../../.scratch/check-runs/integrated-release-16/official06-capacity-new-check.json) |
+| 样式窗口预览 | 一次 Alt+Tab 样式卡为黑图，同阶段 Win+Tab 正常，保留该包的失败 | [原始运行](../../.scratch/check-runs/20261128T102826-7f5879a8/run.json) · [Alt+Tab 画面](../../.scratch/check-runs/integrated-release-16/official06-entry-alt-offline-review.png) |
+
+## 仅补查的预览修复
+
+- 独立诊断构建里的「已有 Folder 后冷启动」初帧及稳定帧均显示可见 Folder，未复现审查指出的时序风险。修订在显示刷新结束后补核对缓存，并让恢复检查按稳定 Folder ID 沿用合法重建后的 HWND。[实图与踪迹](../../.scratch/check-runs/20261128T151358-3b4b3cbb/run.json)
+- 样式修订在模态完成布局后主动提交当时的缩略图。只补查关闭设置原生提示再打开样式的过渡，实拍 Win+Tab 与 Alt+Tab 都显示样式窗口。实际 DWM 先拒绝未经请求的 `320×200`，收到 `286×179` 请求后可提交。独立图审仍保持原运行的退出码 2。复审后将主动提交限于同一可见模态，并在位图生成后校验版本与窗口。此后的代码以编译核对留证，未重复已通过的实窗。[针对性运行](../../.scratch/check-runs/20261128T151730-08d87942/run.json) · [双界面实图](../../.scratch/check-runs/integrated-release-16/style-preview-targeted-repair-comparison.png) · [DWM 官方接口说明](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticonicthumbnail)
+
+## 已通过记录与正式门槛
+
+背景完整 144 组各四轮、热点三次独立复核合计 37,890 帧，属于 `97f2e9f`。便签、三视图、平铺双向 OLE、显隐及 384 次行吸附缩放有 `3c49453` 的原始通过记录。只读库存标记 73 个入口已有其他候选的原始通过，另有同包实体检查及图审入口。保留各包及来源，尚无一个含最新修订、符合原约定的完整包完成全部组合。DPI 100%／125%／200%、物理多屏、混合 DPI、主屏切换、负坐标屏、物理热拔插及其他 Windows／显卡／HDR 组合仍缺真实环境。最终用户整体验收尚未执行。[旧背景审计](../../.scratch/check-runs/integrated-release-16/official03-backdrop-audit.json) · [吸附原运行](../../.scratch/check-runs/20261127T220040-c0233d31/run.json) · [分类库存](../../.scratch/check-runs/integrated-release-16/official06-coverage-state.json)
+
+正式放行取决于用户对同包复验要求和保留原通过记录的执行口径的确认。所有公开资产、标签、版本和平台 digest 的核对留在发布阶段。

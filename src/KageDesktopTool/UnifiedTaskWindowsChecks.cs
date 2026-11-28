@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -16,7 +17,7 @@ namespace Kage.Desktop;
 
 internal static class UnifiedTaskWindowsChecks
 {
-    internal static int Run(bool entryOnly, bool activationExit = false, bool coldStartOnly = false)
+    internal static int Run(bool entryOnly, bool activationExit = false, bool coldStartOnly = false, bool stylePreviewOnly = false)
     {
         using var session = new DesktopCheckSession("unified-task-product", new UnifiedTaskProbeChecks.PointerEventAdapter());
         var evidence = DesktopCheckSession.EvidenceFor("unified-task-product");
@@ -48,7 +49,8 @@ internal static class UnifiedTaskWindowsChecks
                 Write("environment", new
                 {
                     windowsBuild = $"{os?.GetValue("CurrentBuild")}.{os?.GetValue("UBR")}", displays = WindowsDesktop.Displays(),
-                    processId = Environment.ProcessId, executable = Environment.ProcessPath, fixture = session.DirectoryPath, entryOnly, activationExit,
+                    processId = Environment.ProcessId, executable = Environment.ProcessPath, fixture = session.DirectoryPath,
+                    entryOnly, activationExit, coldStartOnly, stylePreviewOnly,
                     initialForeground = original.ToInt64(), initialCursor = new { cursor.X, cursor.Y }
                 });
                 var content = Path.Combine(session.DirectoryPath, "内容");
@@ -56,7 +58,10 @@ internal static class UnifiedTaskWindowsChecks
                 var shortcuts = Path.Combine(session.DirectoryPath, "快捷方式");
                 Directory.CreateDirectory(shortcuts);
                 var state = new JsonWorkspaceStore(Path.Combine(session.DirectoryPath, "状态"));
-                state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false, IconChoice = coldStartOnly ? "b" : "d" });
+                var existing = new FolderRecord(Guid.NewGuid(), "冷启动保留 Folder", X: 180, Y: 160);
+                if (stylePreviewOnly) Directory.CreateDirectory(Path.Combine(content, existing.Name));
+                state.Save(new WorkspaceState { Root = content, NotificationsEnabled = false, IconChoice = coldStartOnly ? "b" : "d",
+                    Folders = stylePreviewOnly ? [existing] : [] });
                 var workspace = new DesktopWorkspace(state, new NoStartup(), new WindowsFolderShell(shortcuts));
                 var displays = WindowsDesktop.Displays();
                 session.ShowDesktop();
@@ -77,7 +82,26 @@ internal static class UnifiedTaskWindowsChecks
                 }
                 var entry = runtime.TaskEntry ?? throw new InvalidOperationException("正式 Runtime 没有建立统一任务。");
                 var representative = entry.Handle;
-                Require(WindowsDesktop.IsWindowVisible(representative), "零 Folder 时代表窗口不可见");
+                Require(WindowsDesktop.IsWindowVisible(representative), "统一任务代表窗口不可见");
+                if (stylePreviewOnly)
+                {
+                    var trace = new List<object>();
+                    entry.ObserveDwmForCheck = (operation, hresult) => trace.Add(new { operation, hresult, utc = DateTimeOffset.UtcNow });
+                    try
+                    {
+                        await DesktopCheckSession.WaitAsync(() => runtime.Headers.TryGetValue(existing.Id, out var header) && header.NativeHost.MatchesVisibility(true),
+                            "普通启动未显示确切保存的 Folder");
+                        runtime.ShowSettings();
+                        var setupSettings = app.Windows.OfType<SettingsWindow>().Single();
+                        await CloseSettingsAfterPromptAsync(setupSettings, capture: false);
+                        await CaptureStyleAsync(existing.Id, includeColorPicker: false);
+                        Write("result", new { status = "NeedsReview", gatePassed = false, hwnd = representative.ToInt64(),
+                            reason = "已采集关闭设置原生提示后打开的样式窗口，须核对实际 Shell 预览。" });
+                        exit = 2;
+                    }
+                    finally { entry.ObserveDwmForCheck = null; Write("dwm-preview-trace", trace); }
+                    return;
+                }
                 if (activationExit)
                 {
                     await CheckActivationAndExit(workspace, state, entry);
@@ -115,32 +139,10 @@ internal static class UnifiedTaskWindowsChecks
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 RequireOwned(settings, representative);
                 await CaptureShell("02-设置");
-                var navigation = UnifiedTaskProbeChecks.Descendants(settings).OfType<ListBox>().First();
-                navigation.SelectedItem = navigation.Items.OfType<ListBoxItem>().Single(item => Equals(item.Content, "恢复与状态"));
-                var restore = UnifiedTaskProbeChecks.Descendants(settings).OfType<Button>()
-                    .Single(button => Equals(button.Content, "恢复状态备份"));
-                await CaptureNative("02-设置原生提示", settings, restore);
-                settings.Close();
+                await CloseSettingsAfterPromptAsync(settings, capture: true);
                 Require(!runtime.Exiting && WindowsDesktop.IsWindow(representative), "关闭设置影响统一任务");
 
-                var openStyle = app.Dispatcher.InvokeAsync(() => runtime.ShowAppearance(folder.Id)).Task;
-                try
-                {
-                    await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<StyleDialog>().Any(window => window.IsVisible), "样式对话框没有打开");
-                    var style = app.Windows.OfType<StyleDialog>().Single();
-                    RequireOwned(style, representative);
-                    await CaptureShell("03-样式");
-                    style.Categories.SelectedItem = style.ColorTab;
-                    style.CustomColor.IsExpanded = true;
-                    style.Activate();
-                    await CaptureNative("04-原生调色盘", style, style.ColorPicker);
-                    Require(style.IsVisible && WindowsDesktop.IsWindow(representative), "关闭原生模态窗口连带关闭样式或任务");
-                }
-                finally
-                {
-                    foreach (var style in app.Windows.OfType<StyleDialog>().ToArray()) style.Close();
-                    await openStyle;
-                }
+                await CaptureStyleAsync(folder.Id, includeColorPicker: true);
 
                 runtime.ShowFolderAction(folder.Id, rename: false);
                 var deletion = runtime.ActiveFolderAction ?? throw new InvalidOperationException("未打开隔离 Folder 操作窗口。");
@@ -260,6 +262,41 @@ internal static class UnifiedTaskWindowsChecks
         return exit;
 
         Task RestoreOnce() => restoring ??= RestoreAsync();
+
+        async Task CloseSettingsAfterPromptAsync(SettingsWindow settings, bool capture)
+        {
+            var navigation = UnifiedTaskProbeChecks.Descendants(settings).OfType<ListBox>().First();
+            navigation.SelectedItem = navigation.Items.OfType<ListBoxItem>().Single(item => Equals(item.Content, "恢复与状态"));
+            var button = UnifiedTaskProbeChecks.Descendants(settings).OfType<Button>()
+                .Single(item => Equals(item.Content, "恢复状态备份"));
+            await CaptureNative("02-设置原生提示", settings, button, capture);
+            settings.Close();
+        }
+
+        async Task CaptureStyleAsync(Guid id, bool includeColorPicker)
+        {
+            var current = runtime!;
+            var representative = current.TaskEntry!.Handle;
+            var open = app.Dispatcher.InvokeAsync(() => current.ShowAppearance(id)).Task;
+            try
+            {
+                await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<StyleDialog>().Any(window => window.IsVisible), "样式对话框没有打开");
+                var style = app.Windows.OfType<StyleDialog>().Single();
+                RequireOwned(style, representative);
+                await CaptureShell("03-样式");
+                if (!includeColorPicker) return;
+                style.Categories.SelectedItem = style.ColorTab;
+                style.CustomColor.IsExpanded = true;
+                style.Activate();
+                await CaptureNative("04-原生调色盘", style, style.ColorPicker);
+                Require(style.IsVisible && WindowsDesktop.IsWindow(representative), "关闭原生模态窗口连带关闭样式或任务");
+            }
+            finally
+            {
+                foreach (var style in app.Windows.OfType<StyleDialog>().ToArray()) style.Close();
+                await open;
+            }
+        }
 
         async Task RestoreAsync()
         {
@@ -527,7 +564,7 @@ internal static class UnifiedTaskWindowsChecks
             return session.Input.HoverAsync(new DesktopInputTarget(app.Dispatcher, "实际 Shell 缩略图区域", () => Task.FromResult(Verify()), Verify));
         }
 
-        async Task CaptureNative(string name, Window owner, Button button)
+        async Task CaptureNative(string name, Window owner, Button button, bool capture = true)
         {
             var handle = new WindowInteropHelper(owner).Handle;
             var originalPopup = GetLastActivePopup(handle);
@@ -550,7 +587,7 @@ internal static class UnifiedTaskWindowsChecks
                     dialog = active;
                     return true;
                 }, "真实原生模态窗口未出现或归属不符");
-                await CaptureShell(name);
+                if (capture) await CaptureShell(name);
             }
             finally
             {

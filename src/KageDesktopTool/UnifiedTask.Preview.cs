@@ -20,6 +20,7 @@ internal sealed partial class UnifiedTask
     private (string Caption, BitmapImage Icon)? cachedEmptyThumbnail;
     private Size thumbnailSize = new(PreviewWidth / 2, PreviewHeight / 2);
     internal Action<DrawingContext>? DrawCheckMarkers { private get; set; }
+    internal Action<string, int>? ObserveDwmForCheck { private get; set; }
 
     private void ConfigurePreview()
     {
@@ -55,6 +56,7 @@ internal sealed partial class UnifiedTask
                 ClearShellPreview();
             }
             PrimeEmptyThumbnail();
+            PrimeDialogThumbnail();
         });
     }
 
@@ -70,10 +72,31 @@ internal sealed partial class UnifiedTask
         runtime.Exiting || runtime.NotesPlacementPending || CurrentDialog() != IntPtr.Zero || runtime.Headers.Values.Any(IsShownFolder)
         || IsShown(runtime.NotesPanel) || IsShown(runtime.NotesLayout?.Bookmark) ? null : (EmptyStatus(), Runtime.ApplicationIcon);
 
+    private void PrimeDialogThumbnail()
+    {
+        if (runtime.Exiting || clearFailed || renderingPreview || runtime.NotesPlacementPending) return;
+        var dialog = CurrentDialog(modalOnly: true);
+        // WPF 模态完成布局后主动交付当前图。Windows 也可能暂未请求刚失效的缩略图。
+        if (dialog == IntPtr.Zero || dialog != CurrentDialog() || HwndSource.FromHwnd(dialog)?.RootVisual is not Window) return;
+        var revision = previewRevision;
+        renderingPreview = true;
+        try
+        {
+            var preview = RenderCurrentPreview();
+            if (preview != null && revision == previewRevision && dialog == CurrentDialog(modalOnly: true))
+                _ = RenderAndSubmit(preview, thumbnailSize, thumbnail: true, revision: revision, dialog: dialog);
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException)
+        { /* 模态窗口可能退出，在 Shell 下一次请求时按当前状态处理。 */ }
+        finally { renderingPreview = false; }
+    }
+
     private void ClearShellPreview()
     {
         cachedEmptyThumbnail = null;
-        var failed = DwmInvalidateIconicBitmaps(Handle) < 0;
+        var result = DwmInvalidateIconicBitmaps(Handle);
+        ObserveDwmForCheck?.Invoke("失效", result);
+        var failed = result < 0;
         if (failed && !clearFailed)
             runtime.Dispatch(() => runtime.ReportStatus("Windows 暂未刷新统一任务预览，程序会重试。"));
         clearFailed = failed;
@@ -93,14 +116,7 @@ internal sealed partial class UnifiedTask
         if (empty == null) cachedEmptyThumbnail = null;
         DrawingVisual? preview = empty is { } status ? StatusPreview(status.Caption) : null;
         if (preview == null && !previewPending && !clearFailed && !renderingPreview && !runtime.Exiting && !runtime.NotesPlacementPending)
-        {
-            renderingPreview = true;
-            try { preview = RenderCurrentPreview(); }
-            catch (InvalidOperationException) { /* HWND 或 WPF 布局可能刚失效，使用状态图。 */ }
-            catch (ArgumentException) { /* WPF 未能提供合法尺寸时使用状态图。 */ }
-            catch (COMException) { /* 目标不能重绘时使用状态图。 */ }
-            finally { renderingPreview = false; }
-        }
+            preview = TryRenderCurrentPreview();
         if (preview != null && revision == previewRevision && RenderAndSubmit(preview, output, thumbnail))
         {
             if (thumbnail) cachedEmptyThumbnail = empty;
@@ -114,7 +130,17 @@ internal sealed partial class UnifiedTask
         }
     }
 
-    private bool RenderAndSubmit(DrawingVisual preview, Size output, bool thumbnail)
+    private DrawingVisual? TryRenderCurrentPreview()
+    {
+        renderingPreview = true;
+        try { return RenderCurrentPreview(); }
+        catch (InvalidOperationException) { return null; }
+        catch (ArgumentException) { return null; }
+        catch (COMException) { return null; }
+        finally { renderingPreview = false; }
+    }
+
+    private bool RenderAndSubmit(DrawingVisual preview, Size output, bool thumbnail, long? revision = null, IntPtr dialog = default)
     {
         var frame = new DrawingVisual();
         using (var draw = frame.RenderOpen())
@@ -130,7 +156,8 @@ internal sealed partial class UnifiedTask
         }
         var bitmap = new RenderTargetBitmap((int)output.Width, (int)output.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(frame);
-        return Submit(bitmap, thumbnail);
+        if (revision.HasValue && (disposed || revision.Value != previewRevision || dialog != CurrentDialog(modalOnly: true) || dialog != CurrentDialog())) return false;
+        return Submit(bitmap, thumbnail, proactive: dialog != IntPtr.Zero);
     }
 
     private DrawingVisual? RenderCurrentPreview()
@@ -273,7 +300,7 @@ internal sealed partial class UnifiedTask
         finally { DeleteObject(bitmap); }
     }
 
-    private bool Submit(BitmapSource sourceBitmap, bool thumbnail)
+    private bool Submit(BitmapSource sourceBitmap, bool thumbnail, bool proactive)
     {
         var stride = sourceBitmap.PixelWidth * 4;
         var bitmap = AllocateBitmap(sourceBitmap.PixelWidth, sourceBitmap.PixelHeight, out var pixels);
@@ -281,8 +308,10 @@ internal sealed partial class UnifiedTask
         try
         {
             sourceBitmap.CopyPixels(Int32Rect.Empty, pixels, stride * sourceBitmap.PixelHeight, stride);
-            return (thumbnail ? DwmSetIconicThumbnail(Handle, bitmap, 0)
-                : DwmSetIconicLivePreviewBitmap(Handle, bitmap, IntPtr.Zero, 0)) >= 0;
+            var result = thumbnail ? DwmSetIconicThumbnail(Handle, bitmap, 0)
+                : DwmSetIconicLivePreviewBitmap(Handle, bitmap, IntPtr.Zero, 0);
+            ObserveDwmForCheck?.Invoke($"{(proactive ? "主动" : "")}{(thumbnail ? "缩略图" : "实时预览")} {sourceBitmap.PixelWidth}×{sourceBitmap.PixelHeight}", result);
+            return result >= 0;
         }
         finally { DeleteObject(bitmap); }
     }
