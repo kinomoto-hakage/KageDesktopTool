@@ -23,8 +23,14 @@ if (args.Length == 1 && args[0] == "--workflow-child")
     if (evidence == null || !Path.IsPathFullyQualified(evidence)) return 2;
     Directory.CreateDirectory(evidence);
     File.WriteAllText(Path.Combine(evidence, "child.txt"), Environment.ProcessId.ToString());
-    if (File.Exists(Path.Combine(Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName, "hold")))
-        await Task.Delay(4000);
+    var fixture = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName;
+    var hold = Path.Combine(fixture, "hold");
+    var waiting = System.Diagnostics.Stopwatch.StartNew();
+    while (File.Exists(hold))
+    {
+        if (waiting.Elapsed >= TimeSpan.FromSeconds(60)) return 3;
+        await Task.Delay(50);
+    }
     return 0;
 }
 

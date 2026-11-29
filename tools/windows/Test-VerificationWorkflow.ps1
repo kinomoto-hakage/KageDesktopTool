@@ -5,6 +5,7 @@ $repository = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $fixture = Join-Path $repository ('.scratch/check-runs/workflow-fixture-' + [Guid]::NewGuid().ToString('N'))
 $isolated = Join-Path $fixture '隔离仓库'
 $package = Join-Path $fixture '含空格的完整包'
+$hold = Join-Path $fixture 'hold'
 $tools = Join-Path $isolated 'tools/windows'
 $source = Join-Path $isolated 'src/KageDesktopTool'
 $child = $null
@@ -53,7 +54,7 @@ try {
         name = 'probe'; arguments = @('--workflow-child'); suites = @('test'); interactive = $false; changesSystem = $false
     }) }
     Save-CheckJson (Join-Path $package 'checks.json') $probeCatalog
-    [IO.File]::WriteAllText((Join-Path $fixture 'hold'), '等待超时恢复检查')
+    [IO.File]::WriteAllText($hold, '等待超时恢复检查')
     Expect-Failure { & $runner -PackageDirectory $package -Suite test -TimeoutSeconds 1 } '检查超时'
     $runRoot = Join-Path $isolated '.scratch/check-runs'
     $latest = Get-Content -LiteralPath (Join-Path $runRoot 'latest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -62,11 +63,11 @@ try {
     $child = Get-Process -Id $first.processId -ErrorAction SilentlyContinue
     if ($first.status -ne 'NeedsAttention' -or -not (Test-CheckProcess $first)) { throw '超时没有保留活进程与恢复记录。' }
     Expect-Failure { & $runner -PackageDirectory $package -Resume $latest.runId } '进程仍运行'
+    Remove-Item -LiteralPath $hold
     if (-not $child.WaitForExit(10000)) { throw '契约检查子进程未按预期自行退出。' }
     $child.Dispose(); $child = $null
     # 已结束或复用的 PID 不得误阻塞；恢复保留第一次证据，并创建新的尝试目录。
     if (Test-CheckProcess $first) { throw '已退出检查仍被识别为活进程。' }
-    Remove-Item -LiteralPath (Join-Path $fixture 'hold')
     & $runner -PackageDirectory $package -Resume $latest.runId | Out-Null
     $record = Get-Content -LiteralPath $latest.record -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.status -ne 'Passed' -or $record.checks[0].attempts.Count -ne 2) { throw '恢复没有追加第二次成功尝试。' }
@@ -115,6 +116,7 @@ try {
     $self.Dispose()
     Write-Output '执行器契约通过：遗漏入口、临时日志、正式状态写入、计划覆盖、超时存活、恢复去重、独立证据和进程身份。'
 } finally {
+    if (Test-Path -LiteralPath $hold -PathType Leaf) { Remove-Item -LiteralPath $hold }
     if ($child) { if (-not $child.WaitForExit(10000)) { throw '隔离子进程仍运行，保留夹具供核对。' }; $child.Dispose() }
     $resolved = [IO.Path]::GetFullPath($fixture)
     $allowed = [IO.Path]::GetFullPath((Join-Path $repository '.scratch/check-runs')) + [IO.Path]::DirectorySeparatorChar
