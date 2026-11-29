@@ -97,10 +97,11 @@ internal static class UnifiedTaskWindowsChecks
                             "普通启动未显示确切保存的 Folder");
                         runtime.ShowSettings();
                         var setupSettings = app.Windows.OfType<SettingsWindow>().Single();
+                        await CaptureShell("02-设置非模态", settle: false, altTabFirst: true);
                         await CloseSettingsAfterPromptAsync(setupSettings, capture: false);
                         await CaptureStyleAsync(existing.Id, includeColorPicker: false);
                         Write("result", new { status = "NeedsReview", gatePassed = false, hwnd = representative.ToInt64(),
-                            reason = "已采集关闭设置原生提示后打开的样式窗口，须核对实际 Shell 预览。" });
+                            reason = "已采集非模态设置及关闭原生提示后的样式窗口，须核对实际 Shell 预览。" });
                         exit = 2;
                     }
                     finally { entry.ObserveDwmForCheck = null; Write("dwm-preview-trace", trace); }
@@ -506,8 +507,7 @@ internal static class UnifiedTaskWindowsChecks
             {
                 var header = runtime.Headers[folder.Folder.Id];
                 var original = header.Record;
-                var shellKeys = switchInput = new DesktopCheckGestures(new UnifiedTaskProbeChecks.PointerEventAdapter(),
-                    detail => Write("02f-缩放期间切换失败", new { detail }));
+                var shellKeys = AuxiliaryShellInput();
                 using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     var before = File.ReadAllBytes(path);
@@ -556,6 +556,9 @@ internal static class UnifiedTaskWindowsChecks
                     .Any(item => item.Summary.Contains(summary, StringComparison.Ordinal)), "未观察到此次真实任务视图退出反馈：" + summary);
             }
         }
+
+        IDesktopCheckGestures AuxiliaryShellInput() => switchInput ??= new DesktopCheckGestures(
+            new UnifiedTaskProbeChecks.PointerEventAdapter(), detail => Write("shell-input-error", new { detail }));
 
         async Task OpenTaskViewAsync(IDesktopCheckGestures input)
         {
@@ -630,20 +633,34 @@ internal static class UnifiedTaskWindowsChecks
                 shellOpen = true;
                 await session.Input.HoldKeysAsync(keys, [0x12, 0x09], async () =>
                 {
-                    if (!settle)
+                    var switcher = IntPtr.Zero;
+                    Exception? captureError = null;
+                    try
                     {
-                        await Task.Delay(250);
-                        if (altTabFirst)
-                            await DesktopCheckSession.WaitAsync(() => ObserveSwitcher(null, previous), "Alt+Tab 冷启动取证缺少首帧",
-                                attempts: 12, delay: 16);
-                        var observed = ObserveSwitcher(name + "-AltTab-初帧", previous);
-                        Require(observed || !altTabFirst, "Alt+Tab 冷启动首帧采样前已失去前景");
-                        if (observed) Capture(name + "-AltTab-初帧");
+                        if (!settle)
+                        {
+                            await Task.Delay(250);
+                            if (altTabFirst)
+                                await DesktopCheckSession.WaitAsync(() => ObserveSwitcher(null, previous), "Alt+Tab 冷启动取证缺少首帧",
+                                    attempts: 12, delay: 16);
+                            switcher = VerifiedSwitcher(name + "-AltTab-初帧", previous);
+                            Require(switcher != IntPtr.Zero || !altTabFirst, "Alt+Tab 冷启动首帧采样前已失去前景");
+                            if (switcher != IntPtr.Zero) Capture(name + "-AltTab-初帧");
+                        }
+                        await Task.Delay(settle ? 700 : 450);
+                        var current = VerifiedSwitcher(name + "-AltTab", previous);
+                        Require(current != IntPtr.Zero && (switcher == IntPtr.Zero || current == switcher), "Alt+Tab 取证时实际切换界面已改变");
+                        switcher = current;
+                        Capture(name + "-AltTab");
+                        Write(name + "-AltTab", await Task.Run(UnifiedTaskProbeChecks.ShellElements));
                     }
-                    await Task.Delay(settle ? 700 : 450);
-                    Require(ObserveSwitcher(name + "-AltTab", previous), "Alt+Tab 取证时统一任务切换界面不在前景");
-                    Capture(name + "-AltTab");
-                    Write(name + "-AltTab", await Task.Run(UnifiedTaskProbeChecks.ShellElements));
+                    catch (Exception error) { captureError = error; throw; }
+                    finally
+                    {
+                        // Alt 仍按住时尝试取消同一切换器，避免采集或恢复失败时激活另一应用。
+                        try { await DismissShell(AuxiliaryShellInput(), switcher); }
+                        catch (Exception restoreError) when (captureError != null) { throw new AggregateException(captureError, restoreError); }
+                    }
                 });
                 shellOpen = false;
             }
@@ -753,32 +770,32 @@ internal static class UnifiedTaskWindowsChecks
             }
         }
 
-        async Task DismissShell()
+        async Task DismissShell(IDesktopCheckGestures? input = null, IntPtr expected = default)
         {
             if (!shellOpen) return;
-            if (ObserveSwitcher(null, shellBefore))
+            var foreground = VerifiedSwitcher(null, shellBefore);
+            if (foreground != IntPtr.Zero && (expected == IntPtr.Zero || expected == foreground))
             {
-                var foreground = WindowsDesktop.GetForegroundWindow();
                 var close = new DesktopInputTarget(app.Dispatcher, "关闭已经核对的 Shell 切换界面",
                     UnifiedTaskProbeChecks.Cursor, () => UnifiedTaskProbeChecks.Cursor().GetAwaiter().GetResult(), () =>
-                        Require(WindowsDesktop.GetForegroundWindow() == foreground, "Shell 已离开前景，停止发送 Esc"));
-                await session.Input.KeyAsync(close, 0x1B);
+                        Require(VerifiedSwitcher(null, shellBefore) == foreground, "Shell 切换器已变化，停止发送 Esc"));
+                await (input ?? session.Input).KeyAsync(close, 0x1B);
                 await DesktopCheckSession.WaitAsync(() => !ObserveSwitcher(null, shellBefore), "Shell 未退出切换界面", attempts: 20);
             }
             shellOpen = false;
         }
 
-        bool ObserveSwitcher(string? name, IntPtr previous)
+        bool ObserveSwitcher(string? name, IntPtr previous) => VerifiedSwitcher(name, previous) != IntPtr.Zero;
+
+        IntPtr VerifiedSwitcher(string? name, IntPtr previous)
         {
             var current = WindowsDesktop.GetForegroundWindow();
-            var taskbar = FindWindow("Shell_TrayWnd", null);
             GetWindowThreadProcessId(current, out var owner);
-            GetWindowThreadProcessId(taskbar, out var shell);
             var kind = WindowClass(current);
-            var visible = current != previous && owner != 0 && owner == shell && WindowsDesktop.IsWindowVisible(current)
-                && kind is not ("Progman" or "WorkerW" or "CabinetWClass" or "Shell_TrayWnd");
+            var visible = current != previous && WindowsDesktop.IsWindowVisible(current)
+                && WindowsDesktop.IsTaskSwitchSurface(current, includeTaskbar: false);
             if (name != null) Write(name + "-前景", new { hwnd = current.ToInt64(), processId = owner, kind, visible });
-            return visible;
+            return visible ? current : IntPtr.Zero;
         }
 
         void Write(string name, object data) => File.WriteAllText(Path.Combine(evidence, name + ".json"),

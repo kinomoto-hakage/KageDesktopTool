@@ -108,13 +108,41 @@ internal static class TraySessionChecks
 
     private static async Task<Forms.ContextMenuStrip> OpenMenuAsync(Runtime runtime, IDesktopCheckGestures input)
     {
-        var button = await FindTrayButtonAsync(runtime.Tray.Text, overflow => input.ClickAsync(
-            CheckedTarget(runtime, "展开通知区域", overflow.CurrentCenter, overflow.Root)));
+        var button = await FindTrayButtonAsync(runtime.Tray.Text, overflow => ClickOverflowAsync(runtime, input, overflow));
         await input.RightClickAsync(CheckedTarget(runtime, "实际通知区域 Kage 图标", button.CurrentCenter, button.Root));
         var menu = runtime.Tray.ContextMenuStrip!;
         await WaitUntil(() => menu.Visible && menu.IsHandleCreated && WindowsDesktop.IsWindowVisible(menu.Handle), "真实托盘菜单未出现。");
         return menu;
     }
+
+    internal static async Task ObserveVisibleIconAsync(Runtime runtime, IDesktopCheckGestures input, Action<string, Rect> capture)
+    {
+        TrayButton? opened = null;
+        try
+        {
+            var button = await FindTrayButtonAsync(runtime.Tray.Text, async overflow =>
+            {
+                if (OverflowVisible()) return;
+                await ClickOverflowAsync(runtime, input, overflow);
+                opened = overflow;
+            });
+            capture(button.Name, button.Bounds);
+        }
+        finally
+        {
+            if (opened != null && OverflowVisible())
+            {
+                await ClickOverflowAsync(runtime, input, opened);
+                await WaitUntil(() => !OverflowVisible(), "检查打开的通知区域未关闭。");
+            }
+        }
+
+        static bool OverflowVisible() => WindowsDesktop.IsWindowVisible(FindWindow("TopLevelWindowForOverflowXamlIsland", null))
+            || WindowsDesktop.IsWindowVisible(FindWindow("NotifyIconOverflowWindow", null));
+    }
+
+    private static Task ClickOverflowAsync(Runtime runtime, IDesktopCheckGestures input, TrayButton overflow) =>
+        input.ClickAsync(CheckedTarget(runtime, "通知区域溢出入口", overflow.CurrentCenter, overflow.Root));
 
     private static DesktopInputTarget CheckedTarget(Runtime runtime, string description, Func<Point> center, IntPtr expected)
     {
@@ -170,19 +198,36 @@ internal static class TraySessionChecks
         var stable = 0;
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            var buttons = new[] { "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }
-                .Select(name => FindWindow(name, null)).Where(WindowsDesktop.IsWindowVisible)
-                .SelectMany(handle => ButtonsUnder(handle).Select(element => ReadButton(element, handle)))
-                .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
-                    && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
-            var button = buttons.FirstOrDefault(button => button.Name.Contains(caption, StringComparison.Ordinal));
-            var current = button ?? (overflowOpened ? null
-                : buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons"));
-            stable = current?.Matches(previous) == true ? stable + 1 : 1;
-            previous = current;
+            TrayButton? current;
+            try
+            {
+                var buttons = new[] { "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }
+                    .Select(name => FindWindow(name, null)).Where(WindowsDesktop.IsWindowVisible)
+                    .SelectMany(handle => ButtonsUnder(handle).Select(element => ReadButton(element, handle)))
+                    .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
+                        && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
+                var matches = buttons.Where(button => button.Name.Equals(caption, StringComparison.Ordinal)).Take(2).ToArray();
+                if (matches.Length > 1) throw new InvalidOperationException("存在重复的通知区域按钮：" + caption);
+                var button = matches.SingleOrDefault();
+                current = button ?? (overflowOpened ? null
+                    : buttons.FirstOrDefault(button => button.Name is "显示隐藏的图标" or "Show hidden icons"));
+                stable = current?.Matches(previous) == true ? stable + 1 : 1;
+                previous = current;
+                if (button != null && stable >= 3)
+                {
+                    if (!HitsWindow(button.CurrentCenter(), button.Root)) throw new InvalidOperationException("通知区域图标已被遮挡：" + caption);
+                    return button;
+                }
+            }
+            catch (ElementNotAvailableException)
+            {
+                previous = null;
+                stable = 0;
+                await Task.Delay(80);
+                continue;
+            }
             if (current != null && stable >= 3)
             {
-                if (button != null) return button;
                 await openOverflow(current);
                 overflowOpened = true;
                 stable = 0;

@@ -75,19 +75,19 @@ internal sealed partial class UnifiedTask
     private void PrimeDialogThumbnail()
     {
         if (runtime.Exiting || clearFailed || renderingPreview || runtime.NotesPlacementPending) return;
-        var dialog = CurrentDialog(modalOnly: true);
-        // WPF 模态完成布局后主动交付当前图。Windows 也可能暂未请求刚失效的缩略图。
-        if (dialog == IntPtr.Zero || dialog != CurrentDialog() || HwndSource.FromHwnd(dialog)?.RootVisual is not Window) return;
+        var dialog = CurrentDialog();
+        // WPF 工具窗口完成布局后主动交付当前图。Windows 也可能暂未请求刚失效的缩略图。
+        if (dialog == IntPtr.Zero || HwndSource.FromHwnd(dialog)?.RootVisual is not Window) return;
         var revision = previewRevision;
         renderingPreview = true;
         try
         {
             var preview = RenderCurrentPreview();
-            if (preview != null && revision == previewRevision && dialog == CurrentDialog(modalOnly: true))
+            if (preview != null && revision == previewRevision && dialog == CurrentDialog())
                 _ = RenderAndSubmit(preview, thumbnailSize, thumbnail: true, revision: revision, dialog: dialog);
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or COMException)
-        { /* 模态窗口可能退出，在 Shell 下一次请求时按当前状态处理。 */ }
+        { /* 工具窗口可能退出，在 Shell 下一次请求时按当前状态处理。 */ }
         finally { renderingPreview = false; }
     }
 
@@ -156,7 +156,7 @@ internal sealed partial class UnifiedTask
         }
         var bitmap = new RenderTargetBitmap((int)output.Width, (int)output.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(frame);
-        if (revision.HasValue && (disposed || revision.Value != previewRevision || dialog != CurrentDialog(modalOnly: true) || dialog != CurrentDialog())) return false;
+        if (revision.HasValue && (disposed || revision.Value != previewRevision || dialog != CurrentDialog())) return false;
         return Submit(bitmap, thumbnail, proactive: dialog != IntPtr.Zero);
     }
 

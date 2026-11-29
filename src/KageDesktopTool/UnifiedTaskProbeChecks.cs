@@ -110,6 +110,7 @@ internal static class UnifiedTaskProbeChecks
                 var results = Path.Combine(session.DirectoryPath, "结果");
                 runtime = desktopStartup ? await Program.StartDesktopRuntimeAsync(workspace, results)
                     : new Runtime(workspace, results, enableUnifiedTask: product);
+                runtime.Tray.Text = "Kage 统一任务检查 " + Guid.NewGuid().ToString("N")[..8];
                 if (product)
                 {
                     Require(runtime.TaskEntry != null, "正式 Runtime 未建立统一任务");
@@ -494,33 +495,11 @@ internal static class UnifiedTaskProbeChecks
                 scope = "Explorer 重建、实际托盘与同完整包新进程；锁屏仍须单独实测。" });
         }
 
-        async Task ObserveTray()
+        Task ObserveTray() => TraySessionChecks.ObserveVisibleIconAsync(runtime!, session.Input, (name, bounds) =>
         {
-            async Task<(string Name, Rect Bounds)[]> Buttons() => await Task.Run(() =>
-            {
-                GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var shellId);
-                return AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, shellId))
-                    .Cast<AutomationElement>().SelectMany(window => window.FindAll(TreeScope.Descendants,
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>())
-                    .Select(button => button.Current).Where(current => !current.IsOffscreen)
-                    .Select(current => (current.Name, current.BoundingRectangle)).ToArray();
-            });
-            var buttons = await Buttons();
-            var tray = buttons.FirstOrDefault(button => button.Name.Contains(runtime!.Tray.Text, StringComparison.Ordinal));
-            if (tray == default)
-            {
-                var overflow = buttons.Single(button => button.Name is "显示隐藏的图标" or "Show hidden icons");
-                var point = new Point(overflow.Bounds.X + overflow.Bounds.Width / 2, overflow.Bounds.Y + overflow.Bounds.Height / 2);
-                await session.Input.ClickAsync(new DesktopInputTarget(app.Dispatcher, "系统托盘溢出入口", () => Task.FromResult(point), () => point));
-                await Task.Delay(700);
-                buttons = await Buttons();
-                tray = buttons.Single(button => button.Name.Contains(runtime!.Tray.Text, StringComparison.Ordinal));
-            }
-            Require(tray != default && tray.Bounds.Width > 0, "Explorer 恢复后没有实际可见的托盘入口");
-            Write("26-tray-restored.json", new { tray.Name, bounds = tray.Bounds.ToString() });
+            Write("26-tray-restored.json", new { name, bounds = bounds.ToString() });
             DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "26-tray-restored.png"));
-            await session.Input.KeyAsync(globalKeys, 0x1B);
-        }
+        });
 
         async Task ProbeLock(IDesktopWorkspace workspace)
         {
