@@ -1,0 +1,1 @@
+{"schemaVersion":1,"checks":[{"name":"backdrop-flicker","arguments":["--backdrop-flicker-check"],"suites":["diagnostic"],"interactive":true,"changesSystem":false}]}

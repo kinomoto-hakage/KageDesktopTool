@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -27,16 +27,14 @@ internal sealed class ContentPointerInput : IDisposable
     private ModifierKeys modifiers;
     private bool boxing;
     private bool menuOpen;
-    private ContentRenameDialog? renameDialog;
     private bool disposed;
     private ScrollViewer? scroll;
     private long lastPointerDown;
     private Point lastPointerScreen;
     private string? lastPointerPath;
-    internal bool Active => origin != null || boxing || menuOpen;
-    internal bool OwnsCommandWindow(IntPtr window) => menuOpen && (ShellContextMenu.OwnsWindow(window)
-        || renameDialog != null && (window == new WindowInteropHelper(renameDialog).Handle
-            || WindowsDesktop.IsChild(new WindowInteropHelper(renameDialog).Handle, window)));
+    internal bool Active => ActiveOutsideRename || contents.Renaming;
+    internal bool ActiveOutsideRename => origin != null || boxing || menuOpen;
+    internal bool OwnsCommandWindow(IntPtr window) => menuOpen && ShellContextMenu.OwnsWindow(window);
 
     internal ContentPointerInput(FolderContents contents)
     {
@@ -52,6 +50,7 @@ internal sealed class ContentPointerInput : IDisposable
         items.PreviewMouseRightButtonUp += RightUp;
         items.PreviewKeyDown += (_, e) =>
         {
+            if (contents.Renaming) return;
             if (e.Key != Key.Escape || !Active) return;
             if (menuOpen)
             {
@@ -73,6 +72,7 @@ internal sealed class ContentPointerInput : IDisposable
 
     internal bool PointerDown(DependencyObject? source, Point point, int clickCount)
     {
+        if (FolderHeader.FindParent<TextBoxBase>(source) != null || contents.Renaming) return false;
         if (OnScrollBar(source) || Runtime.Current.Moving || Runtime.Current.Interacting) return false;
         // 第一次透明像素由原生背景接收，选中后第二次可能落到 WPF 有色像素。
         // 在共用输入入口记录真实屏幕轨迹，让两条原生路由组成同一次双击。
@@ -98,6 +98,8 @@ internal sealed class ContentPointerInput : IDisposable
             }
             return true;
         }
+        // 非激活桌面视口的逻辑焦点不足以接收键盘；内容点击先取得所属窗口的真实前台。
+        Window.GetWindow(contents)?.Activate();
         items.Focus();
         initial = contents.SelectedPaths().ToHashSet(StringComparer.OrdinalIgnoreCase);
         modifiers = Keyboard.Modifiers;
@@ -231,8 +233,7 @@ internal sealed class ContentPointerInput : IDisposable
                 Runtime.Current.Headers.TryGetValue(contents.FolderId, out var header) ? header.Handle : IntPtr.Zero);
             if (command?.RenamePath is { } rename && !disposed)
             {
-                renameDialog = new ContentRenameDialog(contents.FolderId, rename);
-                renameDialog.ShowDialog();
+                contents.BeginRename(rename);
             }
         }
         catch (OperationCanceledException) { }
@@ -240,7 +241,6 @@ internal sealed class ContentPointerInput : IDisposable
         finally
         {
             menuOpen = false;
-            renameDialog = null;
             if (!disposed)
             {
                 var result = await Runtime.Current.Workspace.RefreshAsync(WindowsDesktop.Displays());

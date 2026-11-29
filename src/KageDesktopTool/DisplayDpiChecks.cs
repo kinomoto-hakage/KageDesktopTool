@@ -103,16 +103,17 @@ internal static class DisplayDpiChecks
                 }
                 // 在实际宿主中注入两个逻辑工作区，只核对跨 DPI 预览路径，不改变系统配置。
                 var actualArea = displays[0];
-                DisplayArea[] previewAreas = [actualArea with { Width = actualArea.Width / 2, Scale = 1.25 },
-                    actualArea with { X = actualArea.X + actualArea.Width / 2, Width = actualArea.Width - actualArea.Width / 2, Scale = 2 }];
+                DisplayArea[] previewAreas = [actualArea with { Width = actualArea.Width / 2, Scale = 1.25, MonitorBounds = null },
+                    actualArea with { X = actualArea.X + actualArea.Width / 2, Width = actualArea.Width - actualArea.Width / 2, Scale = 2, MonitorBounds = null }];
                 Check((await workspace.RefreshAsync(previewAreas)).Succeeded, "跨 DPI 预览夹具初始化");
                 runtime.Render();
                 var sourceScale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.FolderId).DisplayScale;
                 var previewRow = target.Contents.Items.Items[0];
                 var previewIcons = target.Contents.IconsLoaded;
                 var preview = runtime.BeginInteraction(target.FolderId)!;
-                preview.BeginDrag(0, 0);
-                preview.DragTo(actualArea.Width / 2, 0);
+                var previewOrigin = target.Record;
+                preview.BeginDrag(previewOrigin.X, previewOrigin.Y);
+                preview.DragTo(previewOrigin.X + actualArea.Width / 2, previewOrigin.Y);
                 runtime.Preview(preview);
                 Check(target.Record.X >= previewAreas[1].X, "注入轨迹进入不同 DPI 工作区");
                 Check(preview.Folders.Single(f => f.Folder.Id == target.FolderId).DisplayScale != sourceScale,
@@ -147,11 +148,13 @@ internal static class DisplayDpiChecks
                 var before = target.Record;
                 target.BeginHeaderDrag(new Point(0, 0));
                 target.DragHeaderTo(new Point(-10000, 0));
-                var edge = target.Record.X;
                 target.DragHeaderTo(new Point(-20000, 0));
+                var edge = target.Record.X;
                 target.DragHeaderTo(new Point(-19999, 8));
-                Check(target.Record.X == edge + 1, "通知恢复后受阻立即反向一物理像素");
+                Check(target.Record.X == edge + 1 && runtime.CurrentLayoutForDisplay is { PlacementValid: false },
+                    "通知恢复后越界自由预览可立即反向一物理像素并保留警示");
                 await target.EndInteractionAsync();
+                Check(target.Record == before, "屏幕外释放回退完整原布局");
                 var grip = target.ResizeGrip;
                 var gripPoint = grip.PointToScreen(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2));
                 Check(Hit(gripPoint) == target.Handle, "调尺寸把手物理命中正确");
@@ -199,18 +202,18 @@ internal static class DisplayDpiChecks
             await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
             header.UpdateLayout();
             var folder = runtime!.Workspace.Snapshot.Folders.Single(f => f.Folder.Id == header.FolderId);
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            header.TryGetVisibleBounds(out var rectangle);
             if (frosted)
             {
                 WindowsDesktop.GetWindowRect(header.Host, out var backdrop);
                 Check(header.FrostedVisible && header.Record.FrostedStrength == 75 && backdrop.Equals(rectangle),
-                    label + "：非默认75%强度在DPI通知及尺寸恢复后保持，背景与前景物理边界一致");
+                    label + "：非默认75%强度在DPI通知及尺寸恢复后保持，原生输入面与可见 Surface 物理边界一致");
             }
             File.AppendAllText(log, $"{label}：窗口={rectangle.Left},{rectangle.Top},{rectangle.Right - rectangle.Left},{rectangle.Bottom - rectangle.Top}，记录={folder.Folder.X},{folder.Folder.Y}，尺寸={folder.Folder.HeaderWidth},{folder.Folder.HeaderHeight + folder.Folder.BodyHeight}，缩放={folder.DisplayScale}\n");
             Check(folder.Visible && WindowsDesktop.IsWindow(header.Handle)
                 && rectangle.Left == folder.Folder.X && rectangle.Top == folder.Folder.Y
                 && rectangle.Right - rectangle.Left == Math.Ceiling(folder.Folder.HeaderWidth * folder.DisplayScale)
-                && rectangle.Bottom - rectangle.Top == Math.Ceiling((folder.Folder.HeaderHeight + folder.Folder.BodyHeight) * folder.DisplayScale), label + "：实际 HWND 边界与业务物理边界一致");
+                && rectangle.Bottom - rectangle.Top == Math.Ceiling((folder.Folder.HeaderHeight + folder.Folder.BodyHeight) * folder.DisplayScale), label + "：可见 Surface 边界与业务物理边界一致");
             var metrics = NativeViewMetrics.ForScale(folder.DisplayScale);
             foreach (ListBoxItem item in header.Contents.Items.Items)
             {
@@ -229,7 +232,7 @@ internal static class DisplayDpiChecks
         }
         void Screenshot(FolderHeader header, string name)
         {
-            WindowsDesktop.GetWindowRect(header.Handle, out var rectangle);
+            header.TryGetVisibleBounds(out var rectangle);
             using var bitmap = new System.Drawing.Bitmap(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
             using var graphics = System.Drawing.Graphics.FromImage(bitmap);
             graphics.CopyFromScreen(rectangle.Left, rectangle.Top, 0, 0, bitmap.Size);

@@ -113,22 +113,23 @@ internal static class ContentLayoutChecks
                 }
                 Render(first, "05-列表恢复.png");
 
-                // 用真实 HWND 边界检查受阻、反向和丢失捕获；输入入口与鼠标事件相同。
-                first.BeginHeaderDrag(new Point(0, 0));
-                first.DragHeaderTo(new Point(-3000, 0));
-                WindowsDesktop.GetWindowRect(first.Handle, out var atEdge);
-                first.DragHeaderTo(new Point(-6000, 0));
-                first.DragHeaderTo(new Point(-5999, 0));
-                WindowsDesktop.GetWindowRect(first.Handle, out var reversed);
-                Check(reversed.Left == atEdge.Left + 1, $"实际窗口受阻后立即反向一屏幕像素：{atEdge.Left} → {reversed.Left}，记录 {first.Record.X}，宿主 {first.Host}");
-                CheckWindows();
+                // 用真实 HWND 边界核对越界预览、反向和捕获取消；输入入口与鼠标事件相同。
+                var beforeDrag = first.Record;
+                first.BeginHeaderDrag(new Point(beforeDrag.X, beforeDrag.Y));
+                first.DragHeaderTo(new Point(beforeDrag.X - 3000, beforeDrag.Y));
+                first.DragHeaderTo(new Point(beforeDrag.X - 6000, beforeDrag.Y));
+                first.TryGetVisibleBounds(out var atEdge);
+                first.DragHeaderTo(new Point(beforeDrag.X - 5999, beforeDrag.Y));
+                first.TryGetVisibleBounds(out var reversed);
+                Check(reversed.Left == atEdge.Left + 1, $"实际窗口越界预览立即反向一物理像素：{atEdge.Left} → {reversed.Left}，记录 {first.Record.X}，宿主 {first.Host}");
                 Check(first.HeaderInput.CaptureMouse(), "真实头部取得鼠标捕获");
                 first.HeaderInput.ReleaseMouseCapture();
                 await WaitUntil(() => !runtime.Interacting);
-                WindowsDesktop.GetWindowRect(first.Handle, out var ended);
+                first.TryGetVisibleBounds(out var ended);
                 first.DragHeaderTo(new Point(200, 200));
-                WindowsDesktop.GetWindowRect(first.Handle, out var ignored);
-                Check(ended.Left == ignored.Left && ended.Top == ignored.Top, "丢失鼠标捕获结束拖动并忽略后续轨迹");
+                first.TryGetVisibleBounds(out var ignored);
+                Check(ended.Left == ignored.Left && ended.Top == ignored.Top && first.Record == beforeDrag, "丢失鼠标捕获取消拖动，完整回退并忽略后续轨迹");
+                CheckWindows();
 
                 var linkItem = list.Items.Cast<ListBoxItem>().Single(item => (string)item.Tag == link);
                 Runtime.Open((string)linkItem.Tag);
@@ -158,14 +159,14 @@ internal static class ContentLayoutChecks
                     var windows = runtime.Headers.Values.Where(h => WindowsDesktop.IsWindowVisible(h.Handle)).ToArray();
                     foreach (var window in windows)
                     {
-                        WindowsDesktop.GetWindowRect(window.Handle, out var bounds);
+                        window.TryGetVisibleBounds(out var bounds);
                         Check(displays.Any(d => bounds.Left >= d.X && bounds.Top >= d.Y && bounds.Right <= d.X + d.Width && bounds.Bottom <= d.Y + d.Height), "真实窗口在工作区域内");
                     }
                     for (var i = 0; i < windows.Length; i++)
                     for (var j = i + 1; j < windows.Length; j++)
                     {
-                        WindowsDesktop.GetWindowRect(windows[i].Handle, out var a);
-                        WindowsDesktop.GetWindowRect(windows[j].Handle, out var b);
+                        windows[i].TryGetVisibleBounds(out var a);
+                        windows[j].TryGetVisibleBounds(out var b);
                         Check(a.Right <= b.Left || b.Right <= a.Left || a.Bottom <= b.Top || b.Bottom <= a.Top, "实际展开窗口不重叠");
                     }
                 }
@@ -190,8 +191,14 @@ internal static class ContentLayoutChecks
         }
         void Render(FolderHeader window, string name)
         {
-            var image = new RenderTargetBitmap((int)window.Width, (int)window.Height, 96, 96, PixelFormats.Pbgra32);
-            image.Render(window.Surface);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(window.Surface.ActualWidth), (int)Math.Ceiling(window.Surface.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            var bounds = new Rect(window.Surface.RenderSize); var source = bounds;
+            var offset = VisualTreeHelper.GetOffset(window.Surface); source.Offset(offset.X, offset.Y);
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen())
+                drawing.DrawRectangle(new VisualBrush(window.Surface) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = source,
+                    ViewportUnits = BrushMappingMode.Absolute, Viewport = bounds, Stretch = Stretch.Fill }, null, bounds);
+            image.Render(visual);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(image));
             using var output = File.Create(Path.Combine(evidence, name));
@@ -202,9 +209,8 @@ internal static class ContentLayoutChecks
     private static Image Image(ListBoxItem item) => (Image)((Grid)item.Content).Children[0];
     private static void Arrange(FolderHeader window)
     {
-        window.Surface.Measure(new Size(window.Width, window.Height));
-        window.Surface.Arrange(new Rect(0, 0, window.Width, window.Height));
-        window.Surface.UpdateLayout();
+        // 正式 Canvas 负责稳定视口内的 Surface 尺寸和位置；检查不能用 HWND 尺寸覆盖布局。
+        window.UpdateLayout();
     }
     private static async Task WaitUntil(Func<bool> condition)
     {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -30,6 +30,7 @@ internal sealed partial class FolderContents
         };
         Items.KeyUp += (_, e) =>
         {
+            if (Renaming) return;
             if (FolderHeader.FindParent<ListBoxItem>(Keyboard.FocusedElement as DependencyObject) is { IsSelected: true } focused)
             {
                 if (ContentListBox.IsSelectionKey(e.Key))
@@ -44,7 +45,8 @@ internal sealed partial class FolderContents
     {
         var changed = item.IsSelected && !string.Equals(currentNamePath, (string)item.Tag, StringComparison.OrdinalIgnoreCase);
         if (item.IsSelected) RememberName((string)item.Tag);
-        else currentNamePath = null;
+        else currentNamePath = nameHistory.LastOrDefault(path => Items.Items.Cast<ListBoxItem>()
+            .Any(selected => selected.IsSelected && string.Equals((string)selected.Tag, path, StringComparison.OrdinalIgnoreCase)));
         QueueNames(changed);
     }
 
@@ -91,33 +93,50 @@ internal sealed partial class FolderContents
         {
             var cell = (Grid)item.Content;
             var label = (TextBlock)cell.Children[1];
-            var active = GridView && item == current;
-            if (cell.Children.Count == 2 && GridView)
+            var active = NamesExpanded && item == current;
+            if (cell.Children.Count == 2)
             {
                 var canvas = new Canvas();
-                Grid.SetRow(canvas, 1);
+                Grid.SetRow(canvas, Grid.GetRow(label));
+                Grid.SetColumn(canvas, Grid.GetColumn(label));
                 cell.Children.Add(canvas);
             }
             double overflow = 0;
             if (cell.Children.Count > 2)
             {
                 var canvas = (Canvas)cell.Children[2];
-                canvas.Children.Clear();
+                if (renameEditor?.Parent != canvas || renamePath != (string)item.Tag) canvas.Children.Clear();
                 label.Visibility = Visibility.Visible;
-                if (active)
+                if (renamePath == (string)item.Tag && renameEditor != null)
+                {
+                    if (renameEditor.Parent != canvas)
+                    {
+                        if (renameEditor.Parent is Panel parent) parent.Children.Remove(renameEditor);
+                        canvas.Children.Add(renameEditor);
+                    }
+                    renameEditor.Width = Math.Max(1, label.ActualWidth);
+                    Canvas.SetTop(renameEditor, label.TranslatePoint(new Point(), canvas).Y);
+                    Canvas.SetLeft(renameEditor, label.Margin.Left);
+                    label.Visibility = Visibility.Hidden;
+                    renameEditor.Measure(new Size(renameEditor.Width, double.PositiveInfinity));
+                    overflow = Math.Max(0, label.TranslatePoint(new Point(), item).Y + renameEditor.DesiredSize.Height + 3 - item.ActualHeight);
+                    active = true;
+                }
+                else if (active)
                 {
                     var full = new TextBlock
                     {
-                        Text = label.Text, Foreground = label.Foreground, FontFamily = label.FontFamily, FontSize = label.FontSize,
-                        FontWeight = label.FontWeight, FontStyle = label.FontStyle, TextAlignment = TextAlignment.Center,
+                        Text = label.Text, Foreground = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.White, FontFamily = label.FontFamily, FontSize = label.FontSize,
+                        FontWeight = label.FontWeight, FontStyle = label.FontStyle, TextAlignment = label.TextAlignment,
                         TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None,
                         LineHeight = label.LineHeight, LineStackingStrategy = label.LineStackingStrategy,
-                        Width = Math.Max(1, cell.ActualWidth - 6), Background = new SolidColorBrush(Color.FromRgb(42, 76, 105))
+                        Width = Math.Max(1, label.ActualWidth), Background = FolderVisualStyle.NameBackground
                     };
                     full.Measure(new Size(full.Width, double.PositiveInfinity));
                     // 也覆盖未填满三行但因长单词而发生行内省略的名称。
                     full.Height = full.DesiredSize.Height;
-                    Canvas.SetLeft(full, 3);
+                    Canvas.SetLeft(full, label.Margin.Left);
+                    Canvas.SetTop(full, label.TranslatePoint(new Point(), canvas).Y);
                     canvas.Children.Add(full);
                     label.Visibility = Visibility.Hidden;
                     overflow = Math.Max(0, label.TranslatePoint(new Point(), item).Y + full.Height + 3 - item.ActualHeight);

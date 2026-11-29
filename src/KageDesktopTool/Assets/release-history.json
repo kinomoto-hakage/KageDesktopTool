@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "candidate": {
+    "version": "1.2.0",
+    "publishedOn": "2026-11-29",
+    "releaseUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.2.0",
+    "added": [
+      "新增桌面便签，可保存文字、图片和动画，支持固定、侧边收纳、回收站及随工作区迁移。",
+      "Folder 新增平铺视图，支持从桌面空白双击或托盘统一显隐。"
+    ],
+    "improved": [
+      "Folder 支持零间距贴边、八向缩放和符合条件的完整行吸附。样式窗口提供命名色板和可应用、可取消的实时预览。",
+      "Folder、便签和工具窗口共用一个 Windows 任务入口，可切换到最近活动的面板。",
+      "设置的关于页提供离线升级日志、构建身份及仓库入口。"
+    ],
+    "fixed": [
+      "重建 Folder 背景和透明输入路径，修复展开、折叠和连续缩放时的闪烁与错位。",
+      "工作区进入恢复锁定时，改名草稿仍保留在原便签。改进设置窗口的 Windows 任务切换预览。"
+    ],
+    "knownIssues": [
+      "本轮硬件覆盖为 Windows 11 x64、单屏 150%。真实 100%／125%／200% 缩放、多屏、混合 DPI、主屏切换、负坐标及物理显示器断开和重接尚未实测。",
+      "其他 Windows 版本、显卡和 HDR 配置及第三方动态壁纸的其他宿主方式尚未实测。",
+      "旧版程序可能忽略便签字段或回写旧状态。切换到旧版前请另存当前工作区与全部内容。"
+    ]
+  },
+  "releases": [
+    {
+      "version": "1.1.3",
+      "publishedOn": "2026-10-17",
+      "releaseUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.1.3",
+      "detailsUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/blob/9426ed204e8844098c71658e779caa07ba49a280/docs/verification/release-1.1.3.md",
+      "added": [
+        "每个 Folder 可独立启用实时毛玻璃，文字与图标保持清晰。",
+        "模糊强度可在 0–100% 调整，默认 50%；支持键盘微调、恢复默认、预览、应用、取消及重启恢复。"
+      ],
+      "improved": [
+        "系统透明效果、高对比度、省电或桌面环境限制效果时，显示原因并保留设置，条件恢复后自动恢复。",
+        "保留四向头部、原生菜单、多选、文件拖放及旧状态兼容，完善桌面输入与恢复检查。"
+      ],
+      "knownIssues": [
+        "本版两项桌面交互检查未通过，完整桌面分组未全量完成；具体失败和证据见详细记录。",
+        "实际验证环境为 Windows 11 x64、单屏 150%；其他 Windows、真实多屏、混合 DPI、HDR 以及第三方动态壁纸的全部宿主方式尚未实测。"
+      ]
+    },
+    {
+      "version": "1.1.1",
+      "publishedOn": "2026-10-11",
+      "releaseUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.1.1",
+      "added": [
+        "四档网格尺寸和三行名称省略，选中长名称可展开全文并滚动阅读。",
+        "四向头部与横排／竖排名称；样式窗口按方位显示头部宽度或高度。"
+      ],
+      "improved": [
+        "统一 Folder、桌面及应用切换时的选择清除，保留多选、滚动及文件拖动。",
+        "尺寸、展开、方向切换及样式受阻时保持有效布局，仅移动松手时寻找附近空位。",
+        "隐藏 .url 与 .lnk 的显示后缀，改名保留实际扩展名、目标和图标。"
+      ],
+      "fixed": ["修复未应用样式期间的周期闪烁，以及下侧／右侧分隔线拖动方向。"],
+      "knownIssues": ["实际硬件覆盖单屏 150%；真实多屏与混合 DPI 尚未验证。"]
+    },
+    {
+      "version": "1.1.0",
+      "publishedOn": "2026-10-08",
+      "summary": "首个已核实版本的功能概览；以下功能不表示均首次出现于该版本。",
+      "releaseUrl": "https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.1.0",
+      "added": [
+        "多个桌面 Folder 可独立展开／折叠，自由拖动并在松手后寻找附近空位。",
+        "桌面、资源管理器和不同 Folder 间批量移动真实文件，同名时可保留两份、跳过或取消。",
+        "网格／列表、四档图标、自动／手动排序，以及 Ctrl／Shift 多选和框选。",
+        "Windows 原生传统文件菜单、独立颜色和透明度、四套托盘图标。",
+        "保存布局与偏好，提供操作通知、自启、存储根目录迁移和中断恢复。"
+      ],
+      "knownIssues": ["已验证 Windows 11 x64、单屏 150%；真实多屏与混合 DPI 尚待验证。跨目录拖放实际移动文件，升级前应退出旧版并备份重要内容。"]
+    }
+  ]
+}

@@ -17,6 +17,12 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - name: 检查清单、正式代码诊断、业务行为与 Windows 构建
         shell: pwsh
+        env:
+          # 使用已验收的 Windows 引用包，避免 .NET SDK 滚动更新改变 CsWinRT 构建诊断。
+          WindowsSdkPackageVersion: '10.0.19041.57'
         run: ./tools/windows/verify-ci.ps1

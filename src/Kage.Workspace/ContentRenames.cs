@@ -15,7 +15,10 @@ public sealed partial class DesktopWorkspace
         var destination = Path.Combine(ContentPath(folder), name);
         if (!string.Equals(source.ActualPath, destination, StringComparison.OrdinalIgnoreCase) && WindowsPaths.Exists(destination))
             return new(Outcome.Conflict, "目标已存在，未覆盖。", destination);
-        var intent = state with { PendingContentRename = new(id, source.Name, name, source.Identity) };
+        // 改名确认保留当前项目位置；显式重新排序才重新计算，不占用最近的手动顺序。
+        var order = folder.SortKey == ContentSortKey.Custom ? null : ContentOrdering.Sort(ContentFiles.Read(ContentPath(folder)), folder)
+            .Select(entry => new ContentOrderItem(entry.Name, entry.Identity)).ToArray();
+        var intent = state with { PendingContentRename = new(id, source.Name, name, source.Identity, order) };
         store.Save(intent);
         state = intent;
         Exception? failure = null;
@@ -48,8 +51,11 @@ public sealed partial class DesktopWorkspace
         if (source == null && destination == null || source != null && destination != null)
             throw new IOException("原位置与目标无法唯一确认本次项目身份；未认领其他文件。");
         var changed = folder;
+        if (destination != null && pending.OrderBeforeRename != null)
+            changed = changed with { RenameOrder = pending.OrderBeforeRename.Select(item => item.Name == pending.SourceName && item.Identity == pending.Identity
+                ? item with { Name = pending.DestinationName } : item).ToArray() };
         if (destination != null && folder.CustomOrder != null)
-            changed = folder with { CustomOrder = folder.CustomOrder.Select(item => string.Equals(item.Name, pending.SourceName, StringComparison.OrdinalIgnoreCase)
+            changed = changed with { CustomOrder = folder.CustomOrder.Select(item => string.Equals(item.Name, pending.SourceName, StringComparison.OrdinalIgnoreCase)
                 && (item.Identity == null || item.Identity == pending.Identity)
                 ? item with { Name = pending.DestinationName, Identity = pending.Identity } : item).ToArray() };
         var complete = state with { PendingContentRename = null,

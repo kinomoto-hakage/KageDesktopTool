@@ -1,0 +1,6 @@
+# 诊断资产按原始字节归档，避免换行转换破坏来源摘要。
+* -text whitespace=cr-at-eol
+
+# diff 的空白上下文和快照末尾空行属于原始证据，按原样保留。
+early-probe.diff whitespace=cr-at-eol,-blank-at-eol
+ProbeBackdrop.cs.txt whitespace=cr-at-eol,-blank-at-eof

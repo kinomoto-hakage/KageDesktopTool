@@ -108,7 +108,7 @@ public sealed partial class DesktopWorkspace
                     var name = Path.GetFileName(source);
                     var candidate = number == 1 ? proposed : Path.Combine(destination,
                         info ? $"{name} ({number})" : $"{Path.GetFileNameWithoutExtension(name)} ({number}){Path.GetExtension(name)}");
-                    if (WindowsPaths.Exists(candidate))
+                    if (TouchesNotesArea(source, candidate) || WindowsPaths.Exists(candidate))
                     {
                         if (choice == ConflictChoice.KeepBoth) continue;
                         throw new IOException("目标在移动前出现同名项目，未覆盖；请重试并选择冲突处理。");
@@ -142,6 +142,8 @@ public sealed partial class DesktopWorkspace
 
     private bool ValidateMove(string source, string destination)
     {
+        if (TouchesNotesArea(source, destination))
+            throw new IOException("便签数据区域独立管理，不能通过内容移动操作变更。");
         var attributes = File.GetAttributes(source);
         var directory = (attributes & FileAttributes.Directory) != 0;
         // 拒绝重解析路径，防止目录联接绕过自身／子目录检查；.lnk 是普通文件。

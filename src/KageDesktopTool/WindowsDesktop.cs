@@ -15,6 +15,25 @@ internal static class WindowsDesktop
 {
     internal static readonly int TaskbarCreated = (int)RegisterWindowMessage("TaskbarCreated");
 
+    internal static uint ExplorerProcessId()
+    {
+        GetWindowThreadProcessId(GetShellWindow(), out var process);
+        return process;
+    }
+
+    internal static void FocusDesktop() => SetForegroundWindow(FindWindow("Progman", null));
+
+    internal static bool FocusFolder(IntPtr window)
+    {
+        // Explorer 子窗口的顶层前景和键盘焦点是两个 HWND。
+        var root = GetAncestor(window, 2); // GA_ROOT
+        if (root == IntPtr.Zero) return false;
+        SetForegroundWindow(root);
+        SetFocus(window);
+        var focused = GetFocus();
+        return focused == window || IsChild(window, focused);
+    }
+
     // 通知区域位于主任务栏；不能使用可能处于其他 DPI 的设置窗口计算图标尺寸。
     internal static System.Drawing.Size TrayIconSize()
     {
@@ -27,7 +46,27 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
-    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host) && GetParent(window) == host;
+    internal static bool Attached(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
+        && ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) != 0
+            ? GetAncestor(window, 1) == host
+            : GetAncestor(window, 1) == GetDesktopWindow() && GetWindow(window, 4) == host);
+
+    // 非标准的外部 SetParent 可能留下 owner；安全释放同时核对两种依赖。
+    internal static bool DependsOn(IntPtr window, IntPtr host) => IsWindow(window) && IsWindow(host)
+        && (GetAncestor(window, 1) == host || GetWindow(window, 4) == host);
+
+    internal static bool HasVisibleStyle(IntPtr window) => IsWindow(window)
+        && (GetWindowLongPtr(window, -16).ToInt64() & 0x10000000L) != 0;
+
+    internal static NativeFolderViewport RenderingViewport() => new(GetSystemMetrics(76), GetSystemMetrics(77),
+        Math.Max(1, GetSystemMetrics(78)), Math.Max(1, GetSystemMetrics(79)));
+
+    internal static void Detach(IntPtr window)
+    {
+        SetParent(window, IntPtr.Zero);
+        if ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) == 0)
+            SetWindowLongPtr(window, -8, IntPtr.Zero);
+    }
 
     internal static IntPtr Attach(IntPtr window)
     {
@@ -36,6 +75,7 @@ internal static class WindowsDesktop
         if (Attached(window, host)) return host;
         // SetParent 不转换 WS_POPUP／WS_CHILD，须在挂接前显式调整。
         var style = GetWindowLongPtr(window, -16).ToInt64();
+        if ((style & 0x40000000L) == 0) Detach(window);
         SetWindowLongPtr(window, -16, new IntPtr((style & ~0x80000000L) | 0x40000000L));
         SetParent(window, host);
         return Attached(window, host) ? host : IntPtr.Zero;
@@ -44,9 +84,28 @@ internal static class WindowsDesktop
     internal static bool Position(IntPtr window, IntPtr host, int x, int y, int width, int height)
     {
         if (!Attached(window, host)) return false;
+        // owned 顶层前景使用屏幕坐标；普通 Explorer 子窗口使用父客户区坐标。
+        if ((GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) == 0)
+            return SetWindowPos(window, new IntPtr(1), x, y, width, height, 0x10 | 0x40);
         var point = new POINT { X = x, Y = y };
         return ScreenToClient(host, ref point)
             && SetWindowPos(window, IntPtr.Zero, point.X, point.Y, width, height, 0x10 | 0x40);
+    }
+
+    // 便签仍使用独立顶层 HWND，便于原生输入法及弹窗在 Explorer 重启后保留现场。
+    internal static bool PositionNotes(IntPtr window, DisplayBounds bounds, bool desktopLayer)
+    {
+        const uint noActivate = 0x0010;
+        const uint noOwnerZOrder = 0x0200;
+        const uint noZOrder = 0x0004;
+        if (!desktopLayer)
+            return SetWindowPos(window, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | noOwnerZOrder | noZOrder);
+        var root = GetParent(Host());
+        if (!IsDesktopRoot(root)) return false;
+        var previous = GetWindow(root, 3); // GW_HWNDPREV
+        // 贴在承载桌面图标的窗口上方。未激活时保持在普通应用下方。
+        return SetWindowPos(window, previous, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            noActivate | noOwnerZOrder | (previous == window ? noZOrder : 0));
     }
 
     // 文件拖放只向调用方返回实际目标，不泄露 Explorer 窗口类名或层次。
@@ -117,7 +176,9 @@ internal static class WindowsDesktop
             var area = info.Work;
             var scale = GetDpiForMonitor(monitor, 0, out var x, out _) == 0 && x > 0 ? x / 96.0 : 1;
             if (area.Right > area.Left && area.Bottom > area.Top)
-                areas.Add(new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, scale));
+                areas.Add(new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, scale)
+                { DeviceName = info.DeviceName, MonitorBounds = new(info.Monitor.Left, info.Monitor.Top,
+                    info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top) });
             return true;
         }, IntPtr.Zero);
         return areas.ToArray();
@@ -136,9 +197,74 @@ internal static class WindowsDesktop
         return found;
     }
 
+    // 空白识别只接收真正桌面的图标列表。文件夹窗口、壁纸窗口和未知层次均排除。
+    internal static bool IsDesktopIconList(IntPtr window)
+    {
+        if (!IsClass(window, "SysListView32")) return false;
+        var view = GetParent(window);
+        if (!IsClass(view, "SHELLDLL_DefView")) return false;
+        return IsDesktopRoot(GetParent(view));
+    }
+
+    internal static bool IsDesktopRoot(IntPtr root)
+    {
+        if (!IsClass(root, "Progman") && !IsClass(root, "WorkerW")) return false;
+        GetWindowThreadProcessId(GetShellWindow(), out var shell);
+        GetWindowThreadProcessId(root, out var process);
+        return shell != 0 && shell == process;
+    }
+
+    internal static bool IsTaskSwitchSurface(IntPtr hwnd, bool includeTaskbar = true)
+    {
+        var root = GetAncestor(hwnd, 2);
+        if (!IsClass(root, "XamlExplorerHostIslandWindow") && !IsClass(root, "MultitaskingViewFrame")
+            && !IsClass(root, "TaskSwitcherWnd")
+            && !(includeTaskbar && (IsClass(root, "Shell_TrayWnd") || IsClass(root, "Shell_SecondaryTrayWnd"))))
+            return false;
+        GetWindowThreadProcessId(root, out var owner);
+        GetWindowThreadProcessId(GetShellWindow(), out var shell);
+        return shell != 0 && owner == shell;
+    }
+
+    private static bool IsClass(IntPtr window, string expected)
+    {
+        var name = new StringBuilder(32);
+        return GetClassName(window, name, name.Capacity) == expected.Length && name.ToString() == expected;
+    }
+
+    internal static bool AreDesktopPointsBlank(IntPtr list, IReadOnlyList<POINT> points)
+    {
+        if (!IsDesktopIconList(list)) return false;
+        // 使用已核对的原生列表做 MSAA 命中，避免全局无障碍点查误取整屏透明窗口。
+        // OBJID_CLIENT 返回列表自身。CHILDID_SELF 表示落在列表表面，图标返回子项。
+        var accessibleId = typeof(Accessibility.IAccessible).GUID;
+        if (AccessibleObjectFromWindow(list, 0xFFFFFFFC, in accessibleId, out var accessible) != 0 || accessible == null) return false;
+        try
+        {
+            return accessible.get_accRole(0) is (int)System.Windows.Forms.AccessibleRole.List
+                && points.All(point => WindowFromPoint(point) == list && accessible.accHitTest(point.X, point.Y) is 0);
+        }
+        finally { Marshal.ReleaseComObject(accessible); }
+    }
+
+    internal static IntPtr MonitorAt(POINT point) => MonitorFromPoint(point, 0);
+    internal static (int DoubleX, int DoubleY, int DragX, int DragY) ClickMetrics(IntPtr monitor)
+    {
+        var dpi = GetDpiForMonitor(monitor, 0, out var x, out _) == 0 && x > 0 ? x : GetDpiForSystem();
+        return (GetSystemMetricsForDpi(36, dpi), GetSystemMetricsForDpi(37, dpi),
+            GetSystemMetricsForDpi(68, dpi), GetSystemMetricsForDpi(69, dpi));
+    }
+
     [StructLayout(LayoutKind.Sequential)] internal struct POINT { internal int X, Y; }
     [StructLayout(LayoutKind.Sequential)] internal struct RECT { internal int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { internal int Size; internal RECT Monitor, Work; internal uint Flags; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFO
+    {
+        internal int Size;
+        internal RECT Monitor, Work;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] internal string? DeviceName;
+    }
     private delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT bounds, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc callback, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
@@ -150,6 +276,10 @@ internal static class WindowsDesktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
     [DllImport("user32.dll")] internal static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr child);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rectangle);
@@ -166,4 +296,15 @@ internal static class WindowsDesktop
     [DllImport("user32.dll")] internal static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+    [DllImport("user32.dll")] internal static extern uint GetDoubleClickTime();
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, in Guid interfaceId,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible? accessible);
 }

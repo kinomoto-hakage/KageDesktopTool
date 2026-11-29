@@ -43,8 +43,9 @@ internal static class FrostedInputChecks
                 await workspace.CreateFolderAsync("毛玻璃正式预览");
                 var id = workspace.Snapshot.Folders.Single().Folder.Id;
                 var move = workspace.BeginLayout(id)!;
-                move.BeginDrag(0, 0);
-                move.DragTo(1200 - move.Folders.Single().Folder.X, 250 - move.Folders.Single().Folder.Y);
+                var origin = move.Folders.Single().Folder;
+                move.BeginDrag(origin.X, origin.Y);
+                move.DragTo(1200, 250);
                 move.EndDrag();
                 await workspace.CommitLayoutAsync(move);
                 await workspace.ToggleFolderAsync(id);
@@ -72,10 +73,12 @@ internal static class FrostedInputChecks
                 var header = runtime.Headers[id];
                 var original = workspace.Snapshot.Folders.Single().Folder;
                 var dialog = runtime.CreateAppearance(id)!;
+                dialog.Width = 430;
                 dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = 25; dialog.Top = 25;
                 dialog.Show(); dialog.Activate();
                 await Task.Delay(300);
+                await Click(dialog.MaterialTab);
                 await Click(dialog.Frosted);
                 if (unavailable)
                 {
@@ -94,8 +97,10 @@ internal static class FrostedInputChecks
                         && header.Record.Opacity == original.Opacity && File.ReadAllText(file) == "实际内容保持不变",
                         "不可用状态重启保留开启意图和完整旧样式、内容");
                     dialog = runtime.CreateAppearance(id)!;
+                    dialog.Width = 430;
                     dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = 25; dialog.Top = 25;
                     dialog.Show();
+                    await Click(dialog.MaterialTab);
                     await header.Contents.IconsLoaded.WaitAsync(TimeSpan.FromSeconds(15));
                     await Task.Delay(350);
                     Screenshot("01-不可用保留意图.png");
@@ -133,10 +138,12 @@ internal static class FrostedInputChecks
                 Require(!header.FrostedVisible && workspace.Snapshot.Folders.Single().Folder == original,
                     "真实 Esc 撤销完整样式并释放效果");
                 dialog = runtime.CreateAppearance(id)!;
+                dialog.Width = 430;
                 dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Left = 25; dialog.Top = 25;
                 dialog.Show(); dialog.Activate();
                 await Task.Delay(200);
+                await Click(dialog.MaterialTab);
                 await Click(dialog.Frosted);
                 store.FailNext = true;
                 await Click(dialog.ApplyButton);
@@ -161,9 +168,12 @@ internal static class FrostedInputChecks
                     Content = new TextBlock { Text = "保持前台焦点", FontSize = 20 } };
                 focus.Show(); focus.Activate();
                 await Task.Delay(250);
+                await ClickAt(focus.PointToScreen(new Point(40, 40)));
                 var active = GetForegroundWindow();
+                Require(active == new WindowInteropHelper(focus).Handle, "焦点对照窗口已由真实点击取得前台");
                 var point = header.HeaderInput.PointToScreen(new Point(35, header.HeaderInput.ActualHeight / 2));
                 await ClickAt(point);
+                File.AppendAllText(log, $"点击前前台={active}；点击后前台={GetForegroundWindow()}；Folder={header.Handle}\n");
                 Require(GetForegroundWindow() == active && header.FrostedVisible, "真实前景点击仍保持另一应用焦点且毛玻璃持续显示");
                 Screenshot("01-失焦持续效果.png");
                 focus.Close();

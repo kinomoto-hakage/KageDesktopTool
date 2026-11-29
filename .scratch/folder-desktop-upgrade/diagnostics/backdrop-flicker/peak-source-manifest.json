@@ -1,0 +1,430 @@
+[
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\AppearanceChecks.cs",
+    "sha256": "A268D83F333A90FBABFECE883D66BBEDD825E7F2FE2339D8C1BCA3961F3CCA61"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentGridPanel.cs",
+    "sha256": "161EBF727B9C55B16956F26D3C269BCC5EFE868B8619887181A86F079562FE5C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentInputChecks.cs",
+    "sha256": "6AADACBAAA9333EEA5E2B86989227022B957BD12473613DEA76274173FFD47C0"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentLayoutChecks.cs",
+    "sha256": "E989EDCAE8BC78CBC76EFC42FADE1FE01C1CC24D6F0D41080257B736C9B33371"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentListBox.cs",
+    "sha256": "67E23D91729D82DDA9594A72FBCB17AED808DAC2D9C7560258A1A8E99B0F304C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentPointerInput.cs",
+    "sha256": "FD87BDF4E94B36075D90FAC0354A12859C15BDBB888415863758973230E68B0C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentRenameDialog.cs",
+    "sha256": "F4952BD169C475C87FB3E9D540E337DBB0E62C8D514EA13D54A3687DD6B6EA12"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ContentScrollStyle.cs",
+    "sha256": "8CA00CAF2044278C318CA7C56D8CDF369CD70F3C0B519D61D544E9D92EABBE2A"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopBackdropSource.cs",
+    "sha256": "1F692ACEA297EA341C82DC4EC88834024ADD4619C274809EB99287F37BE09C39"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopCheckGestures.cs",
+    "sha256": "F93BB7F3D57C3410C0198FE913ADA3A21B7E2366C0AAF15F2CA8C46DDCA674AA"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopCheckSession.cs",
+    "sha256": "6A0F2803257D45BF9E3E0845AD763B4C24E9286894D40565BF66427D39FF410A"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopCombinedGestureProtocolChecks.cs",
+    "sha256": "5AFC6C195172FFA917E6766377356FC8B32C8AC4A693DB47A19DDBFF0C274ECD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopGestureProtocolChecks.cs",
+    "sha256": "5F257325CC4E23DC9F3B8F83A654BE8A1E8C5574E3D2653D15234E925B50DA77"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopGestureRecoveryWindowsChecks.cs",
+    "sha256": "DAF427EA85EC60843487D00F1D86253AFBBAB18FFD0E479098CE463D285FD4DB"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopGestureWindowsChecks.cs",
+    "sha256": "D19A92CA50959C0319F259B601974E8DC496FD994E9BD5A22DDF963F8377D9DB"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopHeldGestureProtocolChecks.cs",
+    "sha256": "A800C20D2F0F4037773793DF3FC36690128252F7424B90B78133D7D6342CB551"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopHeldGestureWindowsChecks.cs",
+    "sha256": "FB71709E97AC7AC277FC4DA57829531B5658E217CBE673F4712E5228FD5AB6F1"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopIconPlacement.cs",
+    "sha256": "98749CAD50E64D6DF3FEF922672483239C04F60F0A5BEFBBD97A78650B9A1A99"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopKeyboardProtocolChecks.cs",
+    "sha256": "4E7BF053DA5DDF7F12B9BB053F2731630D7F8F7916B9D6A26BEA22FB21BED515"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopKeyboardWindowsChecks.cs",
+    "sha256": "240024041F69F93529B5786CD73B25755224D39C93ECAA62A871328253256E70"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopRecoveryChecks.cs",
+    "sha256": "6E4C704141F427CBD9AFA725E82D2DA98DB583709AD2C232F992BFECA9768207"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DesktopRecoveryJournal.cs",
+    "sha256": "16149B6558BD4307BAA65BB2D37C6BFF007A1B3F34340F0A91288B264A76C3CD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\DisplayDpiChecks.cs",
+    "sha256": "1F5D256F793FCA5C305E4AA72942EDCD46278D34BF7E912D68B2104787841FA8"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\EffectiveDisplayTransitionChecks.cs",
+    "sha256": "E2A1140883154EDDAD377FF00F0C2F1A1EAA940BAAD700CA5BE5969C27DB6756"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FileDrag.cs",
+    "sha256": "91AF99932F3A56D8D90D9E1BA2B16BB9AEC2ECE419D59FACA26187C5FB450CC2"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FileMoveChecks.cs",
+    "sha256": "71B086E45B7291CCB7DF08865BB4E97934EF1E3F6D8100CB04A79074F42DF88F"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FolderActionChecks.cs",
+    "sha256": "0924D9B530826311F388CAE4D2AA94DD76EB5DCF3FE4F826C6C3C542571AB2AF"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FolderActionDialog.cs",
+    "sha256": "894F2B6B0492E8F5A66709033CEF6D0BF48557F0D786274A87A245E7255ADC3D"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FolderContents.cs",
+    "sha256": "A5BA06F258B3BB80EE332F1C7C4FA1446A58FE51FCCC629D1CB5A123C16F1893"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FolderDisplay.cs",
+    "sha256": "BE2C18D76E8003FBBE42CA3BBFE5309A81450FD99ED1584C02DD672BFDF35964"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FolderHeader.cs",
+    "sha256": "A8B5C195CCF1F840DB09920C9A4067966740E3EBFF6F1B05BCBBDD9CCA277E78"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FourWayInputChecks.cs",
+    "sha256": "589C38DB1C820FAECCCBDB05F23639017050CB94E3FB2E82FDF86E8E4D8D43ED"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedBackdrop.cs",
+    "sha256": "222B3F4BAF800C1A5F984DD4968CEF4BDD89B2F1CF1F2AF92A09F2D18F7FA328"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedCaptureChecks.cs",
+    "sha256": "DB3FED4EB867DCA4E111A4A3DCBF3A98EE022BC0AEE101BEFCC89F06796C75D9"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedCombinedChecks.cs",
+    "sha256": "E75D21554804329D9DD8EFC50CCE75D3437749BD249978C2F76FC22CDD4010CA"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedEnvironment.cs",
+    "sha256": "DF14806C028BC8E500E7AED3B43A0BAEFC16F33B5F5F7E6F96628CD393C0A237"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedInputChecks.cs",
+    "sha256": "C63CD314702312168CFA4FE09165579D35658B0E71C0CFC18AE2A07D5DE2A268"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedLifecycleChecks.cs",
+    "sha256": "F19D4031B6AABA8A74B4FC9365F600E3A97C46CA374D16AF24684017B22C35D0"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedStrengthChecks.cs",
+    "sha256": "50B20ABC3C7D76CE279B84D37F26E7DC77DDF9756CCA57609D60F1C7528B1467"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedStrengthControlsChecks.cs",
+    "sha256": "B601BB2245143E41D54DDB51321DD33BEBF29D3D6926D456BEF41E7F0FD7A70A"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\FrostedSystemChecks.cs",
+    "sha256": "EE9BD5408A94F5004A9E4B3C210AD1C9607747DAC979C219F3BD6677BE0059D8"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\GridNameChecks.cs",
+    "sha256": "C103DA6B1AB706EE1E85AEBB8733541A010D35E9D7ABCAFC66BF044CB2618B2C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\GridNames.cs",
+    "sha256": "CDEBFC52321B93ADAE1AA62C893124D5B0AA606B542A6EC185D421570A32E799"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\HeaderName.cs",
+    "sha256": "55D9DF1C049FD6C8BE895987173240211993269D875BF07A5BC7F3AF8BFDA29C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\IconChoices.cs",
+    "sha256": "264F6DEFC8F783B9B0C64D165C8716446B557D86C436B4BA492D9E3D0E715B76"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\LayoutInputChecks.cs",
+    "sha256": "4ED2F730CB09BD30EFD49D7AD4137BFF7CA3D1A617265CD79E61533274C2193E"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ManualDesktopChecks.cs",
+    "sha256": "0D50DBFF9514B5778454168FCFE98E345234079209554204C94CB4AEC45DADFC"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\MigrationRecoveryChecks.cs",
+    "sha256": "705C139FBCCAB5B0D6E6D6474239533545617CD212BC627A24A66CC6706FE911"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\MoveDialog.cs",
+    "sha256": "29A8A9ABF443F95D2B7F2EBE8A354BCCFBFD7987B5F79307F3ACC1E51EB59470"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\MoveProgressChecks.cs",
+    "sha256": "24649CDE98562F93419953A3BB6680CC0777C2CDAA69F3F6DC0509133F16921F"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeFolderFailureChecks.cs",
+    "sha256": "E94355CE39F59BB13E081DEB5C55A9C67EF0C865715A8B28472DFDE763A195A6"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeFolderFailures.cs",
+    "sha256": "5C49B5E0026F078FDA8097736BF3C85FA443DB4C7BD757304F21D7C7B884CEFF"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeFolderHost.cs",
+    "sha256": "4A3DE9079E9E8931B67BB1EBB8B7267C8D40EA19E86779C30A8FDE534CA291B1"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeFolderHostChecks.cs",
+    "sha256": "4AA7ABC45BA79F860FC873D2D3DA1D963495B8E3EDF9C494D06F295D8FD8E315"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeFolderRetentionChecks.cs",
+    "sha256": "37B8285653F38AE7E0353F0B95D27656D8E27D6D2C3097BD8097B2087C3C38BD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\NativeViewMetrics.cs",
+    "sha256": "CD127F7DA4F2422A4552B51335DE342F67F71C67CF50A603B2AA8FACF07F2096"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\OperationFeedback.cs",
+    "sha256": "BC7891407D2C567AC74702C3D2EEF23B79941C95060EE1601A1870A1AF7E0908"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\PackageIcons.cs",
+    "sha256": "3963B0006B8C162B55E85950425C11B9D5839790EE1480AF1FDC45BE5379DAEF"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\Program.cs",
+    "sha256": "DCDF9F594B8DBF82B99CBE3FDB4FAB23CD4D9650984EAD819324E3B769EEBA5B"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\PublishChecks.cs",
+    "sha256": "B28DB7DA9E0F75E45EF361B7CE5D0261859169803768310F564426D5279189E4"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ReleaseWorkflowChecks.cs",
+    "sha256": "B400DE713FCF8CB0AFC275777A2DF8700F9460A4493EFBC9C06E19F40DC08A76"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\RootMigrationChecks.cs",
+    "sha256": "37A7F4E7DFD5EE265254F2C4CA17F080FBB556C8E25B2208C29372D649593AFD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\RootMigrationDialog.cs",
+    "sha256": "371E41B7657653B6DA5D369A3FD07D1E5C6920FAE93AA5DCBAA90D1740B53240"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\Runtime.cs",
+    "sha256": "DA5A44031FA81C168E5055E4D7016F65E11E34742FCD3A776A220A3A9D7722C4"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SelectionCoordinationChecks.cs",
+    "sha256": "A817686424EA2CF32F73D48FAADD793702366760FB11C019E9EBB09DAC20E8FD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SelectionCoordinator.cs",
+    "sha256": "90A4103863456AF2414CED3C339DE49BB5BC708A831E730EF8E48296F15D4BDA"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SelectionMoveChecks.cs",
+    "sha256": "6E7189C3296CEF7F486F88AB7612FF6C673D72962AEC0051B065391CE796C4EB"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SessionChecks.cs",
+    "sha256": "20315F6C431A28D5E4C3254DF919489A6BF8E4A46AA9DCE68813B87AB60FE20C"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SettingsNotificationChecks.cs",
+    "sha256": "766C313395481A69F3847F778657CB76B7695638205F87A65C462461BFC020AF"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SettingsWindow.cs",
+    "sha256": "6B02E294C19B910C57C42F6FED4ADC0D3D330EAF61FA1C979B8B3112EFAC706B"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ShellContextMenu.cs",
+    "sha256": "BD86E6AACD359941AAC42F0A1AB1654799A90BEBE734244E104986E1EDB4AB94"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ShellDiagnosticsChecks.cs",
+    "sha256": "50698DF304BB3B724C3E5D2D66AEE56CCD36A33B32BC2C269A257188F91EFF64"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ShellIconResources.cs",
+    "sha256": "C126638F607907EE73FCABB2FB06F469A8B000047F251191B85FC1CBB030FC24"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ShellIcons.cs",
+    "sha256": "69E5DCEFA8A221B0100555B96A38B575667258D9868A534DDDD49AA07D12D85F"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\ShellImageChecks.cs",
+    "sha256": "9F20050E0423BCBEFAF8BE6F46CD982E9A08C1C8F23F155796930B4A475B8424"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\SingleInstance.cs",
+    "sha256": "2259D93B8EF5AACE1ACB7092115D47561F25968A9A31609761C123AE32C28327"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\StyleDialog.cs",
+    "sha256": "5F6A00FEB5994310BBE0FABEF7B3958686A005EFFC6A50E93EDFC93DAF1C6A3E"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\StyleDialogChecks.cs",
+    "sha256": "FBACFA5704C905A96F0CC9E37CED27EA12BF6036474B590F213FE262884D3E5E"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\StyleLayoutFeedbackChecks.cs",
+    "sha256": "C6819BE50EC69311924AEF746D5F3A514F846D899ECAF552D0E186DDD660303E"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\TrayIconChecks.cs",
+    "sha256": "6069E22E8CA1625CC0E0C91B031E996EEEC5E9BC9ADCEBE2EC1B5D1C26452E04"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\TraySessionChecks.cs",
+    "sha256": "65AEB24A183DFA8C907D3D2E0810A07BD22D5C821A8B3BE69FD0F8CA9B74993D"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\WindowsDesktop.cs",
+    "sha256": "AAC7CFBF4C7AC474595A54563D27DFBCD1FA1B11FF7976802DA91C4EA03BFFDA"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\WindowsFrostedEnvironment.cs",
+    "sha256": "1FD348680373D9D1D6C3493279A05F77DAF7E1A98B5C549CCC1C1757461CCE4D"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\WindowsNotifications.cs",
+    "sha256": "E4B0F16DCFB814D5F0C886FFBA49BCF3BE8B6979151C7E80361413F1B35A913D"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\WindowsSelectionInput.cs",
+    "sha256": "4B00BF4C1B8CBBC7F0AD7EF3C6738574A83D4C1D932948C42B4B6B2B902CD609"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\KageDesktopTool\\WindowsStartup.cs",
+    "sha256": "BAD1780367570A889D5D9B17BF4FC60A690BAA3492FE78A9651B87A6AD23DB24"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\AppearanceInteraction.cs",
+    "sha256": "F0578B4612179FF04371EE341E9D0A589B197E8E986467A879546C5C48C5D1A2"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\ContentFiles.cs",
+    "sha256": "57B8C74F3DD2742A905F357B95195D3C98E37B4646DF6294ACED665E026229D4"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\ContentOrdering.cs",
+    "sha256": "C76D0970B459CC612E3A1D7255D12F9E46C52F09A00B48F283D4D62FBD11F187"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\ContentRenames.cs",
+    "sha256": "E3304A136E61D661FB5C909E837E6DEAA10704A0E1169DCFAFE4B7F40B1916E0"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\Contracts.cs",
+    "sha256": "1BFBA6C40893ADAA5598AF0752602EA550F7D94B19131EB5B31DC5C283F2BFAF"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\DesktopWorkspace.cs",
+    "sha256": "FD07418214115E4B9262911A4A3E7BC6ECA478772A1D2DD2AFAB5BFF4540E8D4"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\FileMoves.cs",
+    "sha256": "206514159C09DBFF932B7ECCA0D66CE161C12EADFA5C1D6A56EB68CB4BF2F124"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\FolderChanges.cs",
+    "sha256": "000BA321BD8B558ED351322AAD0C9ECBF89B32F75A158B2E8C7304C894376190"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\FolderGeometry.cs",
+    "sha256": "4049489954A1E8F8458E4CE1ECDE4E7E08310F39C5261EF1FA41D48982234B76"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\HeaderLayout.cs",
+    "sha256": "DAE37E42F82C396298FBED83FB783FB80AFD089ECB3BB17E891700214B65A9FD"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\JsonWorkspaceStore.cs",
+    "sha256": "2A702B9217DDF10826E157CE63A5F87AB6CA7554A0E21CF934A33B0A5E85FDCB"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\LayoutInteraction.cs",
+    "sha256": "54C52B7EADF918A345155F06F5FDE1B50363C2E22FBEBBB6BA57A3F9312345B9"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\MigrationRecovery.cs",
+    "sha256": "91D884BA42E04F5C0FC4E1DD1BBCF28BFAC04E2A3FA420C8DC69263B392549F7"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\NearestPlacement.cs",
+    "sha256": "437AE23593CBF012672B44B1392AD169DA8756971C14142F115B26F18B07C4E2"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\RootMigration.cs",
+    "sha256": "5C7529254774FBFC3D27451B22CEFE1273C5609CA95E3A10A729C392D56C4C7A"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\WindowsDirectoryTransfer.cs",
+    "sha256": "A2AED7397AAE40EE863845CF0DC52B50031C99A300AD5B920B8138ED8C8C50AC"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\WindowsFolderShell.cs",
+    "sha256": "3AC3DDCC21792955D6F63550E35D4FAB58524F727E27397B75FD9D2CEF65312D"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\src\\Kage.Workspace\\WindowsPaths.cs",
+    "sha256": "3439A556A0B95E23A17B730B6B642F8B9F227D1BA1D78CB6B69E3FDC543F1AEB"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\.scratch\\folder-desktop-upgrade\\diagnostics\\backdrop-flicker\\BackdropFlicker.cs",
+    "sha256": "2D334640F7262C567D182CF0CF926EE5CFF861C9A51BCF63FD878E91FE50CE4B"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\.scratch\\folder-desktop-upgrade\\diagnostics\\backdrop-flicker\\BackdropFlicker.csproj",
+    "sha256": "FE97E9EB100EDF6D901B010CB6C6AAFDCF26CD4F4F398B62CC081115A6963B65"
+  },
+  {
+    "path": "D:\\UserFiles\\Desktop\\CodexWorkSpace\\KageDesktopTool\\.scratch\\folder-desktop-upgrade\\diagnostics\\backdrop-flicker\\MessageProbe.cs",
+    "sha256": "FEE3114B31CD9892D468EFADBD963569752692BF39B66B482B98A4BCCEC4C523"
+  }
+]

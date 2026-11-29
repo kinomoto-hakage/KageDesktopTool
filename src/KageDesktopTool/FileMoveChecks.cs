@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -17,7 +17,7 @@ namespace Kage.Desktop;
 // 实际 OLE、桌面及 Explorer 检查；只创建并清理随机命名的隔离项目。
 internal static class FileMoveChecks
 {
-    internal static int Run(bool frosted = false)
+    internal static int Run(bool frosted = false, bool nativeFailures = false, bool transparent = false, bool tile = false)
     {
         using var session = new DesktopCheckSession("file-move-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-file-move-" + Guid.NewGuid().ToString("N"));
@@ -48,9 +48,9 @@ internal static class FileMoveChecks
                 await workspace.CreateFolderAsync("第二个");
                 var targetLayout = workspace.BeginLayout(workspace.Snapshot.Folders.Last().Folder.Id)!;
                 var targetRecord = workspace.Snapshot.Folders.Last().Folder;
-                targetLayout.BeginDrag(0, 0); targetLayout.DragTo(600 - targetRecord.X, 20 - targetRecord.Y); targetLayout.EndDrag();
+                targetLayout.BeginDrag(targetRecord.X, targetRecord.Y); targetLayout.DragTo(600, 20); targetLayout.EndDrag();
                 Check((await workspace.CommitLayoutAsync(targetLayout)).Succeeded, "隔离第二个 Folder 预留原地展开空间");
-                if (frosted)
+                if (frosted || transparent)
                 {
                     var placementScreen = WindowsDesktop.Displays().First();
                     var placementRecords = DesktopCheckSession.PlaceRecords(workspace.Snapshot.Folders.Select(f => f.Folder with { Expanded = true }),
@@ -60,7 +60,7 @@ internal static class FileMoveChecks
                     {
                         var layout = workspace.BeginLayout(record.Id)!;
                         var current = layout.Folders.Single(f => f.Folder.Id == record.Id).Folder;
-                        layout.BeginDrag(0, 0); layout.DragTo(record.X - current.X, record.Y - current.Y); layout.EndDrag();
+                        layout.BeginDrag(current.X, current.Y); layout.DragTo(record.X, record.Y); layout.EndDrag();
                         Check((await workspace.CommitLayoutAsync(layout)).Succeeded, "OLE 夹具只移动隔离记录并避开用户 Folder");
                     }
                     Check(workspace.Snapshot.Folders.All(f => placementRecords.Any(p => p.Id == f.Folder.Id
@@ -68,11 +68,15 @@ internal static class FileMoveChecks
                     foreach (var item in workspace.Snapshot.Folders.ToArray())
                     {
                         var style = workspace.BeginAppearance(item.Folder.Id)!;
-                        style.SetFrosted(true); style.SetOpacity(0);
+                        style.SetFrosted(frosted); style.SetOpacity(0);
                         style.SetFrostedStrength(item.Folder.Id == placementRecords[0].Id ? 0 : 100);
-                        Check((await workspace.ApplyAppearanceAsync(style)).Succeeded, "OLE 验收保存完全透明毛玻璃");
+                        Check((await workspace.ApplyAppearanceAsync(style)).Succeeded, "OLE 验收保存完全透明样式");
                     }
                 }
+                if (tile)
+                    foreach (var folder in workspace.Snapshot.Folders.ToArray())
+                        Check((await workspace.SetContentViewAsync(folder.Folder.Id, ContentView.Tile, 32, folder.Folder.SortKey, folder.Folder.SortDescending)).Succeeded,
+                            "真实OLE夹具使用平铺视图");
                 var capability = true;
                 runtime = new Runtime(workspace, frostedCapability: frosted ? () => capability : null);
                 var first = runtime.Headers.Values.First();
@@ -97,6 +101,15 @@ internal static class FileMoveChecks
                 var incomingNames = new[] { "任意类型.xyz", "真实快捷方式.lnk", "普通子文件夹" };
                 File.WriteAllBytes(Path.Combine(explorerPath, incomingNames[0]), [0, 42, 255]);
                 MakeShortcut(Path.Combine(explorerPath, incomingNames[1]), fixture);
+                var incomingShortcutBytes = File.ReadAllBytes(Path.Combine(explorerPath, incomingNames[1]));
+                var shortcutTarget = Path.Combine(fixture, "快捷方式目标.txt");
+                var shortcutTargetBytes = File.ReadAllBytes(shortcutTarget);
+                void CheckShortcutMove(string source, string destination, byte[] expected, string stage)
+                {
+                    Check(!File.Exists(source) && File.ReadAllBytes(destination).SequenceEqual(expected)
+                        && File.ReadAllBytes(shortcutTarget).SequenceEqual(shortcutTargetBytes), stage + "：原 .lnk 字节完整、源消失，指向目标字节保持原位");
+                    File.AppendAllText(log, $"快捷方式实查：{source} → {destination}；SHA256={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expected))}\n");
+                }
                 Directory.CreateDirectory(Path.Combine(explorerPath, incomingNames[2]));
                 File.WriteAllText(Path.Combine(explorerPath, incomingNames[2], "内容.txt"), "普通子目录内容");
                 using var process = Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { explorerPath }, UseShellExecute = false });
@@ -105,6 +118,54 @@ internal static class FileMoveChecks
                 WindowsDesktop.SetWindowPos(explorer, IntPtr.Zero, screen.X + screen.Width / 2, screen.Y + 80, screen.Width / 2 - 30, screen.Height - 150, 0x40);
                 SetForegroundWindow(explorer);
                 await Task.Delay(900);
+                if (nativeFailures)
+                {
+                    var otherHost = second.Host;
+                    foreach (var points in new[] { NativeFolderFailure.BeforeCreate, NativeFolderFailure.AfterWindow,
+                        NativeFolderFailure.AfterSource, NativeFolderFailure.AttachForeground, NativeFolderFailure.OleInitialize,
+                        NativeFolderFailure.RegisterDrop, NativeFolderFailure.PositionBackground, NativeFolderFailure.PositionForeground }
+                        .Select(p => new[] { p })
+                        .Append([NativeFolderFailure.PositionForeground, NativeFolderFailure.PositionFallback])
+                        .Append([NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground])
+                        .Append([NativeFolderFailure.OleInitialize, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground])
+                        .Append([NativeFolderFailure.RegisterDrop, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground]))
+                    {
+                        var name = "原生失败-" + string.Join("-", points) + ".bin";
+                        var entry = workspace.Snapshot.Folders.First(f => f.Folder.Id == first.FolderId);
+                        var geometry = FolderGeometry.For(entry.Folder, entry.DisplayScale);
+                        var display = new NativeFolderDisplay(geometry.X, geometry.Y, geometry.Width, geometry.Height,
+                            entry.DisplayScale, true, true, entry.Folder.FrostedStrength, true);
+                        var retained = points.Contains(NativeFolderFailure.DetachForeground);
+                        if (retained && points.Length > 2) first.NativeHost.Display(display with { Frosted = false });
+                        using (var failure = NativeFolderFailures.Inject(first.NativeHost, points))
+                        {
+                            first.NativeHost.Display(retained && points.Length == 2 ? display with { EffectsAllowed = false } : display,
+                                retained && points.Length > 2 ? NativeFolderRefresh.Geometry : NativeFolderRefresh.Recreate);
+                            Check(failure.Hits >= points.Length && first.NativeHost.ForegroundValid && !first.FrostedVisible,
+                                name + "：真实 OLE 输入前先触发指定失败与安全降级");
+                            if (retained) Check(first.NativeHost.Retained && WindowsDesktop.Attached(first.Handle, first.NativeHost.Background),
+                                name + "：前景真实仍挂接在安全保留背景上");
+                        }
+                        runtime.RefreshFrostedEnvironment();
+                        await DesktopCheckSession.WaitAsync(() => first.FrostedVisible, "指定原生失败解除后 OLE 背景未恢复");
+                        Check(second.Host == otherHost && second.FrostedVisible, name + "：其他 Folder 背景和共享源未受影响");
+                        File.WriteAllBytes(Path.Combine(explorerPath, name), [11, 0, 42, 255]);
+                        SHChangeNotify(0x2, 0x0005, Path.Combine(explorerPath, name), IntPtr.Zero);
+                        AutomationElement? source = null;
+                        await WaitUntil(() => (source = ShellItem(explorer, name)) != null);
+                        SelectShellItems(explorerPath, [name]);
+                        var target = await DesktopCheckSession.InputPointAsync(runtime, first, first.HeaderInput, new Point(120, 18));
+                        Check(first.OwnsInputWindow(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)target.X, Y = (int)target.Y })),
+                            name + "：真实 OLE 投递目标命中恢复后的透明背景 HWND");
+                        await PhysicalDrag(Center(source!.Current.BoundingRectangle), target);
+                        await WaitUntil(() => File.Exists(Path.Combine(firstPath, name)) && runtime.ActiveMove == null);
+                        CloseResults();
+                        Check(!File.Exists(Path.Combine(explorerPath, name)) && File.ReadAllBytes(Path.Combine(firstPath, name)).SequenceEqual(new byte[] { 11, 0, 42, 255 }),
+                            name + "：故障恢复后真实 Explorer OLE 移入成功、源消失且字节一致");
+                        File.Delete(Path.Combine(firstPath, name));
+                        await workspace.RefreshAsync(WindowsDesktop.Displays()); runtime.Render();
+                    }
+                }
                 SelectShellItems(explorerPath, incomingNames);
                 var incoming = ShellItem(explorer, incomingNames[0]);
                 Check(incoming != null, "资源管理器实际多选项目可定位");
@@ -116,12 +177,14 @@ internal static class FileMoveChecks
                 Check(!File.Exists(Path.Combine(explorerPath, incomingNames[0])) && !File.Exists(Path.Combine(explorerPath, incomingNames[1])) && !Directory.Exists(Path.Combine(explorerPath, incomingNames[2])), "Explorer 多选拖入后全部源消失");
                 Check(File.ReadAllBytes(Path.Combine(firstPath, incomingNames[0])).SequenceEqual(new byte[] { 0, 42, 255 }) && File.ReadAllText(Path.Combine(firstPath, incomingNames[2], "内容.txt")) == "普通子目录内容", "Explorer 拖入文件及子目录字节一致");
                 Check(File.Exists(Path.Combine(fixture, "快捷方式目标.txt")), "只移动真实 .lnk，指向目标未移动");
+                CheckShortcutMove(Path.Combine(explorerPath, incomingNames[1]), Path.Combine(firstPath, incomingNames[1]), incomingShortcutBytes, "Explorer 移入 Folder");
                 Check(workspace.Snapshot.Folders.First().FileCount == 2 && workspace.Snapshot.Folders.Count == 2, "拖入更新计数，子文件夹不转换为 Folder");
 
                 await DragFolderItems(first, incomingNames, HeaderCenter(second));
                 await WaitUntil(() => workspace.Snapshot.Folders.Last().FileCount == 2 && runtime.ActiveMove == null);
                 CloseResults();
                 Check(!File.Exists(Path.Combine(firstPath, incomingNames[0])) && File.Exists(Path.Combine(secondPath, incomingNames[0])), "Folder 间真实多选仅移动一次");
+                CheckShortcutMove(Path.Combine(firstPath, incomingNames[1]), Path.Combine(secondPath, incomingNames[1]), incomingShortcutBytes, "Folder 间移动");
                 SetForegroundWindow(explorer);
                 var explorerBlank = ExplorerBackground(explorer);
                 // 前台切换异步完成；先确认实际命中 Explorer，再核对目标解析。
@@ -137,11 +200,13 @@ internal static class FileMoveChecks
                 await WaitUntil(() => File.Exists(Path.Combine(explorerPath, incomingNames[0])) && runtime.ActiveMove == null);
                 CloseResults();
                 Check(workspace.Snapshot.Folders.Last().Entries.Count == 0 && File.ReadAllBytes(Path.Combine(explorerPath, incomingNames[0])).SequenceEqual(new byte[] { 0, 42, 255 }), "拖出 Explorer 明确目标，真实字节与源消失一致");
+                CheckShortcutMove(Path.Combine(secondPath, incomingNames[1]), Path.Combine(explorerPath, incomingNames[1]), incomingShortcutBytes, "Folder 移出 Explorer");
 
                 // 桌面夹具均有随机前缀，不选择或改动其他桌面内容。
                 var desktopFixture = Path.Combine(fixture, "桌面夹具源"); Directory.CreateDirectory(desktopFixture);
                 File.WriteAllBytes(Path.Combine(desktopFixture, desktopNames[0]), [7, 0, 255]);
                 MakeShortcut(Path.Combine(desktopFixture, desktopNames[1]), fixture);
+                var desktopShortcutBytes = File.ReadAllBytes(Path.Combine(desktopFixture, desktopNames[1]));
                 Directory.CreateDirectory(Path.Combine(desktopFixture, desktopNames[2]));
                 File.WriteAllText(Path.Combine(desktopFixture, desktopNames[2], "内容.txt"), "桌面子目录");
                 ShowWindow(explorer, 6);
@@ -152,6 +217,7 @@ internal static class FileMoveChecks
                 // 只安排本次真实移到桌面的随机夹具，避开用户 Folder 遮挡的默认左列。
                 var desktopSetup = await workspace.MoveAsync(desktopNames.Select(name => Path.Combine(desktopFixture, name)).ToArray(), MoveTarget.Desktop);
                 Check(desktopSetup.Items.All(item => item.Outcome == Outcome.Success), "真实建立桌面拖入夹具");
+                CheckShortcutMove(Path.Combine(desktopFixture, desktopNames[1]), Path.Combine(desktop, desktopNames[1]), desktopShortcutBytes, "建立桌面夹具");
                 var desktopPoint = DesktopBackground();
                 Check(await DesktopIconPlacement.PlaceAsync(desktopSetup, new WindowsDesktop.POINT { X = (int)desktopPoint.X, Y = (int)desktopPoint.Y }) == null,
                     "只将随机桌面夹具安排到可见空白区域，不移动用户 Folder 或图标");
@@ -174,12 +240,14 @@ internal static class FileMoveChecks
                 await WaitUntil(() => workspace.Snapshot.Folders.First().FileCount == 2 && runtime.ActiveMove == null);
                 CloseResults();
                 Check(desktopNames.All(name => !File.Exists(Path.Combine(desktop, name)) && !Directory.Exists(Path.Combine(desktop, name))), "实际桌面文件快捷方式子目录多选拖入");
+                CheckShortcutMove(Path.Combine(desktop, desktopNames[1]), Path.Combine(firstPath, desktopNames[1]), desktopShortcutBytes, "桌面移入 Folder");
                 var blank = DesktopBackground();
                 var recorded = runtime.Feedback.Entries.Count;
                 await DragFolderItems(first, desktopNames, blank);
                 await WaitUntil(() => File.Exists(Path.Combine(desktop, desktopNames[0])) && runtime.ActiveMove == null);
                 CloseResults();
                 Check(File.ReadAllBytes(Path.Combine(desktop, desktopNames[0])).SequenceEqual(new byte[] { 7, 0, 255 }) && File.ReadAllText(Path.Combine(desktop, desktopNames[2], "内容.txt")) == "桌面子目录", "多选拖出至 Windows 实际桌面，字节一致");
+                CheckShortcutMove(Path.Combine(firstPath, desktopNames[1]), Path.Combine(desktop, desktopNames[1]), desktopShortcutBytes, "Folder 移出桌面");
                 Check(workspace.Snapshot.Folders.First().Entries.Count == 0, "桌面移出同步源展示与计数");
                 Check(desktop == Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "桌面目录由 Windows 获取，兼容重定向");
                 Check(runtime.Feedback.Entries.Count == recorded + 1, "桌面定位随同批移动仅记录一次结果");
@@ -339,7 +407,7 @@ internal static class FileMoveChecks
         }
     }
 
-    private static Point HeaderCenter(FolderHeader header) { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 70, rectangle.Top + 24); }
+    private static Point HeaderCenter(FolderHeader header) { header.TryGetVisibleBounds(out var rectangle); return new(rectangle.Left + 70, rectangle.Top + 24); }
     private static Point Center(Rect rectangle) => new(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
     private static AutomationElement? FindItem(AutomationElement root, params string[] names) => root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)).Cast<AutomationElement>().FirstOrDefault(item => names.Contains(item.Current.Name));
     private static AutomationElement? ShellItem(IntPtr window, string name) => FindItem(AutomationElement.FromHandle(window), name, Path.GetFileNameWithoutExtension(name));

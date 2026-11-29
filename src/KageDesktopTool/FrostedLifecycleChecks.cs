@@ -63,6 +63,24 @@ internal static class FrostedLifecycleChecks
                 Check(runtime.Headers.Values.All(h => h.FrostedVisible), "四向多个真实毛玻璃背景同时显示");
                 Check(runtime.Headers.Values.Select(h => h.Host).Distinct().Count() == 4, "逐 Folder 使用独立原生背景 HWND");
                 Bounds();
+                foreach (var snapshot in workspace.Snapshot.Folders)
+                {
+                    var h = runtime.Headers[snapshot.Folder.Id]; var bounds = FolderGeometry.For(h.Record, snapshot.DisplayScale);
+                    var oldBackground = h.NativeHost.Background;
+                    var display = new NativeFolderDisplay(bounds.X, bounds.Y, bounds.Width, bounds.Height, snapshot.DisplayScale,
+                        true, true, h.Record.FrostedStrength, false);
+                    using (NativeFolderFailures.Inject(h.NativeHost, NativeFolderFailure.AttachExplorer, NativeFolderFailure.DetachForeground))
+                    {
+                        h.NativeHost.Display(display);
+                        Check(h.NativeHost.Retained && WindowsDesktop.Attached(h.Handle, oldBackground)
+                            && !WindowsDesktop.IsWindowVisible(oldBackground) && !WindowsDesktop.IsWindowVisible(h.Handle),
+                            h.Record.HeaderPosition + "：四向强度独立实例实际隐藏并安全保留");
+                    }
+                    h.NativeHost.Display(display with { EffectsAllowed = true }, NativeFolderRefresh.Retry);
+                    Check(!WindowsDesktop.IsWindow(oldBackground) && h.FrostedVisible,
+                        h.Record.HeaderPosition + "：保留背景释放后恢复原强度与方向");
+                }
+                Bounds();
                 if (draggingOnly)
                 {
                     await Sample("开启-拖动", false, true);
@@ -126,7 +144,7 @@ internal static class FrostedLifecycleChecks
                     foreach (var snapshot in workspace.Snapshot.Folders)
                     {
                         var header = runtime.Headers[snapshot.Folder.Id]; var expected = FolderGeometry.For(header.Record, snapshot.DisplayScale);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var foreground);
+                        header.TryGetVisibleBounds(out var foreground);
                         WindowsDesktop.GetWindowRect(header.Host, out var backdrop);
                         Check(header.FrostedVisible && foreground.Left == expected.X && foreground.Top == expected.Y
                             && foreground.Right - foreground.Left == expected.Width && foreground.Bottom - foreground.Top == expected.Height
@@ -160,10 +178,14 @@ internal static class FrostedLifecycleChecks
                             Check(start != null, "资源拖动场景真实命中名称前景");
                             start = await DesktopCheckSession.InputPointAsync(runtime, header, header.NameDisplay,
                                 header.NameDisplay.PointFromScreen(start!.Value));
-                            SetCursorPos((int)start.Value.X, (int)start.Value.Y); await Task.Delay(80);
                             var oldX = header.Record.X; var distance = i % 2 == 0 ? 50 : -50;
-                            await FileMoveChecks.PhysicalDrag(start!.Value, start.Value + new Vector(distance, 0));
-                            for (var wait = 0; wait < 30 && runtime.Interacting; wait++) await Task.Delay(50);
+                            var offset = header.NameDisplay.PointFromScreen(start.Value);
+                            await session.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, header.NameDisplay, () => offset), async hold =>
+                            {
+                                await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "资源场景真实按下未启动头部交互");
+                                for (var step = 1; step <= 15; step++) await hold.MoveAsync(hold.Start + new Vector(distance * step / 15.0, 0));
+                            });
+                            await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "资源场景头部交互尚未提交结束");
                             Check(!runtime.Interacting && header.Record.X == oldX + distance, $"资源拖动场景实际保存物理位移：{oldX}->{header.Record.X}，期望 {distance}，交互 {runtime.Interacting}");
                         }
                     }

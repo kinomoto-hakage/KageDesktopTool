@@ -11,11 +11,12 @@ public sealed partial class DesktopWorkspace
             {
                 CheckExistingAncestors(path);
                 var attributes = File.GetAttributes(path);
-                if ((attributes & FileAttributes.Directory) == 0 || !WindowsPaths.HasIdentity(path, item.FolderId))
+                if ((attributes & FileAttributes.Directory) == 0 || !item.IsNotes && !WindowsPaths.HasIdentity(path, item.FolderId))
                 {
                     errors.Add($"位置已存在，但内容归属无法确认，未覆盖：{path}");
                     return MigrationPathStatus.Unverified;
                 }
+                if (item.IsNotes) _ = ReadNotes(path, item.FolderId);
                 return MigrationPathStatus.Owned;
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return MigrationPathStatus.Missing; }
@@ -23,6 +24,12 @@ public sealed partial class DesktopWorkspace
         }
         var source = Inspect(item.SourcePath);
         var destination = Inspect(item.DestinationPath);
+        if (item.IsNotes && state.PendingRootMigration is { } pending)
+        {
+            var stage = NoteMigrationStage(pending);
+            if (WindowsPaths.Exists(stage)) errors.Add($"存在待恢复的便签迁移暂存目录：{stage}");
+            if (!Directory.Exists(pending.NewRoot)) errors.Add($"目标根目录暂不可用：{pending.NewRoot}");
+        }
         string? shortcut = null;
         if (item.ShortcutPath != null)
         {
@@ -37,7 +44,7 @@ public sealed partial class DesktopWorkspace
         }
         if (source == MigrationPathStatus.Missing && destination == MigrationPathStatus.Missing)
             errors.Add("两边均未发现内容目录；保留记录，请核对磁盘连接及实际位置。");
-        var restored = source == MigrationPathStatus.Owned && destination == MigrationPathStatus.Missing
+        var restored = errors.Count == 0 && source == MigrationPathStatus.Owned && destination == MigrationPathStatus.Missing
             && (item.ShortcutPath == null || shortcut != null && SamePath(shortcut, item.SourcePath));
         return new(item, source, destination, shortcut, restored, errors.Count == 0 ? null : string.Join("\n", errors));
     }

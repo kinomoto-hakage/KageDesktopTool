@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -38,9 +38,17 @@ internal static class FrostedSystemChecks
                 await workspace.SelectRootAsync(Path.Combine(fixture, "内容"));
                 await workspace.CreateFolderAsync("系统限制轨迹");
                 var id = workspace.Snapshot.Folders.Single().Folder.Id;
+                if (realSettings)
+                {
+                    var content = workspace.Snapshot.Folders.Single().ActualPath;
+                    File.WriteAllText(Path.Combine(content, "高对比平铺长名称与系统颜色.txt"), "隔离高对比正文");
+                    await workspace.SetContentViewAsync(id, ContentView.Tile, 96, ContentSortKey.Name, false);
+                    await workspace.ToggleFolderAsync(id);
+                }
                 var move = workspace.BeginLayout(id)!;
-                move.BeginDrag(0, 0);
-                move.DragTo(1200 - move.Folders.Single().Folder.X, 250 - move.Folders.Single().Folder.Y);
+                var origin = move.Folders.Single().Folder;
+                move.BeginDrag(origin.X, origin.Y);
+                move.DragTo(1200, 250);
                 move.EndDrag();
                 await workspace.CommitLayoutAsync(move);
                 var style = workspace.BeginAppearance(id)!;
@@ -50,6 +58,7 @@ internal static class FrostedSystemChecks
                 var saved = workspace.Snapshot.Folders.Single().Folder;
                 if (realSettings || realEnergy)
                 {
+                    session.ShowDesktop();
                     runtime = new Runtime(workspace);
                     if (realEnergy) await RealEnergy(runtime, id, evidence, log);
                     else await RealSettings(runtime, id, evidence, log);
@@ -207,6 +216,7 @@ internal static class FrostedSystemChecks
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.Left = 10; dialog.Top = 10;
         dialog.Show();
+        dialog.Categories.SelectedItem = dialog.MaterialTab;
         var contrastChanged = false;
         try
         {
@@ -222,6 +232,7 @@ internal static class FrostedSystemChecks
             Require(runtime.Workspace.Snapshot.Folders.Single().Folder.FrostedStrength == 75 && !header.FrostedVisible,
                 "真实暂停期间整体保存75%而不绕过系统设置");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             Screenshot("03-真实透明效果关闭.png");
             key.SetValue("EnableTransparency", 1, RegistryValueKind.DWord);
             await Task.Run(Broadcast);
@@ -240,6 +251,7 @@ internal static class FrostedSystemChecks
             Require(header.Record.FrostedStrength == 75 && !header.FrostedVisible && SystemParameters.HighContrast,
                 "真实暂停期间取消恢复正式75%，不会撤销当前系统高对比设置");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             await Task.Delay(2500);
             Screenshot("03-真实高对比度开启.png");
             Require(await Task.Run(() => SystemParametersInfo(0x43, originalHighContrast.Size, ref originalHighContrast, 3)), "Windows 恢复原高对比度设置");
@@ -296,6 +308,7 @@ internal static class FrostedSystemChecks
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.Left = 10; dialog.Top = 10;
         dialog.Show();
+        dialog.Categories.SelectedItem = dialog.MaterialTab;
         AutomationElement? window = null;
         AutomationElement? toggle = null;
         ToggleState? original = null;
@@ -311,14 +324,17 @@ internal static class FrostedSystemChecks
                         new PropertyCondition(AutomationElement.NameProperty, "Settings"))));
             }
             if (window == null) throw new InvalidOperationException("未找到实际 Windows 设置窗口");
+            ShowWindow(new IntPtr(window.Current.NativeWindowHandle), 9);
+            SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+            await Task.Delay(500);
             for (var attempt = 0; attempt < 30 && toggle == null; attempt++)
             {
                 toggle = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty,
                     "SystemSettings_PowerAndBattery_EnergySaverAlwaysOn_ToggleSwitch"));
                 if (toggle != null) break;
                 var group = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group))
-                    .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name.StartsWith("节能模式,", StringComparison.Ordinal)
-                        || element.Current.Name.StartsWith("Energy saver,", StringComparison.OrdinalIgnoreCase));
+                    .Cast<AutomationElement>().FirstOrDefault(element => element.Current.Name.StartsWith("节能模式", StringComparison.Ordinal)
+                        || element.Current.Name.StartsWith("Energy saver", StringComparison.OrdinalIgnoreCase));
                 if (group != null)
                 {
                     var button = group.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "EntityItemButton"));
@@ -326,7 +342,22 @@ internal static class FrostedSystemChecks
                 }
                 await Task.Delay(300);
             }
-            if (toggle == null) throw new InvalidOperationException("当前 Windows 电源页面没有可用的始终使用节能模式控件");
+            if (toggle == null)
+            {
+                DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "03-真实节能控件未找到.png"));
+                try
+                {
+                    var controls = window.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition)
+                        .Cast<AutomationElement>().Select(element => element.Current)
+                        .Where(element => element.Name.Contains("节能", StringComparison.Ordinal)
+                            || element.Name.Contains("Energy", StringComparison.OrdinalIgnoreCase)
+                            || element.AutomationId.Contains("Power", StringComparison.OrdinalIgnoreCase))
+                        .Select(element => $"{element.ControlType.ProgrammaticName}／{element.AutomationId}／{element.Name}／Offscreen={element.IsOffscreen}／{element.BoundingRectangle}");
+                    File.AppendAllText(log, "实际电源页面控件：\n" + string.Join("\n", controls) + "\n");
+                }
+                catch (Exception diagnostic) { File.AppendAllText(log, "页面诊断失败：" + diagnostic + "\n"); }
+                throw new InvalidOperationException("当前 Windows 电源页面没有可用的始终使用节能模式控件");
+            }
             original = ((TogglePattern)toggle.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState;
             File.AppendAllText(log, $"物理系统控件：{toggle.Current.Name}；原状态={original}；现代节能初值={runtime.FrostedEnvironment.EnergySaver}。\n");
             if (original != ToggleState.Off) throw new InvalidOperationException("原节能开关已开启，当前夹具要求从关闭演示；未修改");
@@ -349,6 +380,7 @@ internal static class FrostedSystemChecks
             Require(runtime.Workspace.Snapshot.Folders.Single().Folder.FrostedStrength == 75 && !header.FrostedVisible,
                 "真实节能暂停期间可保存75%并继续尊重系统限制");
             dialog = runtime.CreateAppearance(id)!; dialog.Left = 10; dialog.Top = 10; dialog.Show();
+            dialog.Categories.SelectedItem = dialog.MaterialTab;
             Screenshot("03-真实节能模式开启.png");
             ShowWindow(new IntPtr(window.Current.NativeWindowHandle), 9);
             await Task.Delay(300);
@@ -412,6 +444,7 @@ internal static class FrostedSystemChecks
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
 
     private sealed class NoStartup : IStartupRegistration
     {

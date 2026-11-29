@@ -16,6 +16,7 @@ internal static partial class ContentInputChecks
     // 复用真实系统输入工具，夹具不读取正式配置、不注册自启。
     internal static int RunFourWay(bool frosted = false, HeaderPosition? onlyDirection = null)
     {
+        using var inputSession = new DesktopCheckSession("four-way-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-four-way-" + Guid.NewGuid().ToString("N"));
         var evidence = DesktopCheckSession.EvidenceFor(frosted ? "folder-frosted-background" : "folder-grid-selection-and-header");
         Directory.CreateDirectory(fixture); Directory.CreateDirectory(evidence);
@@ -23,8 +24,10 @@ internal static partial class ContentInputChecks
         File.WriteAllText(log, "四向头部真实 Windows 输入验收\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null; StyleDialog? dialog = null;
-        var result = 1; var desktopShown = false;
-        WindowsDesktop.GetCursorPos(out var cursor);
+        var result = 1;
+        inputSession.Defer(() => runtime?.Dispose());
+        inputSession.Defer(() => dialog?.Close());
+        inputSession.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -74,7 +77,7 @@ internal static partial class ContentInputChecks
                 var store = new FourWayFaultStore(disk);
                 IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup());
                 Require((await workspace.InitializeAsync(displays)).Succeeded, "隔离初始化");
-                runtime = new Runtime(workspace); Desktop(); desktopShown = true; await Task.Delay(700);
+                runtime = new Runtime(workspace); inputSession.ShowDesktop(); await Task.Delay(700);
                 var header = runtime.Headers[target.Id];
                 Require(header.Host != IntPtr.Zero && WindowsDesktop.IsWindowVisible(header.Handle), "Explorer 宿主中的实际窗口可见");
                 await header.Contents.IconsLoaded;
@@ -105,7 +108,7 @@ internal static partial class ContentInputChecks
                 }
                 void Bounds()
                 {
-                    WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                    header.TryGetVisibleBounds(out var rect);
                     var scale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).DisplayScale;
                     var expected = FolderGeometry.For(header.Record, scale);
                     Require(rect.Left == expected.X && rect.Top == expected.Y && rect.Right - rect.Left == expected.Width
@@ -115,26 +118,42 @@ internal static partial class ContentInputChecks
                 }
                 async Task OpenStyle()
                 {
-                    dialog = runtime.CreateAppearance(target.Id)!; dialog.Show(); dialog.Activate();
+                    dialog = runtime.CreateAppearance(target.Id)!; dialog.Width = 430; dialog.Show(); dialog.Activate();
                     dialog.MaxHeight = Math.Min(dialog.MaxHeight, 620);
                     var dpi = VisualTreeHelper.GetDpi(dialog).DpiScaleX;
                     dialog.Left = (area.X + area.Width - 450 * dpi) / dpi; dialog.Top = (area.Y + 20) / dpi;
                     await Task.Delay(180);
+                    await StyleDialogChecks.SelectCategoryAsync(inputSession.Input, runtime, dialog, dialog.LayoutTab);
                     var buttonPoint = Center(dialog.ApplyButton);
                     Require(buttonPoint.Y < area.Y + area.Height && buttonPoint.Y > area.Y, "较矮样式窗口的应用按钮始终可见");
                 }
                 async Task Choose(ComboBox combo, int index)
                 {
-                    await MouseAt(Center(combo), false); await Task.Delay(80); Key(0x24);
-                    for (var i = 0; i < index; i++) Key(0x28);
-                    Key(0x0D); await Task.Delay(200);
+                    await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog!, combo)); await Task.Delay(80); StyleKey(0x24);
+                    for (var i = 0; i < index; i++) StyleKey(0x28);
+                    StyleKey(0x0D); await Task.Delay(200);
                     Require(combo.SelectedIndex == index, $"真实鼠标与键盘选择样式选项：期望{index}，实际{combo.SelectedIndex}，错误={dialog?.Error.Text}");
                 }
                 async Task ApplyStyle()
                 {
-                    await MouseAt(Center(dialog!.ApplyButton), false);
-                    await WaitUntil(() => dialog.Interaction.Closed); Require(dialog.Interaction.Closed, "真实应用按钮保存并关闭草稿");
+                    await StyleDialogChecks.ApplyAsync(inputSession.Input, runtime, dialog!, workspace);
+                    Require(dialog!.Interaction.Closed, "真实应用按钮保存并关闭草稿");
                     dialog = null; await Task.Delay(200); header.UpdateLayout();
+                }
+                async Task Resize(FrameworkElement thumb, Vector delta)
+                {
+                    await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime, header, thumb), async hold =>
+                    {
+                        await DesktopCheckSession.WaitAsync(() => runtime.Interacting, "四向真实按下未启动尺寸交互");
+                        for (var step = 1; step <= 15; step++) await hold.MoveAsync(hold.Start + delta * (step / 15.0));
+                    });
+                    await DesktopCheckSession.WaitAsync(() => !runtime.Interacting, "四向尺寸交互尚未提交结束");
+                }
+                void StyleKey(byte key)
+                {
+                    if (dialog == null || !dialog.IsVisible || GetForegroundWindow() != new WindowInteropHelper(dialog).Handle)
+                        throw new IOException("四向样式键盘目标已失去前台，停止发送输入。");
+                    Key(key);
                 }
                 foreach (var direction in Enum.GetValues<HeaderPosition>().Where(d => onlyDirection == null || d == onlyDirection))
                 {
@@ -168,25 +187,29 @@ internal static partial class ContentInputChecks
                     }
                     var before = Saved(); var scale = workspace.Snapshot.Folders.Single(f => f.Folder.Id == target.Id).DisplayScale;
                     var dragPoint = Center(header.NameDisplay); CheckHit(header, dragPoint);
-                    await Drag(dragPoint, dragPoint + new Vector(15, 12));
+                    await Drag(dragPoint, dragPoint + new Vector(15, 12), target: DesktopInputTarget.For(runtime, header, header.NameDisplay));
                     Require(Saved().X == before.X + 15 && Saved().Y == before.Y + 12, $"四向真实头部拖动保存物理像素位移：{before.X},{before.Y}->{Saved().X},{Saved().Y}，交互 {runtime.Interacting}"); Bounds();
                     before = Saved(); dragPoint = Center(header.NameDisplay);
-                    await Drag(dragPoint, dragPoint + new Vector(23, 18), cancel: true);
+                    await Drag(dragPoint, dragPoint + new Vector(23, 18), cancel: true, target: DesktopInputTarget.For(runtime, header, header.NameDisplay));
                     Require(Saved() == before && header.Record == before, "四向真实 Esc 取消拖动恢复锚点");
                     var divider = Center(header.HeaderDivider); CheckHit(header, divider);
                     var delta = direction switch { HeaderPosition.Top => new Vector(0, 9 * scale), HeaderPosition.Bottom => new Vector(0, -9 * scale),
                         HeaderPosition.Left => new Vector(12 * scale, 0), _ => new Vector(-12 * scale, 0) };
-                    await Drag(divider, divider + delta);
-                    Require(Saved().HeaderWidth == before.HeaderWidth && Saved().BodyHeight == before.BodyHeight
+                    await Resize(header.HeaderDivider, delta);
+                    var previousBounds = FolderGeometry.For(before, scale); var currentBounds = FolderGeometry.For(Saved(), scale);
+                    Require((previousBounds.X, previousBounds.Y, previousBounds.Width, previousBounds.Height)
+                        == (currentBounds.X, currentBounds.Y, currentBounds.Width, currentBounds.Height)
+                        && Math.Abs(previousBounds.DipWidth - currentBounds.DipWidth) < 1e-9
+                        && Math.Abs(previousBounds.DipHeight - currentBounds.DipHeight) < 1e-9
                         && (FolderGeometry.Side(before) ? Saved().SideHeaderWidth > before.SideHeaderWidth : Saved().HeaderHeight > before.HeaderHeight),
-                        "四向真实分隔线只调头部厚度"); Bounds();
+                        $"四向真实分隔线此消彼长并保持外框：{direction}；之前={before}；之后={Saved()}"); Bounds();
                     before = Saved(); var grip = Center(header.ResizeGrip); CheckHit(header, grip);
                     var corner = new Vector(direction == HeaderPosition.Right ? -12 * scale : 12 * scale,
                         direction == HeaderPosition.Bottom ? -10 * scale : 10 * scale);
-                    await Drag(grip, grip + corner);
-                    Require(Saved().HeaderWidth > before.HeaderWidth && Saved().BodyHeight > before.BodyHeight
+                    await Resize(header.ResizeGrip, corner);
+                    Require(Saved().HeaderWidth > before.HeaderWidth
                         && Saved().HeaderHeight == before.HeaderHeight && Saved().SideHeaderWidth == before.SideHeaderWidth,
-                        "四向真实远端外角保持厚度并调展示宽高"); Bounds();
+                        "四向真实远端外角保持厚度并调展示宽度，高度按最近完整行吸附"); Bounds();
                     // 同一内容视口组合验证全文、滚动、选择清除和双击打开。
                     await workspace.SetContentViewAsync(target.Id, true, 16, ContentSortKey.Name, false); runtime.Render();
                     await header.Contents.IconsLoaded; header.UpdateLayout();
@@ -212,7 +235,21 @@ internal static partial class ContentInputChecks
                     var initialOffset = viewer.VerticalOffset;
                     var beforePixels = Pixels(noFullPixels); var expandedPixels = Capture(); var afterPixels = Pixels(expandedPixels);
                     var dpi = VisualTreeHelper.GetDpi(header).DpiScaleX;
-                    var viewportRect = viewport.TransformToAncestor(header).TransformBounds(new Rect(viewport.RenderSize));
+                    var viewportRect = viewport.TransformToAncestor(header.Contents).TransformBounds(new Rect(viewport.RenderSize));
+                    var captureBounds = ForegroundBounds(); viewportRect.Offset(-captureBounds.X, -captureBounds.Y);
+                    SaveForeground(noFullPixels, "before"); SaveForeground(expandedPixels, "after");
+                    var outside = new System.Collections.Generic.List<Point>();
+                    for (var y = 0; y < expandedPixels.PixelHeight; y++)
+                    for (var x = 0; x < expandedPixels.PixelWidth; x++)
+                        if (!viewportRect.Contains(new Point(x / dpi, y / dpi)) && Enumerable.Range(0, 4).Any(c =>
+                            beforePixels[(y * expandedPixels.PixelWidth + x) * 4 + c] != afterPixels[(y * expandedPixels.PixelWidth + x) * 4 + c]))
+                            outside.Add(new Point(x, y));
+                    File.AppendAllText(log, $"前景裁剪取景={captureBounds}；视口={viewportRect}；DPI={dpi}；外部变化={outside.Count}；首批={string.Join('；', outside.Take(12))}\n");
+                    Require(beforePixels.Any(value => value != 0) && afterPixels.Any(value => value != 0), "裁剪比较包含实际内容前景像素");
+                    Require(Enumerable.Range(0, expandedPixels.PixelHeight).Any(y => Enumerable.Range(0, expandedPixels.PixelWidth).Any(x =>
+                        viewportRect.Contains(new Point(x / dpi, y / dpi)) && Enumerable.Range(0, 4).Any(c =>
+                            beforePixels[(y * expandedPixels.PixelWidth + x) * 4 + c] != afterPixels[(y * expandedPixels.PixelWidth + x) * 4 + c]))),
+                        "全文展开在实际内容前景采样中产生变化");
                     Require(Enumerable.Range(0, expandedPixels.PixelHeight).All(y => Enumerable.Range(0, expandedPixels.PixelWidth).All(x =>
                         viewportRect.Contains(new Point(x / dpi, y / dpi)) || Enumerable.Range(0, 4).All(c =>
                             beforePixels[(y * expandedPixels.PixelWidth + x) * 4 + c] == afterPixels[(y * expandedPixels.PixelWidth + x) * 4 + c]))),
@@ -247,7 +284,7 @@ internal static partial class ContentInputChecks
                     await workspace.SetViewAsync(target.Id, true); runtime.Render(); await header.Contents.IconsLoaded; header.UpdateLayout();
                     before = Saved(); await Click(header.ExpandButton);
                     var collapsed = Saved(); grip = Center(header.ResizeGrip); CheckHit(header, grip);
-                    await Drag(grip, grip + new Vector(8 * scale, 8 * scale));
+                    await Resize(header.ResizeGrip, new Vector(8 * scale, 8 * scale));
                     Require(FolderGeometry.Side(collapsed) ? Saved().SideHeaderWidth > collapsed.SideHeaderWidth && Saved().BodyHeight > collapsed.BodyHeight
                         : Saved().HeaderWidth > collapsed.HeaderWidth && Saved().HeaderHeight >= collapsed.HeaderHeight,
                         "四向折叠真实外角调整头部长度与厚度");
@@ -256,20 +293,20 @@ internal static partial class ContentInputChecks
                 var saved = Saved(); await OpenStyle();
                 await Choose(dialog!.PositionChoice, (int)HeaderPosition.Bottom);
                 dialog.SelectColor("#2468AC"); dialog.Transparency.Value = 60;
-                Key(0x1B); await Task.Delay(200);
+                StyleKey(0x1B); await Task.Delay(200);
                 Require(dialog.Interaction.Closed && header.Record == saved && Saved() == saved, "真实 Esc 取消恢复整个样式及几何"); dialog = null; Bounds();
                 await OpenStyle(); await Choose(dialog!.PositionChoice, (int)HeaderPosition.Left);
-                store.Fail = true; await MouseAt(Center(dialog.ApplyButton), false); await Task.Delay(300);
+                store.Fail = true; await StyleDialogChecks.ApplyAsync(inputSession.Input, runtime, dialog, workspace, succeeds: false);
                 Require(!dialog.Interaction.Closed && Saved() == saved && dialog.Error.Text.Length > 0, "实际样式窗口保存失败保留可重试草稿");
                 await ApplyStyle();
                 // 将当前 Folder 移到顶部，越界方向预览必须保留当前草稿，不自动挪位。
-                var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(0, 0); layout.DragTo(0, 20 - Saved().Y);
+                var current = Saved(); var layout = workspace.BeginLayout(target.Id)!; layout.BeginDrag(current.X, current.Y); layout.DragTo(current.X, 20);
                 Require((await workspace.CommitLayoutAsync(layout)).Succeeded, "顶部隔离锚点准备"); runtime.Render(); saved = Saved();
                 await OpenStyle();
-                await MouseAt(Center(dialog!.PositionChoice), false); Key(0x24); Key(0x28); Key(0x0D); await Task.Delay(200);
+                await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime, dialog!, dialog!.PositionChoice)); StyleKey(0x24); StyleKey(0x28); StyleKey(0x0D); await Task.Delay(200);
                 Require(header.Record == saved && Saved() == saved && dialog.PositionChoice.SelectedIndex == (int)saved.HeaderPosition
                     && dialog.Error.Text.Length > 0, "真实方向预览越界保留有效方向、位置并提示");
-                Key(0x1B); await Task.Delay(200);
+                StyleKey(0x1B); await Task.Delay(200);
                 Require(dialog.Interaction.Closed && header.Record == saved && Saved() == saved, "真实取消受阻方向预览保持原布局"); dialog = null; Bounds();
                 Require(workspace.Snapshot.Folders.Last().Folder == other, "整套真实交互保持其他 Folder 不变");
                 IDesktopWorkspace restarted = new DesktopWorkspace(disk, new NoStartup()); await restarted.InitializeAsync(displays);
@@ -279,10 +316,30 @@ internal static partial class ContentInputChecks
 
                 RenderTargetBitmap Capture()
                 {
+                    // 裁剪检查只取实际内容子树，实时材质留在正式画面中继续更新。
+                    // 整窗离屏快照包含共同呈现后的动态背景，不能用于前景逐像素不变断言。
                     var dpi = VisualTreeHelper.GetDpi(header).DpiScaleX;
-                    var bitmap = new RenderTargetBitmap((int)Math.Ceiling(header.ActualWidth * dpi), (int)Math.Ceiling(header.ActualHeight * dpi),
+                    var sourceBounds = ForegroundBounds(); var bounds = new Rect(sourceBounds.Size);
+                    // VisualBrush 包含根 Visual 的布局偏移；Viewbox 与子树本地坐标需作同样换算。
+                    var offset = VisualTreeHelper.GetOffset(header.Contents); sourceBounds.Offset(offset.X, offset.Y);
+                    var visual = new DrawingVisual();
+                    using (var drawing = visual.RenderOpen())
+                        drawing.DrawRectangle(new VisualBrush(header.Contents) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = sourceBounds,
+                            ViewportUnits = BrushMappingMode.Absolute, Viewport = bounds, Stretch = Stretch.Fill }, null, bounds);
+                    var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * dpi), (int)Math.Ceiling(bounds.Height * dpi),
                         96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
-                    bitmap.Render(header); return bitmap;
+                    bitmap.Render(visual); return bitmap;
+                }
+                Rect ForegroundBounds()
+                {
+                    // 仍覆盖整个 Folder 及四周留白，不能由取景边界掩盖内容越界。
+                    var bounds = header.Surface.TransformToDescendant(header.Contents).TransformBounds(new Rect(header.Surface.RenderSize));
+                    bounds.Inflate(32, 32); return bounds;
+                }
+                void SaveForeground(BitmapSource bitmap, string phase)
+                {
+                    var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var stream = File.Create(Path.Combine(evidence, $"foreground-{header.Record.HeaderPosition}-{phase}.png")); encoder.Save(stream);
                 }
             }
             catch (Exception e)
@@ -298,7 +355,11 @@ internal static partial class ContentInputChecks
                 }
             }
             finally
-            { dialog?.Close(); mouse_event(4, 0, 0, 0, UIntPtr.Zero); runtime?.Dispose(); if (desktopShown) Desktop(); SetCursorPos(cursor.X, cursor.Y); app.Shutdown(); }
+            {
+                try { await inputSession.RestoreAsync(); }
+                catch (Exception error) { result = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                finally { app.Shutdown(); }
+            }
         };
         try { app.Run(); }
         finally
@@ -323,13 +384,15 @@ internal static partial class ContentInputChecks
 
     internal static int RunFourWayRestart(bool frosted = false)
     {
+        using var inputSession = new DesktopCheckSession("four-way-restart");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-four-way-restart-" + Guid.NewGuid().ToString("N"));
         var evidence = DesktopCheckSession.EvidenceFor(frosted ? "folder-frosted-background" : "folder-grid-selection-and-header");
         Directory.CreateDirectory(fixture); Directory.CreateDirectory(evidence);
         var log = Path.Combine(evidence, frosted ? "02-four-way-restart.txt" : "four-way-restart.txt"); File.WriteAllText(log, "四向实际窗口重建与重启验收\n");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        Runtime? runtime = null; var result = 1; var desktopShown = false;
-        WindowsDesktop.GetCursorPos(out var cursor);
+        Runtime? runtime = null; var result = 1;
+        inputSession.Defer(() => runtime?.Dispose());
+        inputSession.Defer(() => mouse_event(4, 0, 0, 0, UIntPtr.Zero));
         app.Startup += async (_, _) =>
         {
             try
@@ -348,13 +411,13 @@ internal static partial class ContentInputChecks
                 {
                     IDesktopWorkspace workspace = new DesktopWorkspace(store, new NoStartup());
                     Require((await workspace.InitializeAsync(displays)).Succeeded, "真实四向配置加载"); runtime = new Runtime(workspace);
-                    if (!desktopShown) { Desktop(); desktopShown = true; } await Task.Delay(250);
+                    if (launch == 0) inputSession.ShowDesktop(); await Task.Delay(250);
                     foreach (var record in records)
                     {
                         var header = runtime.Headers[record.Id]; await header.Contents.IconsLoaded; header.UpdateLayout();
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == record.Id);
                         var expected = FolderGeometry.For(record, snapshot.DisplayScale);
-                        WindowsDesktop.GetWindowRect(header.Handle, out var rect);
+                        header.TryGetVisibleBounds(out var rect);
                         Require(header.Record == record && rect.Left == expected.X && rect.Top == expected.Y
                             && rect.Right - rect.Left == expected.Width && rect.Bottom - rect.Top == expected.Height
                             && WindowsDesktop.IsWindowVisible(header.Handle) && header.Contents.Items.Items.Count == 1,
@@ -376,7 +439,12 @@ internal static partial class ContentInputChecks
                 result = 0;
             }
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); }
-            finally { runtime?.Dispose(); if (desktopShown) Desktop(); SetCursorPos(cursor.X, cursor.Y); app.Shutdown(); }
+            finally
+            {
+                try { await inputSession.RestoreAsync(); }
+                catch (Exception error) { result = 1; File.AppendAllText(log, "恢复失败：" + error + "\n"); }
+                finally { app.Shutdown(); }
+            }
         };
         try { app.Run(); }
         finally

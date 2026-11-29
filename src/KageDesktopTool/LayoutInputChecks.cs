@@ -52,7 +52,13 @@ internal static class LayoutInputChecks
                 FolderRecord Saved() => workspace.Snapshot.Folders.Single(f => f.Folder.Id == moving.Id).Folder;
                 async Task Start(Point point)
                 {
-                    Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y }) == header.Handle, "输入点命中真实窗口");
+                    var actual = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
+                    if (actual != header.Handle)
+                    {
+                        DesktopCheckSession.SaveScreenshot(Path.Combine(evidence, "layout-hit-failure.png"));
+                        File.AppendAllText(log, $"命中诊断：屏幕点={point}；期望 HWND={header.Handle}；实际 HWND={actual}；实际父 HWND={WindowsDesktop.GetParent(actual)}\n");
+                    }
+                    Require(actual == header.Handle, "输入点命中真实窗口");
                     Move(point); Mouse(2); await Wait(() => runtime.Interacting);
                 }
                 async Task Release() { Mouse(4); await Wait(() => !runtime.Interacting); await Task.Delay(150); }
@@ -60,11 +66,11 @@ internal static class LayoutInputChecks
                 {
                     foreach (var window in runtime.Headers.Values)
                     {
-                        WindowsDesktop.GetWindowRect(window.Handle, out var rect);
+                        window.TryGetVisibleBounds(out var rect);
                         var snapshot = workspace.Snapshot.Folders.Single(f => f.Folder.Id == window.FolderId);
                         Require(rect.Left == window.Record.X && rect.Top == window.Record.Y
                             && rect.Right - rect.Left == Math.Ceiling(window.Record.HeaderWidth * snapshot.DisplayScale)
-                            && rect.Bottom - rect.Top == Math.Ceiling((window.Record.HeaderHeight + (window.Record.Expanded ? window.Record.BodyHeight : 0)) * snapshot.DisplayScale), "HWND 物理几何与业务记录一致");
+                            && rect.Bottom - rect.Top == Math.Ceiling((window.Record.HeaderHeight + (window.Record.Expanded ? window.Record.BodyHeight : 0)) * snapshot.DisplayScale), "可见外框物理几何与业务记录一致");
                     }
                 }
                 var start = HeaderPoint();
@@ -76,14 +82,14 @@ internal static class LayoutInputChecks
                 Require(header.Record.X == obstacle.X + 20 + (int)(330 * scale), "真实鼠标直接穿越其他 Folder");
                 Move(new Point(start.X + dx, start.Y)); await Task.Delay(150);
                 await Release();
-                Require(Saved() is { } placed && placed.X == obstacle.X + 20 && placed.Y == obstacle.Y - (int)Math.Ceiling(48 * scale) - 12, "真实释放使用最近空位及既有间隙");
+                Require(Saved() is { } placed && placed.X == obstacle.X + 20 && placed.Y == obstacle.Y - (int)Math.Ceiling(48 * scale), "真实释放使用最近空位及零间距");
                 Require(workspace.Snapshot.Folders.Single(f => f.Folder.Id == obstacle.Id).Folder == obstacle, "释放不移动其他入口");
                 Geometry();
                 var collapsed = Saved();
                 Require(!(await workspace.ToggleFolderAsync(moving.Id)).Succeeded && Saved() == collapsed,
                     "释放后的折叠落点无法展开时不自动挪位");
-                var relocate = workspace.BeginLayout(moving.Id)!; relocate.BeginDrag(0, 0);
-                relocate.DragTo(0, obstacle.Y + (int)Math.Ceiling(obstacle.HeaderHeight * scale) + 12 - collapsed.Y);
+                var relocate = workspace.BeginLayout(moving.Id)!; relocate.BeginDrag(collapsed.X, collapsed.Y);
+                relocate.DragTo(collapsed.X, obstacle.Y + (int)Math.Ceiling(obstacle.HeaderHeight * scale));
                 Require((await workspace.CommitLayoutAsync(relocate)).Succeeded, "用户先将当前入口移到可展开位置");
                 runtime.Render(); await Task.Delay(150);
                 Require((await workspace.ToggleFolderAsync(moving.Id)).Succeeded, "隔离入口展开"); runtime.Render(); await Task.Delay(150);
@@ -95,23 +101,29 @@ internal static class LayoutInputChecks
                 Move(new Point(dividerPoint.X, dividerPoint.Y + (int)(12 * scale))); await Task.Delay(150);
                 Require(Saved() == before && Math.Abs(header.Record.HeaderHeight - before.HeaderHeight - 12) < .01, "真实分隔线预览只改变头部高度");
                 await Release();
-                Require(Saved() == before with { HeaderHeight = before.HeaderHeight + 12 }, "分隔线保存且展示高度、宽度和左侧不变");
+                Require(Saved() == before with { HeaderHeight = before.HeaderHeight + 12, BodyHeight = before.BodyHeight - 12 }, "分隔线保存且整体外框、宽度和左侧不变");
                 Geometry();
                 var cancelled = Saved(); start = HeaderPoint(); await Start(start);
                 Move(new Point(start.X + 30, start.Y + 20)); await Task.Delay(100);
                 WindowsDesktop.keybd_event(0x1B, 0, 0, UIntPtr.Zero); await Task.Delay(100);
                 WindowsDesktop.keybd_event(0x1B, 0, 2, UIntPtr.Zero);
                 await Wait(() => !runtime.Interacting); Mouse(4);
+                await Wait(() => (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) == 0
+                    && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0);
+                await Task.Delay(150);
                 Require(Saved() == cancelled && header.Record == cancelled, "真实 Esc 取消拖动并恢复窗口");
                 header.UpdateLayout(); dividerPoint = divider.PointToScreen(new Point(divider.ActualWidth / 2, divider.ActualHeight / 2));
                 await Start(dividerPoint); Move(new Point(dividerPoint.X, dividerPoint.Y + 6 * scale)); await Task.Delay(100);
                 WindowsDesktop.keybd_event(0x1B, 0, 0, UIntPtr.Zero); await Task.Delay(100); WindowsDesktop.keybd_event(0x1B, 0, 2, UIntPtr.Zero);
                 await Wait(() => !runtime.Interacting); Mouse(4);
+                await Wait(() => (WindowsDesktop.GetAsyncKeyState(0x1B) & 0x8000) == 0
+                    && (WindowsDesktop.GetAsyncKeyState(1) & 0x8000) == 0);
+                await Task.Delay(150);
                 Require(Saved() == cancelled && header.Record == cancelled, "真实 Esc 取消分隔线预览");
                 start = HeaderPoint(); await Start(start); Move(new Point(start.X - 10, start.Y + 10)); await Task.Delay(100);
                 var last = header.Record;
                 ReleaseCapture(); await Wait(() => !runtime.Interacting); Mouse(4);
-                Require(Saved() == last && header.Record == last, "丢失系统捕获以最后可提交布局结束");
+                Require(Saved() == cancelled && header.Record == cancelled, "丢失系统捕获取消预览并恢复原布局");
                 var saved = Saved(); start = HeaderPoint(); await Start(start);
                 Move(new Point(start.X + 25, start.Y)); await Task.Delay(100);
                 store.Fail = true; await Release();

@@ -7,4 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/Kage.Workspace/Kage.Workspace.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/KageDesktopTool/FolderDisplay.cs" Link="FolderDisplay.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/KageDesktopTool/ReleaseHistory.cs" Link="ReleaseHistory.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/KageDesktopTool/DesktopRecoveryJournal.cs" Link="DesktopRecoveryJournal.cs" /></ItemGroup>
 </Project>

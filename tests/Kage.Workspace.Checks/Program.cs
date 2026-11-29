@@ -1,4 +1,20 @@
-using Kage.Workspace;
+﻿using Kage.Workspace;
+
+// 子进程立即退出，证明恢复清单独立于 finally 仍可读取；不接触桌面或 Explorer。
+if (args.Length == 3 && args[0] == "--recovery-journal-child")
+{
+    var journal = new Kage.Desktop.DesktopRecoveryJournal(args[1], args[2], -42, 900, ["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    journal.CaptureSystemState(new { transparencyValuePresent = false, highContrastFlags = 0 });
+    File.WriteAllText(Path.Combine(args[2], "隔离内容.txt"), "中断后保留");
+    journal.BeforeExplorerRestart(["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]);
+    var cause = new IOException("原始恢复错误");
+    var errors = new List<Exception> { cause };
+    Directory.CreateDirectory(args[1] + ".tmp");
+    if (journal.TryCheckpoint("NeedsAttention", errors) || errors.Count != 2 || !ReferenceEquals(errors[0], cause)) return 24;
+    Directory.Delete(args[1] + ".tmp");
+    File.WriteAllText(Path.Combine(args[2], "清单失败后仍继续.txt"), "保留原因并继续外层清理");
+    Environment.Exit(23);
+}
 
 // 执行器契约检查的隔离子进程，只向执行器指定的证据目录写入。
 if (args.Length == 1 && args[0] == "--workflow-child")
@@ -7,13 +23,21 @@ if (args.Length == 1 && args[0] == "--workflow-child")
     if (evidence == null || !Path.IsPathFullyQualified(evidence)) return 2;
     Directory.CreateDirectory(evidence);
     File.WriteAllText(Path.Combine(evidence, "child.txt"), Environment.ProcessId.ToString());
-    if (File.Exists(Path.Combine(Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName, "hold")))
-        await Task.Delay(4000);
+    var fixture = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.FullName;
+    var hold = Path.Combine(fixture, "hold");
+    var waiting = System.Diagnostics.Stopwatch.StartNew();
+    while (File.Exists(hold))
+    {
+        if (waiting.Elapsed >= TimeSpan.FromSeconds(60)) return 3;
+        await Task.Delay(50);
+    }
     return 0;
 }
 
 if (args.Length == 3 && args[0] == "--interrupt-migration")
     return await MigrationRecoveryChecks.InterruptChild(args[1], args[2]);
+if (args.Length == 2 && args[0] == "--verify-note-format")
+    return await NotesChecks.VerifyFormatChild(args[1]);
 if (args.Length == 2 && args[0] == "--rollback-package")
 {
     UpgradeChecks.Rollback(args[1]);
@@ -22,6 +46,44 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("便签分隔线与外框独立，保存失败回退", NotesLayoutChecks.DividerAndRollback),
+    ("书签、便签面板和隐藏 Folder 共同占位，召唤与重启", NotesLayoutChecks.SharedOccupancyAndRestart),
+    ("便签八向固定物理对边，显示变化取消预览", NotesLayoutChecks.ResizeDirectionsAndDisplayChange),
+    ("新建 Folder 使用便签面板以外的剩余空间", NotesLayoutChecks.CreateFolderBesideNotes),
+    ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),
+    ("便签整体迁移保留原图、删除决定和个人同名文件", NotesChecks.MigrateArea),
+    ("较新工作区格式拒绝旧状态覆盖", NotesChecks.NewerWorkspaceFormat),
+    ("便签整体迁移中断后明确恢复，提交后继续使用新根", NotesChecks.InterruptedMigration),
+    ("便签整体迁移发现源变化后恢复原根", NotesChecks.MigrationSourceChanged),
+    ("便签隔离损坏原件，正常记录仍可保存和迁移", NotesChecks.IsolatedDamage),
+    ("便签格式保护副本随实际占用保留至新进程读写核对", NotesChecks.FormatProtection),
+    ("便签同名顺序、失败保护与重启", NotesChecks.SaveAndRestart),
+    ("便签回收恢复和永久删除防复活", NotesChecks.RecycleAndPurge),
+    ("便签资源清理保留共享、会话和未提交图片，容量按实际释放更新", NotesChecks.ResourceCleanup),
+    ("便签坏图独立修复、未知容量及原格式另存", NotesChecks.RepairAndExport),
+    ("便签原图及正文一同提交，失败后可重试", NotesChecks.SaveImageAndRestart),
+    ("便签字数、位置和原图容量边界分别生效", NotesChecks.ContentLimits),
+    ("便签损坏、丢失和离线不补建", NotesChecks.UnavailableArea),
+    ("便签初始化中断沿同一份数据恢复", NotesChecks.InterruptedInitialization),
+    ("完整行吸附最近容量与一次提交", RowSnappingChecks.NearestCapacity),
+    ("完整行吸附四向固定边同距与碰撞", RowSnappingChecks.FixedEdgesAndLimits),
+    ("完整行吸附触发取消刷新与保存回退", RowSnappingChecks.TriggersAndTransactions),
+    ("三视图独立档位保存失败与重启", ThreeViewChecks.ThreeViews),
+    ("三视图旧配置映射与损坏保护", ThreeViewChecks.LegacyViews),
+    ("三视图真实改名确认后保持位置", ThreeViewChecks.RenameKeepsPosition),
+    ("几何升级零间距单屏目标与跨缝预览", GeometryUpgradeChecks.TouchingAndSingleScreen),
+    ("几何升级首次接触反向与分隔线固定外框", GeometryUpgradeChecks.FirstContactAndDivider),
+    ("几何升级取消命令刷新与无变化保存", GeometryUpgradeChecks.CancelRefreshAndNoChange),
+    ("几何升级四向展开折叠八向物理固定边与去封顶", GeometryUpgradeChecks.EightEdgesAndLargeSize),
+    ("几何升级小数尺寸往返不保存", GeometryUpgradeChecks.FractionalReturnDoesNotSave),
+    ("几何升级任务栏目标屏和超大配置保护", GeometryUpgradeChecks.MonitorTargetAndOversizedConfiguration),
+    ("几何升级小数像素头部厚度上限", GeometryUpgradeChecks.FractionalHeaderMaximum),
+    ("几何升级小数分隔线逻辑尺寸不漂移", GeometryUpgradeChecks.FractionalDividerKeepsLogicalSize),
+    ("升级日志开发正式缺失身份与离线历史", ReleaseHistoryChecks.IdentityAndHistory),
+    ("有效显示窗口代际与迟到请求", FolderDisplayChecks.WindowLifetime),
+    ("有效显示正式与草稿内容策略", FolderDisplayChecks.ContentAndPreview),
+    ("有效显示工作区事务和多目标独立", FolderDisplayChecks.Transactions),
+    ("有效显示布局与环境来源", FolderDisplayChecks.LayoutAndEnvironment),
     ("尺寸受阻保留位置与立即反向", ResizeBoundaryChecks.ScreenAndFolders),
     ("尺寸四边分隔线受阻与 DPI 外缘", ResizeBoundaryChecks.DividerEdges),
     ("快捷方式显示名称保留实际类型", ContentViewChecks.ShortcutNames),
@@ -102,12 +164,15 @@ var tests = new (string Name, Func<Task> Run)[]
     ("中断迁移真实进程退出及重复恢复", MigrationRecoveryChecks.ProcessInterruptions),
     ("中断迁移逐项失败及配置保存后重试", MigrationRecoveryChecks.RetryFailures),
     ("中断迁移不同字节及归属冲突保留证据", MigrationRecoveryChecks.ConflictingContents),
+    ("全体显隐保留占位、失败回退与会话状态", DesktopVisibilityChecks.Session),
+    ("全体显隐开关兼容旧状态与保存失败", DesktopVisibilityChecks.Preference),
+    ("统一任务桌面范围兼容旧配置与重启", DesktopVisibilityChecks.TaskDesktopScope),
     ("桌面会话不可用保留内容及恢复状态", DesktopSessionChecks.Availability),
     ("桌面会话恢复不打断或重复文件移动", DesktopSessionChecks.DuringMove)
 };
 var failures = 0;
 // CI 白名单仅含隔离文件系统和业务计算；Shell、回收站及真实会话留给本机串行检查。
-var ciTypes = new HashSet<Type> { typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
+var ciTypes = new HashSet<Type> { typeof(NotesLayoutChecks), typeof(NotesChecks), typeof(DesktopVisibilityChecks), typeof(RowSnappingChecks), typeof(ThreeViewChecks), typeof(LayoutChecks), typeof(GeometryUpgradeChecks), typeof(ReleaseHistoryChecks), typeof(FolderDisplayChecks), typeof(ResizeBoundaryChecks), typeof(FourWayChecks),
     typeof(UpgradeLayoutChecks), typeof(DisplayChecks), typeof(AppearanceChecks) };
 if (args.Length > 0 && args[0] == "--suite" && (args.Length != 2 || args[1] != "ci"))
 { Console.Error.WriteLine("未知业务检查分组；可用 --suite ci。"); return 1; }

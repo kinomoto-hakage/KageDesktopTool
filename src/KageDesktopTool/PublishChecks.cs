@@ -18,6 +18,11 @@ internal static class PublishChecks
                 "System.Private.CoreLib.dll", "PresentationFramework.dll", "使用说明.md", "Assets/app-d.ico",
                 "Microsoft.WindowsAppRuntime.dll", "Microsoft.Windows.AppNotifications.Projection.dll" })
                 if (!File.Exists(Path.Combine(AppContext.BaseDirectory, file))) throw new IOException("发布包缺少：" + file);
+            var history = ReleaseHistory.Load(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Version!.ToString(3));
+            if (history.BuildLabel == "构建信息不完整" || history.ReadError != null)
+                throw new IOException("发布包构建身份或离线升级日志缺失／损坏。");
+            if (history.BuildLabel == "正式构建" && (history.CurrentVersion == null || File.Exists(Path.Combine(AppContext.BaseDirectory, "unpublished-changes.json"))))
+                throw new IOException("正式包必须收录当前版本，且不得包含未发布日志文件。");
             using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "KageDesktopTool.runtimeconfig.json")));
             var options = config.RootElement.GetProperty("runtimeOptions");
             if (options.TryGetProperty("framework", out _) || options.TryGetProperty("frameworks", out _))

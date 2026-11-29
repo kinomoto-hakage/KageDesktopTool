@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,13 +19,20 @@ namespace Kage.Desktop;
 // 验收真实 HWND 命中、物理鼠标和 OLE；Explorer 重启前拒绝存在文件操作的会话。
 internal static class DesktopRecoveryChecks
 {
-    internal static async Task RestartExplorerAsync(Func<Task> unavailable, Func<Task> restored)
+    internal static DesktopRecoveryJournal CreateJournal(string fixture, string evidence, string? shortcut = null)
+    {
+        if (!WindowsDesktop.GetCursorPos(out var cursor)) throw new IOException("无法保存入口光标位置。");
+        return new(Path.Combine(evidence, "recovery.json"), fixture, cursor.X, cursor.Y, ExplorerPaths(), shortcut);
+    }
+
+    internal static async Task RestartExplorerAsync(DesktopRecoveryJournal journal, Func<Task> unavailable, Func<Task> restored)
     {
         GetWindowThreadProcessId(WindowsDesktop.Host(), out var shellId);
         using var shell = Process.GetProcessById((int)shellId);
         if (shell.SessionId != Process.GetCurrentProcess().SessionId) throw new InvalidOperationException("桌面宿主不属于当前交互会话。");
         var reopen = ExplorerPaths();
         EnsureNoFileOperations(shell.Id);
+        journal.BeforeExplorerRestart(reopen);
         var attempted = false;
         try
         {
@@ -46,8 +54,9 @@ internal static class DesktopRecoveryChecks
         }
     }
 
-    internal static int Run(bool frosted = false)
+    internal static int Run(bool frosted = false, bool manualWinD = false)
     {
+        using var inputSession = new DesktopCheckSession("desktop-recovery-input");
         var fixture = Path.Combine(Path.GetTempPath(), "Kage-desktop-recovery-" + Guid.NewGuid().ToString("N"));
         var evidence = DesktopCheckSession.EvidenceFor("desktop-folder");
         Directory.CreateDirectory(fixture);
@@ -60,8 +69,13 @@ internal static class DesktopRecoveryChecks
         IntPtr explorerWindow = IntPtr.Zero;
         string[] reopen = [];
         var retainedName = "Kage-recovery-" + Guid.NewGuid().ToString("N");
+        var plannedShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), retainedName + ".lnk");
+        if (File.Exists(plannedShortcut)) throw new IOException("随机夹具快捷方式已存在。");
+        var journal = CreateJournal(fixture, evidence, plannedShortcut);
         string? retainedShortcut = null;
         var restartAttempted = false;
+        var restorationFailed = false;
+        var restorationErrors = new List<Exception>();
         var exit = 1;
         app.Startup += async (_, _) =>
         {
@@ -86,6 +100,13 @@ internal static class DesktopRecoveryChecks
                 File.WriteAllText(Path.Combine(retainedPath, "保留.txt"), "保留状态及字节");
                 Check((await workspace.DeleteFolderAsync(retainedId, FolderDeleteChoice.KeepContents)).Succeeded, "创建随机保留内容及真实链接");
                 retainedShortcut = new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.Single().ShortcutPath;
+                journal.ShortcutCreated(retainedShortcut);
+                // 与用户既有实例共存；仅重排隔离状态中的活动记录，不移动真实用户 Folder。
+                var fixtureStore = new JsonWorkspaceStore(Path.Combine(fixture, "状态"));
+                var fixtureState = fixtureStore.Read().State;
+                fixtureStore.Save(fixtureState with { Folders = DesktopCheckSession.PlaceRecords(fixtureState.Folders, WindowsDesktop.Displays().First(), Rect.Empty) });
+                workspace = new DesktopWorkspace(fixtureStore, new NoStartup());
+                Check((await workspace.InitializeAsync(WindowsDesktop.Displays())).Succeeded, "避开已有实例后重新加载隔离布局");
                 runtime = new Runtime(workspace);
                 runtime.Tray.Text = "Kage 恢复检查 " + Guid.NewGuid().ToString("N")[..8];
                 await WaitUntil(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable);
@@ -93,29 +114,42 @@ internal static class DesktopRecoveryChecks
                 var hotkeyProbe = WindowsDesktop.RegisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98, 0x4003, 0x4B);
                 if (hotkeyProbe) WindowsDesktop.UnregisterHotKey(new WindowInteropHelper(runtime.Controller).Handle, 98);
                 Check(runtime.HotkeyRegistered || !hotkeyProbe, "热键由控制器或现有应用占用，托盘创建入口继续有效");
-                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X,
-                    Top = first.Record.Y, Width = first.Width + 60, Height = first.Height + 60,
+                var fixtureScale = WindowsDesktop.Displays().First().Scale;
+                covering = new Window { Title = "Kage 会话验收普通应用", Left = first.Record.X / fixtureScale,
+                    Top = first.Record.Y / fixtureScale, Width = first.Surface.ActualWidth + 60, Height = first.Surface.ActualHeight + 60,
                     Background = Brushes.DarkBlue };
+                if (manualWinD)
+                {
+                    covering.Title = "Kage Win+D 实体按键检查";
+                    covering.Content = new TextBlock { Text = "请先点击此蓝色窗口。\n按一次 Win+D。\n不要切回其他窗口；等提示音或约8秒后，再按一次 Win+D。\n检查会自动记录，无需回复。",
+                        Foreground = Brushes.White, FontSize = 18, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18) };
+                }
                 covering.Show();
                 covering.Activate();
                 await Task.Delay(300);
-                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle, "普通应用覆盖 Folder，不抢占正常应用");
-                WinD();
+                await inputSession.Input.ClickAsync(DesktopInputTarget.For(null, covering, covering, () => new Point(40, 60)));
+                await WaitUntil(() => GetForegroundWindow() == new WindowInteropHelper(covering).Handle);
+                Check(true, "普通覆盖窗口通过真实点击取得前台");
+                var coverPoint = HeaderPoint(first);
+                Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle, "普通应用覆盖测试区域，不抢占正常应用");
+                await ToggleDesktop(true);
                 await Task.Delay(700);
-                await VerifyInput(first, "Win+D 进入");
+                first = await VerifyInput(first, "Win+D 进入");
                 Screenshot("11-WinD-进入.png");
-                WinD();
-                await Task.Delay(700);
-                Check(Hit(HeaderPoint(first)) == new WindowInteropHelper(covering).Handle, "Win+D 退出恢复普通应用的覆盖顺序");
+                File.AppendAllText(log, $"Win+D 退出前：前台={GetForegroundWindow()}；Folder={first.Handle}；覆盖窗口={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}\n");
+                await ToggleDesktop(false);
+                await WaitUntil(() => covering.WindowState != WindowState.Minimized);
+                Check(Hit(coverPoint) == new WindowInteropHelper(covering).Handle,
+                    $"Win+D 退出恢复普通应用的覆盖顺序：命中={Hit(coverPoint)}；覆盖={new WindowInteropHelper(covering).Handle}；状态={covering.WindowState}；可见={covering.IsVisible}；前台={GetForegroundWindow()}");
                 covering.Hide();
-                await VerifyInput(first, "Win+D 退出后显露");
+                first = await VerifyInput(first, "Win+D 退出后显露");
                 runtime.ShowSettings();
                 await Task.Delay(200);
                 var settings = app.Windows.OfType<SettingsWindow>().Single();
                 Check(settings.IsVisible && GetForegroundWindow() == new WindowInteropHelper(settings).Handle,
                     "设置独立显示并获得前台焦点");
                 settings.Close();
-                await VerifyInput(first, "关闭设置");
+                first = await VerifyInput(first, "关闭设置");
 
                 Check((await runtime.SelectIconAsync("b")).Succeeded, "Explorer 重启前保存非默认 B 方案");
                 var savedFolders = workspace.Snapshot.Folders.Select(item => item.Folder).ToArray();
@@ -132,6 +166,7 @@ internal static class DesktopRecoveryChecks
                 EnsureNoFileOperations(shellProcess.Id);
                 Check(!runtime.Moving && !runtime.Interacting && !runtime.ChangingFolder, "重启前本工具没有未完成文件或布局操作");
                 File.AppendAllText(log, $"准备重启：Explorer PID {shellId}，需恢复 {reopen.Length} 个实际目录窗口。\n");
+                journal.BeforeExplorerRestart(reopen);
                 restartAttempted = true;
                 shellProcess.Kill();
                 await shellProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
@@ -156,10 +191,10 @@ internal static class DesktopRecoveryChecks
                 TraySessionChecks.Verify(runtime, "b");
                 Check(workspace.Snapshot.IconChoice == "b", "Explorer 恢复保留已提交 B 图标及任务栏 DPI 尺寸");
                 await CheckTray();
-                await TraySessionChecks.SelectAsync(runtime, "c", evidence);
+                await TraySessionChecks.SelectAsync(runtime, inputSession.Input, "c");
                 Check(workspace.Snapshot.IconChoice == "c", "Explorer 恢复后真实菜单仍可切换并保存方案");
                 FileMoveChecks.DesktopVisibility(true);
-                await VerifyInput(first, "Explorer 重启恢复");
+                first = await VerifyInput(first, "Explorer 重启恢复");
                 Screenshot("11-Explorer-恢复.png");
                 await VerifyOle(first);
                 Check(new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.RetainedFolders.SequenceEqual(saved.RetainedFolders), "恢复及真实拖放后保留内容关联一致");
@@ -168,6 +203,8 @@ internal static class DesktopRecoveryChecks
             catch (Exception e) { File.AppendAllText(log, "失败：" + e + "\n"); Screenshot("11-会话失败.png"); }
             finally
             {
+                try { await inputSession.RestoreAsync(); }
+                catch (Exception error) { restorationErrors.Add(error); restorationFailed = true; exit = 1; }
                 if (restartAttempted)
                 {
                     try
@@ -177,13 +214,20 @@ internal static class DesktopRecoveryChecks
                         foreach (var path in reopen)
                             if (!existing.Contains(path, StringComparer.OrdinalIgnoreCase)) OpenExplorer(path);
                     }
-                    catch (Exception e) { File.AppendAllText(log, "恢复 Explorer 失败：" + e + "\n"); exit = 1; }
+                    catch (Exception e) { restorationErrors.Add(e); exit = 1; restorationFailed = true; }
                 }
-                if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero);
-                covering?.Close();
-                runtime?.Dispose();
-                FileMoveChecks.DesktopVisibility(false);
-                app.Shutdown();
+                Restore(() => { if (explorerWindow != IntPtr.Zero) WindowsDesktop.PostMessage(explorerWindow, 0x10, IntPtr.Zero, IntPtr.Zero); });
+                Restore(() => covering?.Close());
+                Restore(() => runtime?.Dispose());
+                Restore(() => FileMoveChecks.DesktopVisibility(false));
+                Restore(() => journal.RestoreCursor((x, y) => { if (!SetCursorPos(x, y)) throw new IOException("恢复入口光标失败。"); }));
+                try
+                {
+                    if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : "RestoringFiles", restorationErrors)) { restorationFailed = true; exit = 1; }
+                    if (restorationErrors.Count != 0) File.AppendAllText(log, "恢复错误：" + new AggregateException(restorationErrors) + "\n");
+                }
+                catch (Exception diagnostic) { restorationErrors.Add(diagnostic); Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
+                finally { app.Shutdown(); }
             }
         };
         try { app.Run(); }
@@ -203,44 +247,98 @@ internal static class DesktopRecoveryChecks
                 || !Path.GetFileName(full).StartsWith("Kage-desktop-recovery-", StringComparison.Ordinal))
                 throw new IOException("拒绝清理隔离目录之外的内容。");
             Directory.Delete(full, true);
+            if (!journal.TryCheckpoint(restorationFailed ? "NeedsAttention" : exit == 0 ? "Completed" : "FailedAndRestored", restorationErrors))
+            { Console.Error.WriteLine(new AggregateException(restorationErrors)); exit = 1; }
         }
         return exit;
+
+        void Restore(Action action)
+        {
+            try { action(); }
+            catch (Exception error) { restorationErrors.Add(error); restorationFailed = true; exit = 1; }
+        }
 
         void Check(bool condition, string description)
         { if (!condition) throw new Exception(description); File.AppendAllText(log, "通过：" + description + "\n"); }
 
-        async Task VerifyInput(FolderHeader header, string stage)
+        async Task<FolderHeader> VerifyInput(FolderHeader header, string stage)
         {
+            var folderId = header.FolderId;
             await Task.Delay(250);
             header.UpdateLayout();
             Check(WindowsDesktop.IsWindowVisible(header.Handle) && header.OwnsInputWindow(Hit(HeaderPoint(header))), stage + "：头部实际命中");
             Check(header.OwnsInputWindow(Hit(header.Contents.PointToScreen(new Point(25, 20)))), stage + "：展示部分实际命中");
-            var toggle = VisualChildren<Button>(header.HeaderInput).Single();
+            var toggle = header.ExpandButton;
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             var togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
             Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：折叠按钮真实命中");
-            Click(togglePoint);
-            await WaitUntil(() => !header.Record.Expanded);
+            await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
+            await WaitExpanded(false);
+            toggle = header.ExpandButton;
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             header.UpdateLayout();
             togglePoint = toggle.PointToScreen(new Point(toggle.ActualWidth / 2, toggle.ActualHeight / 2));
-            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + "：展开按钮真实命中");
-            Click(togglePoint);
-            await WaitUntil(() => header.Record.Expanded);
+            Check(header.OwnsInputWindow(Hit(togglePoint)), stage + $"：展开按钮真实命中；目标={header.Handle}；命中={Hit(togglePoint)}；落点={togglePoint}");
+            await inputSession.Input.ClickAsync(DesktopInputTarget.For(runtime!, header, toggle));
+            await WaitExpanded(true);
+            File.AppendAllText(log, $"{stage} 按钮后：前台={GetForegroundWindow()}；Folder={header.Handle}\n");
             await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             Check(true, stage + "：真实点击展开／折叠");
             var startX = header.Record.X;
-            var start = HeaderPoint(header);
-            await FileMoveChecks.PhysicalDrag(start, new Point(start.X + 24, start.Y + 10));
+            var startY = header.Record.Y;
+            await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, header.NameDisplay), async hold =>
+            {
+                await hold.MoveAsync(hold.Start + new Vector(24, 10));
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.X == startX + 24 && header.Record.Y == startY + 10,
+                    stage + "：真实拖动未产生预期的位置预览");
+            });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.X == startX + 24, stage + "：真实鼠标拖动位置已保存");
+            var moved = ReadSaved();
+            Check(moved.X == startX + 24 && moved.Y == startY + 10 && moved.X == header.Record.X && moved.Y == header.Record.Y,
+                stage + "：真实鼠标拖动位置已保存");
             var grip = header.ResizeGrip;
             var width = header.Record.HeaderWidth;
-            var resize = grip.PointToScreen(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2));
-            await FileMoveChecks.PhysicalDrag(resize, new Point(resize.X + 18, resize.Y + 12));
+            var height = header.Record.BodyHeight;
+            await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, grip), async hold =>
+            {
+                // 纵向拖过完整行吸附的间隔，避免短拖预览增高但松手合法吸附回原高度。
+                await hold.MoveAsync(hold.Start + new Vector(18, 120));
+                await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.HeaderWidth > width + 10 && header.Record.BodyHeight > height + 7,
+                    stage + "：真实缩放未产生预期的宽高预览");
+                File.AppendAllText(log, $"{stage} 缩放预览：{width:F2}×{height:F2} → {header.Record.HeaderWidth:F2}×{header.Record.BodyHeight:F2}\n");
+            });
             await WaitUntil(() => !runtime!.Interacting);
-            Check(header.Record.HeaderWidth > width + 10, stage + "：真实鼠标缩放已保存");
+            var resized = ReadSaved();
+            File.AppendAllText(log, $"{stage} 缩放落盘：{resized.HeaderWidth:F2}×{resized.BodyHeight:F2}；窗口：{header.Record.HeaderWidth:F2}×{header.Record.BodyHeight:F2}\n");
+            Check(resized.HeaderWidth > width + 10 && resized.BodyHeight > height + 7
+                && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
+                stage + "：真实鼠标缩放已保存");
+            return header;
+
+            FolderRecord ReadSaved() => new JsonWorkspaceStore(Path.Combine(fixture, "状态")).Read().State.Folders
+                .Single(folder => folder.Id == folderId);
+
+            async Task WaitExpanded(bool expanded)
+            {
+                var originalHandle = header.Handle;
+                try
+                {
+                    await WaitUntil(() => runtime!.Headers.TryGetValue(folderId, out var current)
+                        && WindowsDesktop.IsWindowVisible(current.Handle) && current.Record.Expanded == expanded);
+                }
+                catch (TimeoutException error)
+                {
+                    var current = runtime!.Headers.GetValueOrDefault(folderId);
+                    var feedback = string.Join("；", runtime.Feedback.Entries.Take(3).Select(item => item.Title + " " + item.Summary));
+                    bool saved;
+                    try { saved = ReadSaved().Expanded; }
+                    catch (Exception readError) { throw new AggregateException($"{stage}：展开状态超时且未能读取落盘状态。", error, readError); }
+                    throw new InvalidOperationException($"{stage}：期待展开={expanded}；原 HWND={originalHandle}；当前 HWND={current?.Handle}；当前展开={current?.Record.Expanded}；磁盘展开={saved}；近期结果={feedback}。", error);
+                }
+                header = runtime!.Headers[folderId];
+                Check(ReadSaved().Expanded == expanded, stage + $"：真实展开标记已持久化={expanded}；HWND {originalHandle}→{header.Handle}");
+            }
         }
 
         async Task VerifyOle(FolderHeader header)
@@ -278,38 +376,125 @@ internal static class DesktopRecoveryChecks
                 && File.ReadAllBytes(Path.Combine(targetPath, "恢复拖放.bin")).SequenceEqual(new byte[] { 0, 42, 255 }), "恢复后展示部分实际 OLE 拖出字节及源消失");
         }
 
+        async Task ToggleDesktop(bool enter)
+        {
+            if (!manualWinD) { await WinD(inputSession, app); return; }
+            var phase = enter ? "EnterReady" : "ExitReady";
+            File.WriteAllText(Path.Combine(evidence, "manual-wind.json"), JsonSerializer.Serialize(new
+            { phase, processId = Environment.ProcessId, window = new WindowInteropHelper(covering!).Handle.ToInt64(), utc = DateTime.UtcNow }));
+            File.AppendAllText(log, $"等待实体 Win+D：{phase}。\n");
+            if (!enter) System.Media.SystemSounds.Beep.Play();
+            await DesktopCheckSession.WaitAsync(() => covering!.WindowState == (enter ? WindowState.Minimized : WindowState.Normal)
+                && (WindowsDesktop.GetAsyncKeyState(0x5B) & 0x8000) == 0 && (WindowsDesktop.GetAsyncKeyState(0x5C) & 0x8000) == 0
+                && (WindowsDesktop.GetAsyncKeyState(0x44) & 0x8000) == 0,
+                "尚未观察到实体显示桌面操作及按键释放", 1800, 100);
+            File.AppendAllText(log, $"实体 Win+D 已观察：{phase}；状态={covering!.WindowState}；按键已释放。\n");
+        }
+
         async Task CheckTray()
         {
-            AutomationElement? button = null;
-            var overflowOpened = false;
-            await WaitUntil(() =>
+            using var input = new DesktopCheckSession("desktop-recovery-tray");
+            GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var shellId);
+            bool Tray(string name) => name.Contains(runtime!.Tray.Text, StringComparison.Ordinal);
+            bool Overflow(string name) => name is "显示隐藏的图标" or "Show hidden icons";
+            AutomationElement? Find(Func<string, bool> matches) => AutomationElement.RootElement
+                .FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, (int)shellId)).Cast<AutomationElement>()
+                .SelectMany(window => window.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>())
+                .FirstOrDefault(element => matches(element.Current.Name) && !element.Current.IsOffscreen
+                    && element.Current.BoundingRectangle.Width > 0);
+            Point Verify(Func<string, bool> matches, AutomationElement? known = null)
             {
-                var buttons = AutomationElement.RootElement.FindAll(TreeScope.Descendants,
+                var button = known ?? Find(matches) ?? throw new InvalidOperationException("托盘目标尚未可见。");
+                if (!matches(button.Current.Name) || button.Current.IsOffscreen) throw new InvalidOperationException("托盘目标已变化。");
+                var bounds = button.Current.BoundingRectangle;
+                var point = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+                var nativeHit = Hit(point);
+                var nativeRoot = GetAncestor(nativeHit, 2);
+                GetWindowThreadProcessId(nativeRoot, out var actualProcess);
+                if (actualProcess != shellId) throw new InvalidOperationException($"托盘落点被非 Shell 窗口遮挡：{nativeHit}/{nativeRoot}。");
+                // 全局 UIA.FromPoint 会把整屏透明 WPF 视口当作命中对象；
+                // 先按物理像素取得真实 Shell HWND，再在该窗口内核对按钮。
+                var root = AutomationElement.FromHandle(nativeRoot);
+                var identity = button.GetRuntimeId();
+                var actualButtons = root.FindAll(TreeScope.Subtree,
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>()
-                    .ToArray();
-                button = buttons.FirstOrDefault(element => element.Current.Name.Contains(runtime!.Tray.Text, StringComparison.Ordinal)
-                    && !element.Current.IsOffscreen && element.Current.BoundingRectangle.Width > 0);
-                if (button == null && !overflowOpened)
+                    .Where(element => !element.Current.IsOffscreen && element.Current.BoundingRectangle.Contains(point)).ToArray();
+                if (actualButtons.Any(element => element.GetRuntimeId().SequenceEqual(identity))) return point;
+                throw new InvalidOperationException($"原生窗口内未命中目标托盘按钮：目标={button.Current.Name}；矩形={bounds}；落点={point}；窗口={nativeHit}/{nativeRoot}；实际候选={string.Join(',', actualButtons.Select(element => element.Current.Name))}");
+            }
+            async Task<DesktopInputTarget> Ready(Func<string, bool> matches, string description)
+            {
+                Point? previous = null; var stable = 0;
+                string? lastFailure = null;
+                try { await WaitUntil(() =>
                 {
-                    var overflow = buttons.FirstOrDefault(element => element.Current.Name is "显示隐藏的图标" or "Show hidden icons");
-                    if (overflow != null)
+                    try
                     {
-                        var bounds = overflow.Current.BoundingRectangle;
-                        Click(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
-                        overflowOpened = true;
+                        var point = Verify(matches);
+                        stable = previous == point ? stable + 1 : 1; previous = point;
+                        return stable >= 4;
+                    }
+                    catch (InvalidOperationException error) { lastFailure = error.Message; stable = 0; return false; }
+                    catch (ElementNotAvailableException error) { lastFailure = error.Message; stable = 0; return false; }
+                }); }
+                catch { File.AppendAllText(log, $"托盘目标准备失败：{description}；最后观测={lastFailure}\n"); throw; }
+                var prepared = previous!.Value;
+                var current = Find(matches) ?? throw new InvalidOperationException("稳定后的托盘目标已消失。");
+                File.AppendAllText(log, $"托盘稳定命中：{description}；落点={prepared}；实际窗口={Hit(prepared)}。\n");
+                return new DesktopInputTarget(app.Dispatcher, description, () => Task.FromResult(Verify(matches, current)), () => Verify(matches, current),
+                    observe: point =>
+                    {
+                        if (point == null) { WindowsDesktop.GetCursorPos(out var cursor); point = new Point(cursor.X, cursor.Y); }
+                        var hit = Hit(point.Value); GetWindowThreadProcessId(hit, out var process);
+                        return new(point.Value, hit, $"目标={description}；Shell PID={shellId}；现场窗口PID={process}");
+                    });
+            }
+            var overflowOpened = false;
+            try
+            {
+                var trayVisible = false;
+                try { Verify(Tray); trayVisible = true; }
+                catch (InvalidOperationException) { }
+                catch (ElementNotAvailableException) { }
+                if (!trayVisible)
+                {
+                    await input.Input.ClickAsync(await Ready(Overflow, "Explorer 托盘溢出入口"));
+                    overflowOpened = true;
+                }
+                var target = await Ready(Tray, "恢复后唯一的隔离托盘按钮");
+                Check(true, "Explorer 原生通知区域有稳定且真实命中的恢复托盘按钮");
+                File.AppendAllText(log, $"系统双击间隔={System.Windows.Forms.SystemInformation.DoubleClickTime}ms。\n");
+                await input.Input.DoubleClickAsync(target, System.Windows.Forms.SystemInformation.DoubleClickTime);
+                await WaitUntil(() => app.Windows.OfType<SettingsWindow>().Any(window => window.IsVisible));
+                Check(true, "恢复后真实双击托盘打开唯一设置窗口");
+                app.Windows.OfType<SettingsWindow>().Single().Close();
+            }
+            finally
+            {
+                try
+                {
+                    if (overflowOpened)
+                    {
+                        var visible = false;
+                        try { Verify(Tray); visible = true; }
+                        catch (InvalidOperationException) { }
+                        catch (ElementNotAvailableException) { }
+                        GetWindowThreadProcessId(GetForegroundWindow(), out var foregroundProcess);
+                        if (visible && foregroundProcess == shellId)
+                        {
+                            Point Cursor() { WindowsDesktop.GetCursorPos(out var cursor); return new Point(cursor.X, cursor.Y); }
+                            await input.Input.KeyAsync(new DesktopInputTarget(app.Dispatcher, "本次打开的托盘溢出面板", () => Task.FromResult(Cursor()), Cursor,
+                                () =>
+                                {
+                                    GetWindowThreadProcessId(GetForegroundWindow(), out var active);
+                                    if (active != shellId) throw new InvalidOperationException("托盘面板已失去前台，停止发送 Esc。");
+                                }), 0x1B);
+                        }
                     }
                 }
-                return button != null;
-            });
-            Check(button != null, "Explorer 原生通知区域有恢复后的托盘按钮");
-            var rectangle = button!.Current.BoundingRectangle;
-            var point = new Point(rectangle.Left + rectangle.Width / 2, rectangle.Top + rectangle.Height / 2);
-            Click(point);
-            await Task.Delay(70);
-            Click(point);
-            await WaitUntil(() => app.Windows.OfType<SettingsWindow>().Any(window => window.IsVisible));
-            Check(true, "恢复后真实双击托盘打开唯一设置窗口");
-            app.Windows.OfType<SettingsWindow>().Single().Close();
+                finally { await input.RestoreAsync(); }
+            }
         }
 
         void CloseResults() { foreach (var window in app.Windows.OfType<MoveDialog>().ToArray()) window.Close(); }
@@ -339,7 +524,7 @@ internal static class DesktopRecoveryChecks
         }
     }
 
-    private static string[] ExplorerPaths()
+    internal static string[] ExplorerPaths()
     {
         var paths = new List<string>();
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
@@ -394,16 +579,13 @@ internal static class DesktopRecoveryChecks
         }
     }
     private static Point HeaderPoint(FolderHeader header)
-    { WindowsDesktop.GetWindowRect(header.Handle, out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
+    { header.TryGetVisibleBounds(out var rectangle); return new(rectangle.Left + 65, rectangle.Top + 24); }
     private static IntPtr Hit(Point point) => WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)point.X, Y = (int)point.Y });
-    private static void Click(Point point)
-    { SetCursorPos((int)point.X, (int)point.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
-    private static void WinD()
+    private static Task WinD(DesktopCheckSession session, Application app)
     {
-        WindowsDesktop.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x44, 0, 0, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x44, 0, 2, UIntPtr.Zero);
-        WindowsDesktop.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+        Point Cursor() { WindowsDesktop.GetCursorPos(out var cursor); return new Point(cursor.X, cursor.Y); }
+        return session.Input.KeyAsync(new DesktopInputTarget(app.Dispatcher, "真实 Win+D 系统快捷键",
+            () => Task.FromResult(Cursor()), Cursor), 0x44, 0x5B);
     }
     private static async Task WaitUntil(Func<bool> condition)
     {
@@ -417,9 +599,10 @@ internal static class DesktopRecoveryChecks
         public string? ReadCommand() => null;
         public void WriteCommand(string? command) => throw new InvalidOperationException("会话检查不应修改自启。");
     }
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? title);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }

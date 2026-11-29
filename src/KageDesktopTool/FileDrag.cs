@@ -13,7 +13,8 @@ namespace Kage.Desktop;
 internal static class FileDrag
 {
     internal static bool CanReceive => !Runtime.Current.Exiting && (!Runtime.Current.Moving || Runtime.Current.DraggingFiles)
-        && !Runtime.Current.Interacting && !Runtime.Current.Workspace.Snapshot.RecoveryRequired;
+        && !Runtime.Current.Interacting && !Runtime.Current.ApplyingFolderVisibility
+        && Runtime.Current.Workspace.Snapshot is { RecoveryRequired: false, FoldersVisible: true };
 
     internal static Task ReceiveAsync(Guid folderId, string[] paths) => paths.Length == 0 || !CanReceive
         ? Task.CompletedTask : Runtime.Current.MoveFilesAsync(paths, MoveTarget.Folder(folderId));
@@ -21,14 +22,18 @@ internal static class FileDrag
     internal static void Receive(FolderHeader header)
     {
         header.AllowDrop = true;
-        header.PreviewDragOver += (_, e) =>
+        void DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = CanReceive && e.Data.GetDataPresent(DataFormats.FileDrop)
-                ? DragDropEffects.Move : DragDropEffects.None;
+            header.ReceivingFiles = CanReceive && e.Data.GetDataPresent(DataFormats.FileDrop);
+            e.Effects = header.ReceivingFiles ? DragDropEffects.Move : DragDropEffects.None;
             e.Handled = true;
-        };
+        }
+        header.PreviewDragEnter += DragOver;
+        header.PreviewDragOver += DragOver;
+        header.PreviewDragLeave += (_, _) => header.ReceivingFiles = false;
         header.PreviewDrop += async (_, e) =>
         {
+            header.ReceivingFiles = false;
             // 本程序拥有实际移动；不给外部源全局 Move 标志，避免删除跳过或失败的源。
             e.Effects = DragDropEffects.None;
             e.Handled = true;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -112,12 +113,14 @@ internal static class SettingsNotificationChecks
                 Check(Descendants<Expander>(settings).Single(row => Equals(row.Tag, reading.Id)).IsExpanded,
                     "再次查看同一通知重新展开对应详情，普通刷新仍保留阅读位置");
                 var style = runtime.CreateAppearance(folder.Folder.Id)!;
-                style.Show(); style.UpdateLayout();
-                Check(style.Title == "Folder 样式", "样式统一标题");
+                style.Show();
+                style.Categories.SelectedItem = style.MaterialTab;
+                style.UpdateLayout();
+                Check(style.Title == $"Folder 样式 · {folder.Folder.Name}", "样式标题标明目标 Folder");
                 var percent = Descendants<TextBlock>(style).Single(text => text.Text == "32%");
-                var endpoint = Descendants<TextBlock>(style).Single(text => text.Text == "完全透明");
+                var endpoint = Descendants<TextBlock>(style).Single(text => text.Text == "0% 不透明 · 100% 完全透明");
                 Check(percent.PointToScreen(new Point()).X >= style.Transparency.PointToScreen(new Point(style.Transparency.ActualWidth, 0)).X
-                    && endpoint.ActualWidth > 0, "实际 DPI 的百分比与完全透明标签位于滑块右侧");
+                    && endpoint.IsVisible, "实际 DPI 的百分比位于滑块右侧，透明度两端含义可见");
                 style.Transparency.Value = 75;
                 style.SelectColor("#123456");
                 store.FailNext = true;
@@ -189,16 +192,28 @@ internal static class SettingsNotificationChecks
         var centerOpened = false;
         while (DateTime.UtcNow < deadline)
         {
-            var items = AutomationElement.RootElement.FindAll(TreeScope.Descendants, Condition.TrueCondition);
-            foreach (AutomationElement item in items)
+            var surfaces = AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)
+                .Cast<AutomationElement>().Where(NotificationSurface).Concat(NativeNotificationSurfaces()).ToArray();
+            var matches = new List<Rect>();
+            foreach (var surface in surfaces)
             {
-                try
+                AutomationElementCollection items;
+                try { items = surface.FindAll(TreeScope.Descendants, Condition.TrueCondition); }
+                catch (ElementNotAvailableException) { continue; }
+                foreach (AutomationElement item in items)
                 {
-                    if (item.Current.Name.Contains(marker, StringComparison.Ordinal) && !item.Current.IsOffscreen && item.Current.BoundingRectangle.Width > 0)
-                        return item.Current.BoundingRectangle;
+                    try
+                    {
+                        var current = item.Current; var bounds = current.BoundingRectangle;
+                        if (NormalizeNotificationText(current.Name).Contains(NormalizeNotificationText(marker), StringComparison.OrdinalIgnoreCase)
+                            && !current.IsOffscreen && bounds.Width > 0 && bounds.Height > 0)
+                            matches.Add(bounds);
+                    }
+                    catch (ElementNotAvailableException) { }
                 }
-                catch (ElementNotAvailableException) { }
             }
+            // 仍须本次唯一 marker；选文字的小范围，避免点击聚合父面板的中心。
+            if (matches.Count != 0) return matches.OrderBy(bounds => bounds.Width * bounds.Height).First();
             if (!centerOpened && DateTime.UtcNow > deadline.AddSeconds(-12))
             {
                 centerOpened = true;
@@ -207,10 +222,31 @@ internal static class SettingsNotificationChecks
                 WindowsDesktop.keybd_event(0x4E, 0, 2, UIntPtr.Zero);
                 WindowsDesktop.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
                 System.Threading.Thread.Sleep(800);
+                // 打开通知中心后给新的 UI 树完整等待时间。
+                deadline = DateTime.UtcNow.AddSeconds(15);
             }
             System.Threading.Thread.Sleep(150);
         }
         var evidence = DesktopCheckSession.EvidenceFor("desktop-folder");
+        var diagnostic = new List<string>();
+        foreach (var surface in NativeNotificationSurfaces())
+        {
+            try
+            {
+                diagnostic.Add($"原生通知面：{surface.Current.Name}／{surface.Current.ClassName}");
+                foreach (AutomationElement item in surface.FindAll(TreeScope.Descendants, Condition.TrueCondition))
+                {
+                    try
+                    {
+                        var current = item.Current;
+                        diagnostic.Add($"{current.ControlType.ProgrammaticName}／{current.AutomationId}／{current.Name}／Offscreen={current.IsOffscreen}／{current.BoundingRectangle}");
+                    }
+                    catch (ElementNotAvailableException) { }
+                }
+            }
+            catch (ElementNotAvailableException) { }
+        }
+        File.WriteAllText(Path.Combine(evidence, "upgrade-03-notification-uia.txt"), string.Join("\n", diagnostic));
         var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
         using (var bitmap = new System.Drawing.Bitmap(screen.Width, screen.Height))
         {
@@ -220,6 +256,70 @@ internal static class SettingsNotificationChecks
         }
         throw new Exception("Windows 通知文字未出现在实际 UIAutomation 树，不能宣称真实点击通过。");
     }
+
+    private static bool NotificationSurface(AutomationElement element)
+    {
+        try
+        {
+            var current = element.Current;
+            if (current.IsOffscreen || current.BoundingRectangle.Width <= 0 || current.BoundingRectangle.Height <= 0) return false;
+            if (current.ClassName == "Shell_TrayWnd") return true;
+            if (current.ClassName is not ("Windows.UI.Core.CoreWindow" or "XamlExplorerHostIslandWindow")) return false;
+            if (current.Name.Contains("通知", StringComparison.Ordinal) || current.Name.Contains("Notification", StringComparison.OrdinalIgnoreCase)) return true;
+            using var process = System.Diagnostics.Process.GetProcessById(current.ProcessId);
+            return process.ProcessName is "ShellExperienceHost" or "ShellHost";
+        }
+        catch (ElementNotAvailableException) { return false; }
+        catch (ArgumentException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private static string NormalizeNotificationText(string value) => new(value.Normalize(NormalizationForm.FormKC)
+        .Where(character => !char.IsWhiteSpace(character)
+            && char.GetUnicodeCategory(character) != System.Globalization.UnicodeCategory.Format).ToArray());
+
+    // 通知中心可有真实 HWND 和完整 UIA provider，却不出现在桌面 UIA Children 中。
+    private static IEnumerable<AutomationElement> NativeNotificationSurfaces()
+    {
+        var elements = new List<AutomationElement>();
+        var visited = new HashSet<IntPtr>();
+        Add(GetForegroundWindow());
+        var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        foreach (var y in new[] { 80, 200, 400 })
+            Add(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = screen.Right - 100, Y = screen.Top + y }));
+        EnumWindows((window, _) =>
+        {
+            if (!WindowsDesktop.IsWindowVisible(window)) return true;
+            Add(window);
+            return true;
+        }, IntPtr.Zero);
+        return elements;
+
+        void Add(IntPtr candidate)
+        {
+            var window = GetAncestor(candidate, 2);
+            if (window == IntPtr.Zero || !visited.Add(window)) return;
+            var className = new StringBuilder(256); GetClassName(window, className, className.Capacity);
+            if (className.ToString() is not ("Windows.UI.Core.CoreWindow" or "XamlExplorerHostIslandWindow")) return;
+            try
+            {
+                GetWindowThreadProcessId(window, out var processId);
+                using var process = System.Diagnostics.Process.GetProcessById((int)processId);
+                if (process.ProcessName is "ShellExperienceHost" or "ShellHost")
+                    elements.Add(AutomationElement.FromHandle(window));
+            }
+            catch (ElementNotAvailableException) { }
+            catch (ArgumentException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+    }
+
+    private delegate bool EnumWindowProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowProc callback, IntPtr parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int capacity);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
 
     private static async Task WaitUntil(Func<bool> check)
     {

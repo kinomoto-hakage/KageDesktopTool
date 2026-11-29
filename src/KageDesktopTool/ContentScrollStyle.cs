@@ -1,7 +1,8 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
+using System.Globalization;
 
 namespace Kage.Desktop;
 
@@ -9,16 +10,17 @@ internal static class ContentScrollStyle
 {
     internal static void Apply(ListBox items)
     {
-        // 保留标准 Track 与滚动命令；轨道和滑块仍有 14 DIP 的命中宽度。
+        // 保留系统标准操作宽度；仅滑块绘制收窄为6 DIP。
         items.Resources[typeof(ScrollBar)] = (Style)XamlReader.Parse("""
             <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ScrollBar">
-              <Setter Property="Width" Value="14"/>
-              <Setter Property="MinWidth" Value="14"/>
+              <Setter Property="Width" Value="{{WIDTH}}"/>
+              <Setter Property="MinWidth" Value="{{WIDTH}}"/>
+              <Setter Property="Margin" Value="0,2,2,2"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ScrollBar">
-                    <Border Background="#18000000" CornerRadius="7" Margin="1,0">
+                    <Border Background="#0AFFFFFF" CornerRadius="6" Margin="0">
                       <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True"
                              Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
                              Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
@@ -28,9 +30,15 @@ internal static class ContentScrollStyle
                           </RepeatButton>
                         </Track.DecreaseRepeatButton>
                         <Track.Thumb>
-                          <Thumb MinHeight="24" Margin="2,1" Background="#B8FFFFFF">
+                          <Thumb MinHeight="24" Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
                             <Thumb.Template>
-                              <ControlTemplate TargetType="Thumb"><Border Background="{TemplateBinding Background}" CornerRadius="5"/></ControlTemplate>
+                              <ControlTemplate TargetType="Thumb">
+                              <Grid Background="Transparent"><Border x:Name="grip" Width="6" Background="{TemplateBinding Background}" CornerRadius="3"/></Grid>
+                              <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="grip" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/></Trigger>
+                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="grip" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/></Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
                             </Thumb.Template>
                           </Thumb>
                         </Track.Thumb>
@@ -45,6 +53,6 @@ internal static class ContentScrollStyle
                 </Setter.Value>
               </Setter>
             </Style>
-            """);
+            """.Replace("{{WIDTH}}", SystemParameters.VerticalScrollBarWidth.ToString(CultureInfo.InvariantCulture)));
     }
 }

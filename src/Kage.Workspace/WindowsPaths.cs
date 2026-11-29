@@ -40,9 +40,19 @@ internal static class WindowsPaths
     }
 
     internal static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    internal static string NativePath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
+        : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+
+    internal static ulong AvailableBytes(string path)
+    {
+        if (!GetDiskFreeSpaceEx(NativePath(path), out var available, out _, out _))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法核对存储目录的可用空间：{path}");
+        return available;
+    }
+
     internal static void CreateExclusive(string path)
     {
-        if (!CreateDirectory(path, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"创建内容文件夹失败：{path}");
+        if (!CreateDirectory(NativePath(path), IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), $"创建内容文件夹失败：{path}");
     }
 
     internal static bool HasIdentity(string path, Guid id)
@@ -89,4 +99,6 @@ internal static class WindowsPaths
     }
     [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateDirectory(string path, IntPtr security);
+    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetDiskFreeSpaceEx(string path, out ulong available, out ulong capacity, out ulong totalFree);
 }

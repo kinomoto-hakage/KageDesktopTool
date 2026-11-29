@@ -16,7 +16,7 @@ public sealed partial class DesktopWorkspace
                 CheckFolderSource(folder);
                 if (name == folder.Name) return new(Outcome.Success, "名称未改变。", source);
                 var target = Path.Combine(folder.ContentRoot ?? state.Root, name);
-                bool Taken(string path) => (!string.Equals(path, source, StringComparison.OrdinalIgnoreCase) && WindowsPaths.Exists(path))
+                bool Taken(string path) => IsNotesArea(path) || (!string.Equals(path, source, StringComparison.OrdinalIgnoreCase) && WindowsPaths.Exists(path))
                     || state.Folders.Any(other => other.Id != id && string.Equals(other.Name, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase));
                 if (Taken(target))
                 {

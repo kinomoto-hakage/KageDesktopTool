@@ -52,10 +52,16 @@ internal sealed class RootMigrationDialog : Window
 
     internal void Cancel()
     {
-        if (finished || recovering) return;
+        if (finished || recovering || cancellation.IsCancellationRequested) return;
         cancellation.Cancel();
         status.Text = "已请求取消，正在停止迁移并尝试恢复原内容及快捷方式。请等待结果。";
         CancelButton.IsEnabled = false;
+    }
+
+    internal void CloseBeforeStart()
+    {
+        finished = true;
+        Close();
     }
 
     internal Task<OperationResult> StartAsync(IDesktopWorkspace workspace, string target)

@@ -9,16 +9,26 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Title>Kage 桌面工具</Title>
-    <Version>1.1.3</Version>
+    <Version>1.2.0</Version>
+    <!-- 普通编译与人工包始终默认为开发身份；正式打包必须显式指定。 -->
+    <KageBuildChannel Condition="'$(KageBuildChannel)' == ''">Development</KageBuildChannel>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Assets/app-d.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="Assets/release-history.json" Link="release-history.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets/unpublished-changes.json" Link="unpublished-changes.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(KageBuildChannel)' == 'Development'" />
     <Content Include="../../tools/windows/checks.json" Link="checks.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+    <PackageReference Include="SkiaSharp" Version="4.157.0" GeneratePathProperty="true" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.157.0" GeneratePathProperty="true" />
+    <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.0" GeneratePathProperty="true" />
+    <Content Include="$(PkgSkiaSharp)/LICENSE.txt" Link="licenses/SkiaSharp-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgSkiaSharp)' != ''" />
+    <Content Include="$(PkgSkiaSharp_NativeAssets_Win32)/THIRD-PARTY-NOTICES.txt" Link="licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgSkiaSharp_NativeAssets_Win32)' != ''" />
+    <Content Include="$(PkgMagick_NET-Q8-x64)/Notice.txt" Link="licenses/MagickNetNotice.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgMagick_NET-Q8-x64)' != ''" />
     <Content Include="../../docs/使用说明.md" Link="使用说明.md" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Kage.Workspace/Kage.Workspace.csproj" />
     <!-- 正式图标随源码维护，构建与发布均不依赖原型目录。 -->
@@ -28,4 +38,12 @@
     <Resource Include="Assets/app-c.png" />
     <Resource Include="Assets/app-d.png" />
   </ItemGroup>
+  <Target Name="GenerateKageBuildIdentity" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(KageBuildChannel)' != 'Development' and '$(KageBuildChannel)' != 'Official'" Text="KageBuildChannel 必须为 Development 或 Official。" />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)build-info.json" Lines="{&quot;schemaVersion&quot;:1,&quot;channel&quot;:&quot;$(KageBuildChannel)&quot;,&quot;version&quot;:&quot;$(Version)&quot;}" Overwrite="true" Encoding="UTF-8" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Content Include="$(IntermediateOutputPath)build-info.json" Link="build-info.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

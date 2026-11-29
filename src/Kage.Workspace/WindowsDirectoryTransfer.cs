@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
 namespace Kage.Workspace;
@@ -66,6 +67,87 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
         RemoveCopiedContents(source, destination);
     }
 
+    internal static void CopyVerified(string source, string destination, CancellationToken cancellation)
+    {
+        CopyContents(source, destination, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        VerifyTree(source, destination);
+    }
+
+    internal static void RemoveVerifiedCopy(string copy, string authoritative)
+    {
+        VerifySubset(copy, authoritative);
+        RemoveCopiedContents(copy, authoritative);
+    }
+
+    internal static IDisposable HoldFilesForVerification(string directory, CancellationToken cancellation)
+    {
+        var held = new VerificationHandles();
+        try
+        {
+            Visit(new DirectoryInfo(directory));
+            return held;
+        }
+        catch { held.Dispose(); throw; }
+
+        void Visit(FileSystemInfo entry)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException($"无法锁定重解析内容：{entry.FullName}");
+            if (entry is FileInfo) held.Streams.Add(File.OpenRead(entry.FullName));
+            foreach (var name in NamedStreams(entry.FullName).Keys) held.Streams.Add(File.OpenRead(entry.FullName + name));
+            if (entry is DirectoryInfo folder)
+                foreach (var child in folder.EnumerateFileSystemInfos()) Visit(child);
+        }
+    }
+
+    private sealed class VerificationHandles : IDisposable
+    {
+        internal List<FileStream> Streams { get; } = [];
+        public void Dispose()
+        {
+            foreach (var stream in Streams) stream.Dispose();
+        }
+    }
+
+    internal static (string Digest, long Bytes) MeasureTree(string path, CancellationToken cancellation)
+    {
+        using var hash = SHA256.Create();
+        using var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        using var writer = new BinaryWriter(sink);
+        long bytes = 0;
+        Visit(new DirectoryInfo(path), "");
+        sink.FlushFinalBlock();
+        return (Convert.ToHexString(hash.Hash!), bytes);
+
+        void Visit(FileSystemInfo entry, string relative)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException($"无法核对重解析内容：{entry.FullName}");
+            writer.Write(relative);
+            writer.Write(entry is DirectoryInfo);
+            if (entry is FileInfo) Measure(entry.FullName);
+            foreach (var name in NamedStreams(entry.FullName).Keys.Order(StringComparer.Ordinal))
+            {
+                writer.Write(true);
+                writer.Write(name);
+                Measure(entry.FullName + name);
+            }
+            writer.Write(false);
+            if (entry is DirectoryInfo directory)
+                foreach (var child in directory.EnumerateFileSystemInfos().OrderBy(child => child.Name, StringComparer.Ordinal))
+                    Visit(child, Path.Combine(relative, child.Name));
+        }
+
+        void Measure(string file)
+        {
+            using var stream = File.OpenRead(file);
+            writer.Write(stream.Length);
+            bytes = checked(bytes + stream.Length);
+            writer.Write(SHA256.HashData(stream));
+        }
+    }
+
     private static void VerifyTree(string source, string destination)
     {
         VerifyNamedStreams(source, destination);
@@ -112,12 +194,17 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
         }
     }
 
-    private static void VerifySubset(string source, string destination)
+    internal static void VerifySubset(string source, string destination)
     {
+        if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0
+            || (File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("恢复路径出现重解析目录，保留两边。");
         VerifyNamedStreams(source, destination);
         foreach (var entry in new DirectoryInfo(source).EnumerateFileSystemInfos())
         {
             var target = Path.Combine(destination, entry.Name);
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 || (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"恢复内容出现重解析项目：{entry.FullName}");
             if (entry is DirectoryInfo) VerifySubset(entry.FullName, target);
             else
             {
@@ -141,8 +228,8 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
             else
             {
                 // 校验与删除持有同一排他句柄，避免校验后外部替换源文件造成误删。
-                using var handle = CreateFile(original, 0x80010000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                using var handle = CreateFile(WindowsPaths.NativePath(original), 0x80010000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法独占核对并移除文件：{original}");
                 using (var input = new FileStream(handle, FileAccess.Read))
                 using (var copy = File.OpenRead(copied))
                 {
@@ -196,15 +283,15 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
         }
     }
 
-    private static Dictionary<string, long> NamedStreams(string path)
+    internal static Dictionary<string, long> NamedStreams(string path)
     {
         var streams = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        var handle = FindFirstStream(path, 0, out var data, 0);
+        var handle = FindFirstStream(WindowsPaths.NativePath(path), 0, out var data, 0);
         if (handle == new IntPtr(-1))
         {
             var error = Marshal.GetLastWin32Error();
             if (error is 38 or 87) return streams;
-            throw new Win32Exception(error);
+            throw new Win32Exception(error, $"无法枚举命名数据流：{path}");
         }
         try
         {
@@ -233,9 +320,10 @@ public sealed class WindowsDirectoryTransfer : IRootDirectoryTransfer
     private static bool SameBytes(Stream original, Stream copied)
         => original.Length == copied.Length && System.Security.Cryptography.SHA256.HashData(original).SequenceEqual(System.Security.Cryptography.SHA256.HashData(copied));
 
-    private static void CopyAndFlush(string source, string destination)
+    internal static void CopyAndFlush(string source, string destination)
     {
-        if (!CopyFile(source, destination, true)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!CopyFile(WindowsPaths.NativePath(source), WindowsPaths.NativePath(destination), true))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"无法复制文件：{source} → {destination}");
         var attributes = File.GetAttributes(destination);
         var readOnly = (attributes & FileAttributes.ReadOnly) != 0;
         if (readOnly) File.SetAttributes(destination, attributes & ~FileAttributes.ReadOnly);

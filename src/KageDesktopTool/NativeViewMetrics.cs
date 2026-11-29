@@ -3,12 +3,34 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Forms = System.Windows.Forms;
+using System.Windows;
+using System.Windows.Media;
+using System.Globalization;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
 internal sealed record NativeViewMetrics(double GridWidth, double GridHeight, double GridIcon, double SmallIcon, double ListHeight,
     string FontFamily, double FontSize, bool Bold, bool Italic)
 {
+    internal double ContentRowHeight(ContentView view, int iconSize, double scale)
+    {
+        var height = view switch
+        {
+            ContentView.Grid => Math.Ceiling(iconSize + 6 + iconSize / 8.0 + LineHeight(scale) * 3 + 8),
+            ContentView.Tile => Math.Max(iconSize, 3 * LineHeight(scale)) + 12,
+            _ => iconSize == 16 ? ListHeight : Math.Max(ListHeight, iconSize + 8)
+        };
+        return Math.Ceiling(height * scale - 1e-9) / scale;
+    }
+
+    internal double LineHeight(double scale)
+    {
+        var text = new FormattedText("名称Ag国", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily(FontFamily), Italic ? FontStyles.Italic : FontStyles.Normal,
+                Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal), FontSize, Brushes.White, scale);
+        return Math.Ceiling(text.Height * scale) / scale;
+    }
     private static readonly Dictionary<uint, NativeViewMetrics> Cache = new();
     internal static int Revision { get; private set; }
     internal static void Invalidate() { Cache.Clear(); Revision++; }

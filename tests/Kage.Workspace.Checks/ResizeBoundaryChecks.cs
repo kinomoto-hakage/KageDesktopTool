@@ -15,7 +15,10 @@ internal static class ResizeBoundaryChecks
             DisplayArea[] displays = [new(0, 0, 1000, 800)];
             await workspace.InitializeAsync(displays);
             var resize = workspace.BeginLayout(target.Id)!;
-            Require(!resize.ResizeBy(460, 520) && resize.Folders.Single().Folder == target, $"碰到屏幕边界保留尺寸和位置：{direction}");
+            Require(resize.ResizeBy(460, 520), $"大步缩放抵达屏幕首次接触：{direction}");
+            var contact = FolderGeometry.For(resize.Folders.Single().Folder, 1);
+            Require(contact.X >= 0 && contact.Y >= 0 && contact.X + contact.Width <= 1000 && contact.Y + contact.Height <= 800,
+                "接触后不越出工作区");
             Require(resize.ResizeBy(-1, -1), "受阻后立即响应反向缩小");
             Require((await workspace.CommitLayoutAsync(resize)).Succeeded, "受阻后尺寸会话仍可提交");
             var saved = workspace.Snapshot.Folders.Single().Folder;
@@ -28,10 +31,13 @@ internal static class ResizeBoundaryChecks
             workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
             await workspace.InitializeAsync([new(-1000, -800, 3000, 2400)]);
             resize = workspace.BeginLayout(target.Id)!;
-            Require(!resize.ResizeBy(20, 0) && resize.Folders.First().Folder == target, $"碰到邻居保留尺寸和位置：{direction}");
+            Require(resize.ResizeBy(20, 0) && resize.Folders.First().Folder.HeaderWidth == target.HeaderWidth + 12,
+                $"只扩到邻居首次接触：{direction}");
+            var stopped = resize.Folders.First().Folder;
+            Require(!resize.ResizeBy(20, 0) && resize.Folders.First().Folder == stopped, "接触后保持边界");
             Require(resize.Folders.Last().Folder == obstacle, "受阻不移动邻居");
-            Require((await workspace.CommitLayoutAsync(resize)).Succeeded && workspace.Snapshot.Folders.First().Folder == target,
-                "释放受阻尺寸会话不挪位");
+            Require((await workspace.CommitLayoutAsync(resize)).Succeeded && workspace.Snapshot.Folders.First().Folder == stopped,
+                "释放受阻尺寸会话不寻找空位");
         }
     }
 
@@ -59,7 +65,8 @@ internal static class ResizeBoundaryChecks
             IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
             await workspace.InitializeAsync([new(0, 0, 1200, 1000, scale)]);
             var resize = workspace.BeginLayout(target.Id)!;
-            Require(!resize.ResizeHeaderBy(8) && resize.Folders.Single().Folder == target, $"分隔线碰到四边不挪位：{direction} {scale}");
+            Require(resize.ResizeHeaderBy(8) && FolderGeometry.For(resize.Folders.Single().Folder, scale) == FolderGeometry.For(target, scale),
+                $"分隔线调整不改变外框：{direction} {scale}");
             Require(resize.ResizeHeaderBy(-1), "分隔线受阻后立即缩小");
             var changed = resize.Folders.Single().Folder;
             var before = FolderGeometry.For(target, scale); var after = FolderGeometry.For(changed, scale);

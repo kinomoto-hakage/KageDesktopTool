@@ -53,7 +53,7 @@ internal static partial class ContentInputChecks
                 await workspace.CreateFolderAsync("移动目标");
                 var targetLayout = workspace.BeginLayout(workspace.Snapshot.Folders.Last().Folder.Id)!;
                 var targetRecord = workspace.Snapshot.Folders.Last().Folder;
-                targetLayout.BeginDrag(0, 0); targetLayout.DragTo(600 - targetRecord.X, 20 - targetRecord.Y); targetLayout.EndDrag();
+                targetLayout.BeginDrag(targetRecord.X, targetRecord.Y); targetLayout.DragTo(600, 20); targetLayout.EndDrag();
                 Require((await workspace.CommitLayoutAsync(targetLayout)).Succeeded, "隔离移动目标预留原地展开空间");
                 var folder = workspace.Snapshot.Folders.First();
                 var marker = Path.Combine(fixture, "opened.txt");
@@ -79,7 +79,7 @@ internal static partial class ContentInputChecks
                     {
                         var layout = workspace.BeginLayout(record.Id)!;
                         var current = layout.Folders.Single(f => f.Folder.Id == record.Id).Folder;
-                        layout.BeginDrag(0, 0); layout.DragTo(record.X - current.X, record.Y - current.Y); layout.EndDrag();
+                        layout.BeginDrag(current.X, current.Y); layout.DragTo(record.X, record.Y); layout.EndDrag();
                         Require((await workspace.CommitLayoutAsync(layout)).Succeeded, "内容输入夹具避开用户 Folder");
                     }
                     foreach (var item in workspace.Snapshot.Folders.ToArray())
@@ -111,7 +111,7 @@ internal static partial class ContentInputChecks
                 var contents = header.Contents;
                 if (selectionOnly)
                 {
-                    await SelectionCoordination(workspace, runtime, header, fixture, evidence, Require,
+                    await SelectionCoordination(workspace, runtime, header, fixture, evidence, Require, session.Input,
                         Environment.GetCommandLineArgs().Contains("--selection-moves-only"));
                     exit = 0;
                     return;
@@ -396,14 +396,17 @@ internal static partial class ContentInputChecks
                 if (MenuLabels().Any(label => label.Contains("显示更多选项", StringComparison.Ordinal)))
                 { await ClickMenu("显示更多选项"); await Task.Delay(400); }
                 await ClickMenu("重命名"); await Task.Delay(350);
-                await TypeText("renamed.txt");
+                await DesktopCheckSession.WaitAsync(() => contents.Renaming, "原生菜单未打开正文改名覆盖层");
+                var renameTarget = DesktopInputTarget.For(runtime, header, ContentPointerInput.Descendant<TextBox>(contents.Items)!);
+                await session.Input.ClickAsync(renameTarget);
+                await TypeText("renamed.txt", renameTarget);
                 await Task.Delay(150);
-                Key(0x0D); await Task.Delay(700);
+                await session.Input.KeyAsync(renameTarget, 0x0D); await Task.Delay(700);
                 var renamedPath = Path.Combine(folder.ActualPath, "renamed.txt");
                 Require(File.Exists(renamedPath) && !File.Exists(document), "原生菜单改名更新实际路径");
                 await WaitUntil(() => contents.SelectedPaths().SequenceEqual(new[] { renamedPath }));
                 Require(contents.SelectedPaths().SequenceEqual(new[] { renamedPath }), "改名刷新通过可靠身份保留选择");
-                // 改名后的项目在自动排序末尾，先用小列表并滚动到当前对象。
+                // 原位改名保留顺序，定位到当前对象后继续原生命令检查。
                 var renamedItem = Item(renamedPath);
                 contents.Items.ScrollIntoView(renamedItem); contents.Items.UpdateLayout();
                 await FolderRight(renamedItem); await Task.Delay(500);
@@ -568,9 +571,12 @@ internal static partial class ContentInputChecks
         for (var i = 0; i < (twice ? 2 : 1); i++)
         { mouse_event(down, 0, 0, 0, UIntPtr.Zero); await Task.Delay(35); mouse_event(down * 2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(65); }
     }
-    private static async Task Drag(Point start, Point end, Action? started = null, int hold = 0, Action? beforeRelease = null, bool cancel = false, Func<Task>? duringDrag = null)
+    private static async Task Drag(Point start, Point end, Action? started = null, int hold = 0, Action? beforeRelease = null, bool cancel = false, Func<Task>? duringDrag = null, DesktopInputTarget? target = null)
     {
-        SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70); mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(80);
+        if (target != null) { await target.WaitForPointerReadyAsync(); if (await target.PrepareAsync() != start) throw new IOException("拖动准备后的落点已变化。"); }
+        SetCursorPos((int)start.X, (int)start.Y); await Task.Delay(70);
+        if (target != null) { await target.WaitForPointerReadyAsync(); if (target.Revalidate() != start) throw new IOException("发送拖动前的真实落点已变化。"); }
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(80);
         started?.Invoke();
         for (var i = 1; i <= 15; i++) { SetCursorPos((int)(start.X + (end.X - start.X) * i / 15), (int)(start.Y + (end.Y - start.Y) * i / 15)); await Task.Delay(25); }
         if (hold > 0) await Task.Delay(hold);
@@ -599,12 +605,16 @@ internal static partial class ContentInputChecks
         var rect = item.Current.BoundingRectangle;
         await MouseAt(new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2), false);
     }
-    private static async Task TypeText(string text)
+    private static async Task TypeText(string text, DesktopInputTarget target)
     {
-        keybd_event(0x11, 0, 0, UIntPtr.Zero); Key(0x41); keybd_event(0x11, 0, 2, UIntPtr.Zero);
+        target.VerifyKeyboard();
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        try { target.VerifyKeyboard(); Key(0x41); }
+        finally { keybd_event(0x11, 0, 2, UIntPtr.Zero); }
         await Task.Delay(100);
         foreach (var character in text)
         {
+            target.VerifyKeyboard();
             var inputs = new[] { new NativeInput { Type = 1, Data = new InputUnion { Keyboard = new KeyboardInput { Scan = character, Flags = 4 } } },
                 new NativeInput { Type = 1, Data = new InputUnion { Keyboard = new KeyboardInput { Scan = character, Flags = 6 } } } };
             if (SendInput(2, inputs, Marshal.SizeOf<NativeInput>()) != 2) throw new IOException("Windows 未接受隔离名称输入。");

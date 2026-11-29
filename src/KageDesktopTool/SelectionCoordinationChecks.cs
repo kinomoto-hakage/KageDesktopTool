@@ -15,7 +15,7 @@ namespace Kage.Desktop;
 internal static partial class ContentInputChecks
 {
     private static async Task SelectionCoordination(IDesktopWorkspace workspace, Runtime runtime, FolderHeader first,
-        string fixture, string evidence, Action<bool, string> require, bool movesOnly)
+        string fixture, string evidence, Action<bool, string> require, IDesktopCheckGestures input, bool movesOnly)
     {
         var second = runtime.Headers.Values.Single(header => header != first);
         var target = workspace.Snapshot.Folders.Single(folder => folder.Folder.Id == second.FolderId).ActualPath;
@@ -41,9 +41,11 @@ internal static partial class ContentInputChecks
         }
         await workspace.SetViewAsync(first.FolderId, false); runtime.Render(); await first.Contents.IconsLoaded; first.UpdateLayout();
         await Click(first, 0);
+        require(GetForegroundWindow() == first.Handle && first.Contents.Items.IsKeyboardFocusWithin,
+            $"真实内容点击建立键盘输入目标：前台={GetForegroundWindow()}；目标={first.Handle}；焦点={System.Windows.Input.Keyboard.FocusedElement?.GetType().Name}；选择={string.Join('；', first.Contents.SelectedPaths())}");
         Key(0x24); Key(0x28); Key(0x28); await Task.Delay(200);
         require(first.Contents.SelectedPaths().Length == 1 && first.Contents.SelectedPaths()[0] == (string)Item(first, 2).Tag,
-            "真实键盘建立非首项连选锚点");
+            "真实键盘建立非首项连选锚点：" + string.Join('；', first.Contents.SelectedPaths()));
         keybd_event(0x10, 0, 0, UIntPtr.Zero); await Task.Delay(80); Key(0x28); await Task.Delay(100);
         keybd_event(0x10, 0, 2, UIntPtr.Zero); await Task.Delay(200);
         require(first.Contents.SelectedPaths().Length == 2, "真实 Shift 键盘先建立双项范围：" + string.Join("；", first.Contents.SelectedPaths()));
@@ -163,6 +165,16 @@ internal static partial class ContentInputChecks
         await MouseAt(desktopPoint, false); await Task.Delay(200);
         require(Empty() && Math.Abs(viewer.VerticalOffset - Math.Min(validOffset, viewer.ScrollableHeight)) < 1,
             "外部清除全文保留有效滚动位置，超界才夹到有效末端");
+        await Click(second, 0);
+        require(first.Contents.SelectedPaths().Length == 0 && second.Contents.SelectedPaths().Length == 1,
+            "滚动条跨 Folder 回归前真实选择属于第二个 Folder");
+        viewer.ScrollToVerticalOffset(0); first.UpdateLayout(); await Task.Delay(150);
+        offset = viewer.VerticalOffset;
+        await input.HoldPointerAsync(DesktopInputTarget.For(runtime, first, thumb), async hold =>
+            await hold.MoveAsync(hold.Start + new Vector(0, 20), 150));
+        await Task.Delay(200);
+        require(viewer.VerticalOffset != offset && Empty(), "拖动另一 Folder 滚动条真实转移选择归属并清除旧集合");
+        if (Environment.GetCommandLineArgs().Contains("--selection-scrollbar-only")) return;
 
         var desktopName = "Kage-selection-" + Guid.NewGuid().ToString("N");
         var desktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), desktopName + ".lnk");

@@ -17,11 +17,11 @@ internal static class UpgradeLayoutChecks
         Ensure(edit.Folders.First().Folder is { X: 450, Y: 100 }, "预览可进入占用落点");
         Ensure(workspace.Snapshot.Folders.First().Folder == moving, "预览不发布持久布局");
         Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "释放在落点附近找空位");
-        Ensure(workspace.Snapshot.Folders.First().Folder is { X: 450, Y: 40 }, "最近位置平局先选上方，保留 12 像素间隙");
+        Ensure(workspace.Snapshot.Folders.First().Folder is { X: 450, Y: 52 }, "最近位置平局先选上方，允许零间距接触");
         Ensure(workspace.Snapshot.Folders.Last().Folder == obstacle, "释放不改变其他 Folder");
         edit = workspace.BeginLayout(moving.Id)!;
         edit.BeginDrag(0, 0); edit.DragTo(400, 180);
-        Ensure(edit.Folders.First().Folder is { X: 850, Y: 220 }, "对角预览直接穿越 Folder");
+        Ensure(edit.Folders.First().Folder is { X: 850, Y: 232 }, "对角预览直接穿越 Folder");
         Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "可用落点原位提交");
         IDesktopWorkspace restart = new DesktopWorkspace(fixture.Store, new TestStartup());
         await restart.InitializeAsync([new(0, 0, 1400, 800)]);
@@ -40,23 +40,24 @@ internal static class UpgradeLayoutChecks
         await workspace.InitializeAsync(displays);
         Ensure(!(await workspace.ToggleFolderAsync(bottom.Id)).Succeeded && workspace.Snapshot.Folders.First().Folder == bottom,
             "底部展开受阻时保持折叠且不寻找空位");
-        var move = workspace.BeginLayout(bottom.Id)!; move.BeginDrag(0, 0); move.DragTo(0, -248);
+        var move = workspace.BeginLayout(bottom.Id)!; move.BeginDrag(bottom.X, bottom.Y); move.DragTo(bottom.X, bottom.Y - 248);
         Ensure((await workspace.CommitLayoutAsync(move)).Succeeded, "用户移动至完整展开位置");
         Ensure((await workspace.ToggleFolderAsync(bottom.Id)).Succeeded, "用户移动后原地展开");
         var expanded = workspace.Snapshot.Folders.First().Folder;
         Ensure(expanded is { X: 50, Y: 492, Expanded: true }, "展开保持用户移动后的锚点");
         Ensure(workspace.Snapshot.Folders.Last().Folder == other, "展开不移动其他已展开 Folder");
         var edit = workspace.BeginLayout(bottom.Id)!;
-        Ensure(!edit.ResizeHeaderBy(20) && edit.Folders.First().Folder == expanded,
-            "屏幕底部调厚受阻时保留完整布局");
+        Ensure(edit.ResizeHeaderBy(20) && FolderGeometry.For(edit.Folders.First().Folder, 1) == FolderGeometry.For(expanded, 1),
+            "屏幕底部也可在固定外框内重新分配厚度");
         Ensure(workspace.Snapshot.Folders.First().Folder == expanded && edit.Folders.Last().Folder == other,
             "调厚受阻不提交，其他 Folder 不变");
-        edit.BeginDrag(0, 0); edit.DragTo(0, -100);
+        edit.Cancel(); edit = workspace.BeginLayout(bottom.Id)!;
+        edit.BeginDrag(expanded.X, expanded.Y); edit.DragTo(expanded.X, expanded.Y - 100);
         await workspace.CommitLayoutAsync(edit);
         var before = workspace.Snapshot.Folders.First().Folder;
         edit = workspace.BeginLayout(bottom.Id)!;
         Ensure(edit.ResizeHeaderBy(100), "分隔线可以单独调高");
-        Ensure(edit.Folders.First().Folder == before with { HeaderHeight = 82 }, "头部上限 82 DIP，内容高度、宽度和位置保持不变");
+        Ensure(edit.Folders.First().Folder == before with { HeaderHeight = 82, BodyHeight = before.BodyHeight - (82 - before.HeaderHeight) }, "头部上限 82 DIP，外框、宽度和位置保持不变");
         Ensure(workspace.Snapshot.Folders.First().Folder == before, "尺寸预览不提交");
         Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "分隔线最终高度保存");
         await workspace.ToggleFolderAsync(bottom.Id);
@@ -84,9 +85,9 @@ internal static class UpgradeLayoutChecks
         IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
         await workspace.InitializeAsync(displays);
         var edit = workspace.BeginLayout(moving.Id)!;
-        edit.BeginDrag(0, 0); edit.DragTo(400, 200);
+        edit.BeginDrag(moving.X, moving.Y); edit.DragTo(moving.X + 400, moving.Y + 200);
         Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "跨屏接缝占用落点可释放");
-        Ensure(workspace.Snapshot.Folders.First().Folder is { X: -100, Y: 240 }, "优先原点所在当前屏，平局按纵坐标");
+        Ensure(workspace.Snapshot.Folders.First().Folder is { X: -300, Y: 252 }, "按鼠标目标屏完整放置，平局按上后左");
         Ensure(workspace.Snapshot.Folders.Last().Folder == obstacle, "跨屏寻找保持障碍原位");
 
         moving = moving with { X = -300, Y = 100, BodyHeight = 260 };
@@ -104,7 +105,7 @@ internal static class UpgradeLayoutChecks
         Ensure(!result.Succeeded && result.Message.Contains("保持折叠") && workspace.Snapshot.Folders.Single().Folder == moving, "无空位保持折叠并返回原因");
         edit = workspace.BeginLayout(moving.Id)!;
         edit.BeginDrag(0, 0); edit.DragTo(100, 100);
-        Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded && workspace.Snapshot.Folders.Single().Folder == moving, "唯一空位释放恢复原位");
+        Ensure(!(await workspace.CommitLayoutAsync(edit)).Succeeded && workspace.Snapshot.Folders.Single().Folder == moving, "屏幕空隙松手回退原位");
     }
 
     internal static async Task ExactNearest()
@@ -121,12 +122,12 @@ internal static class UpgradeLayoutChecks
             // 独立穷举整个小工作区，作为最近位置和固定平局规则的参考答案。
             var expected = (from py in Enumerable.Range(0, 199)
                 from px in Enumerable.Range(0, 421)
-                where px + 252 <= 260 || px >= 512 || py + 54 <= 80 || py >= 134
+                where px + 240 <= 260 || px >= 500 || py + 42 <= 80 || py >= 122
                 orderby (px - x) * (px - x) + (py - y) * (py - y), py, px
                 select (X: px, Y: py)).First();
             var current = workspace.Snapshot.Folders.First().Folder;
             var edit = workspace.BeginLayout(moving.Id)!;
-            edit.BeginDrag(0, 0); edit.DragTo(x - current.X, y - current.Y);
+            edit.BeginDrag(current.X, current.Y); edit.DragTo(x, y);
             Ensure((await workspace.CommitLayoutAsync(edit)).Succeeded, "精确最近位置可提交");
             var placed = workspace.Snapshot.Folders.First().Folder;
             Ensure((placed.X, placed.Y) == expected, $"最近位置与独立穷举一致：落点 {x},{y}，期望 {expected}，实际 {placed.X},{placed.Y}");

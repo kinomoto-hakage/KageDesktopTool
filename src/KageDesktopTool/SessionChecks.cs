@@ -51,7 +51,9 @@ internal static class SessionChecks
                 Check(runtime.Tray.Visible && runtime.Tray.ContextMenuStrip!.Items.Cast<System.Windows.Forms.ToolStripItem>().Any(item => item.Text == "新建 Folder"), "托盘可见且具有新建入口");
                 Check(!runtime.HotkeyRegistered, "真实热键占用时仍有托盘入口及说明");
                 Check(runtime.SessionStatus.Contains("注册失败", StringComparison.Ordinal), "热键失败有明确说明");
-                await CreateFromEntry(() => ((System.Windows.Forms.ToolStripMenuItem)runtime.Tray.ContextMenuStrip!.Items[0]).PerformClick(), "托盘创建");
+                var create = runtime.Tray.ContextMenuStrip!.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
+                    .Single(item => item.Text == "新建 Folder");
+                await CreateFromEntry(create.PerformClick, "托盘创建");
                 Check(Directory.Exists(Path.Combine(fixture, "内容", "托盘创建")), "真实托盘菜单经共用操作创建目录与头部");
                 Check(runtime.Headers.Values.All(header => header.Host != IntPtr.Zero && WindowsDesktop.GetParent(header.Handle) == header.Host && WindowsDesktop.IsWindowVisible(header.Handle)), "头部挂接真实桌面宿主且可见");
                 var headers = runtime.Headers.Values.ToArray();
@@ -63,8 +65,8 @@ internal static class SessionChecks
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(image));
                 using (var preview = File.Create(Path.Combine(evidence, "正式头部.png"))) encoder.Save(preview);
-                WindowsDesktop.GetWindowRect(headers[0].Handle, out var a);
-                WindowsDesktop.GetWindowRect(headers[1].Handle, out var b);
+                headers[0].TryGetVisibleBounds(out var a);
+                headers[1].TryGetVisibleBounds(out var b);
                 Check(a.Right <= b.Left || b.Right <= a.Left || a.Bottom <= b.Top || b.Bottom <= a.Top, "实际头部窗口不重叠");
                 File.WriteAllText(Path.Combine(fixture, "内容", "真实工作", "保留.txt"), "隔离真实内容");
                 runtime.ShowSettings();
