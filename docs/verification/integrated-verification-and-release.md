@@ -41,8 +41,28 @@
 - 跨进程已读回完整 GIF 与对应静态帧。追加的 WebP 用例在等待粘贴落盘时超时，原步骤未核对默认便签正文焦点，复试会先显式核对。原剪贴板已写回并实读。[原运行](../../.scratch/check-runs/20261128T202150-03c25e54/run.json)
 - 独立诊断构建的已有 Folder 冷启动中，逐图核对 Alt+Tab 初帧和 Win+Tab 稳定帧都显示保存的 Folder，样式窗口在两个界面中均显示有效内容。采集器原退出码 2 及恢复记录保留，各图只证明该诊断构建。[取证与恢复](../../.scratch/check-runs/20261128T202311-4e1656b9/run.json)
 
-## 最新本地候选 `e1c434c`
+## 本地候选 `e1c434c`
 
 源码 `e1c434c4432c72d94a95d0fcf7738d02e4adbaaf`。与前一候选相比，包含便签草稿保护和上述验收用例。版本为 `1.2.0`，Windows x64 自包含。完整包 SHA-256 为 `1AD46EC5C95A2ADAF29F85C5AFA18274C5C34BE3506AC9188CDC793F31016325`，ZIP SHA-256 为 `A1F3279F61813B4ADE3D1859061925437294FDBA709BD808C82926AF5405B79F`。打开 ZIP 的逐文件校验和包内运行时自检通过。实窗组合回归和用户验收仍待执行。[最新候选 ZIP](../../releases/ticket-16-e1c434c/KageDesktopTool-win-x64-1.2.0.zip) · [包与组件身份](../../.scratch/check-runs/integrated-release-16/official08-package.json) · [解压记录](../../.scratch/check-runs/integrated-release-16/official08-archive-detail.txt)
 
 冻结提交的完整 CI 与 123 项不筛选业务检查通过，包含跨卷根迁移。对上述确切包运行 `publish` 入口，退出码 0。四次诊断各自保留包摘要、原进程身份、退出码及夹具清理与桌面恢复证明。下一批从 `notes-editor`、`notes-resources` 和 `unified-task-activation-exit` 实窗开始，后续继续背景 144 组和热点三次独立复核、全部组合与实体恢复。[完整 CI](../../.scratch/check-runs/integrated-release-16/official08-ci-native.log) · [全量业务](../../.scratch/check-runs/integrated-release-16/official08-business.log) · [同包自检](../../.scratch/check-runs/20261128T203312-b90e530b/run.json) · [诊断恢复核对](../../.scratch/check-runs/integrated-release-16/recovery-title-targeted-recovery-audit.json)
+
+## 2026-11-29 同包取证 `6698b64`
+
+源码 `6698b649cd78d7d29baf233cc0ca522e4aaaa493`，整包 SHA-256 为 `F4B9B1279BACA22439B2BAB4C4505CB89C5777DB8383FF6A4E824C5F2B7B22A5`。真实环境为 Windows 11 x64 `26300.9974`、单屏 2560×1600、150%（144 DPI）。[包与组件身份](../../.scratch/check-runs/integrated-release-16/official10-package.json)
+
+| 验收范围 | 本包记录 |
+| --- | --- |
+| CI、业务和包 | 完整 CI、123 项隔离业务、ZIP 内 812 个文件的校验和运行时自检通过。[CI](../../.scratch/check-runs/integrated-release-16/official10-ci-native.log) · [业务](../../.scratch/check-runs/integrated-release-16/official10-business.log) · [ZIP 校验](../../.scratch/check-runs/integrated-release-16/official10-archive-detail.txt) |
+| 背景及通用实窗 | 144 组各四轮，热点六组各十二轮、独立三次，共 792 轮和 37,890 帧，自动筛查未标记异常。核对了连续几何变化帧及三次原着色热点。67 项通用检查退出 0，各原进程已核对退出。[背景审计](../../.scratch/check-runs/integrated-release-16/official10-backdrop-audit.json) · [代表帧](../../.scratch/check-runs/integrated-release-16/official10-matrix-transition-core.png) · [三个原着色热点](../../.scratch/check-runs/integrated-release-16/official10-hotspot-transition.png) · [67 项原运行索引](../../.scratch/check-runs/integrated-release-16/official10-sweep-audit.json) |
+| 实体 Win+D、Explorer 与锁屏 | 普通组和毛玻璃独立复试均退出 0，确认宽高落盘、Explorer 恢复与双向 OLE。单屏 150% 下纵拖 120 个物理像素，预览正文高度从 260 增至 340 DIP，松手按完整行吸附到 288 DIP。锁屏和用户亲自解锁均记录到 WTS 通知，逐图确认前后均只有一个统一任务，记录及系统恢复已核对。[普通组](../../.scratch/check-runs/20261129T121346-a8cc384a/run.json) · [毛玻璃首轮失败和复试](../../.scratch/check-runs/20261129T120852-9e8f14b3/run.json) · [锁屏复试与恢复](../../.scratch/check-runs/20261129T121713-b4af623d/run.json) · [锁屏前后实图](../../.scratch/check-runs/integrated-release-16/official10-lock-comparison.png) |
+| 便签 | 工作区恢复锁定前后的草稿保留、恢复后写回原便签并重启读取，以及 WebP 原始动画和静态帧独立进程接收均通过。实际占用 1,085,407,232 字节后，提醒出现并能新建、保存。首次读盘争用及恢复另留证。[编辑](../../.scratch/check-runs/20261129T124955-ab705b69/run.json) · [图片资源](../../.scratch/check-runs/20261129T125137-6eeb35dc/run.json) · [容量复试](../../.scratch/check-runs/integrated-release-16/official10-capacity-new-check-retry.json) · [容量首轮恢复](../../.scratch/check-runs/integrated-release-16/official10-capacity-first-restoration.json) |
+| Shell 发行阻塞 | `unified-task-entry` 的设置 Win+Tab 有内容，Alt+Tab 为黑卡。完整组合取证曾被其他应用遮挡，Explorer 恢复取证两次在原托盘定位处失败。原截图、失败和恢复记录保留。[设置黑图](../../.scratch/check-runs/integrated-release-16/official10-shell-entry-visual-0.png) · [完整组合原运行](../../.scratch/check-runs/20261129T133643-1f271fd1/run.json) · [恢复首轮与复试](../../.scratch/check-runs/integrated-release-16/official10-shell-final.log) |
+
+为设置等可见 WPF 工具窗口补充主动缩略图提交，保留代际和窗口身份复核。诊断构建拍到正常设置 Alt+Tab 初帧、稳定帧和 Win+Tab，已核对诊断包中的便签收纳、隐藏、删除与 Peek 画面。基线诊断也有一次正常画面，原始黑卡按间歇性实证保留。托盘诊断采用稳定的实际按钮定位，完成 Explorer 恢复和同包独立进程重启取证。各诊断构建均使用各自摘要。[设置对照](../../.scratch/check-runs/integrated-release-16/settings-modeless-preview-ab.png) · [设置非模态初帧](../../.scratch/check-runs/integrated-release-16/settings-final-shell-cold.png) · [预览完整诊断](../../.scratch/check-runs/20261129T135311-a0384549/run.json) · [托盘与重启诊断](../../.scratch/check-runs/20261129T135121-3cf3b7c8/run.json) · [DWM 缩略图接口](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticonicthumbnail)
+
+## 最新本地候选 `0acd8fa`
+
+源码 `0acd8fa9532cbacb37fa06002b392369f3f74304`。设置预览及检查收尾修订已提交。随包离线日志、发行说明稿及硬件限制已核对，拟发行日期为 2026-11-29，实际正式发布日期仍待发行时确认。已编译并打包 Windows x64 自包含候选，整包 SHA-256 为 `28896CD6F3E08D7EA0A0E28E55001F9EDA1B62E6EB856E70987471B5E0AD92BE`，ZIP SHA-256 为 `351E056D2A4239C54BC7514120EA2019D906B438649154606B187BCC2009BD88`。[本地 ZIP](../../releases/ticket-16-0acd8fa/KageDesktopTool-win-x64-1.2.0.zip) · [包身份与组件摘要](../../.scratch/check-runs/integrated-release-16/official11-package.json) · [编译打包](../../.scratch/check-runs/integrated-release-16/official11-build-and-package.log) · [发行说明稿](../release-notes/v1.2.0.md)
+
+用户要求保留已通过结果，专项也无需再做。新包仅进行了编译、打包和身份核对。旧候选及诊断结果仍归原包身份。原工单的最终同包回归及用户整体验收门槛继续保留，正式发行暂缓。
