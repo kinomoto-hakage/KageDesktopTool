@@ -302,12 +302,15 @@ internal static class DesktopRecoveryChecks
             var height = header.Record.BodyHeight;
             await inputSession.Input.HoldPointerAsync(DesktopInputTarget.For(runtime!, header, grip), async hold =>
             {
-                await hold.MoveAsync(hold.Start + new Vector(18, 12));
+                // 纵向拖过完整行吸附的间隔，避免短拖预览增高但松手合法吸附回原高度。
+                await hold.MoveAsync(hold.Start + new Vector(18, 120));
                 await DesktopCheckSession.WaitAsync(() => runtime!.Interacting && header.Record.HeaderWidth > width + 10 && header.Record.BodyHeight > height + 7,
                     stage + "：真实缩放未产生预期的宽高预览");
+                File.AppendAllText(log, $"{stage} 缩放预览：{width:F2}×{height:F2} → {header.Record.HeaderWidth:F2}×{header.Record.BodyHeight:F2}\n");
             });
             await WaitUntil(() => !runtime!.Interacting);
             var resized = ReadSaved();
+            File.AppendAllText(log, $"{stage} 缩放落盘：{resized.HeaderWidth:F2}×{resized.BodyHeight:F2}；窗口：{header.Record.HeaderWidth:F2}×{header.Record.BodyHeight:F2}\n");
             Check(resized.HeaderWidth > width + 10 && resized.BodyHeight > height + 7
                 && resized.HeaderWidth == header.Record.HeaderWidth && resized.BodyHeight == header.Record.BodyHeight,
                 stage + "：真实鼠标缩放已保存");
