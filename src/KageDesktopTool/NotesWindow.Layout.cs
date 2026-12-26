@@ -30,8 +30,9 @@ internal sealed partial class NotesWindow
     internal Border MoveSurface { get; } = new() { Background = Brushes.Transparent };
     internal Border TitleBar { get; } = new();
     internal NotesDivider ListDivider { get; } = new() { SmallChange = 4, LargeChange = 24, Focusable = true };
-    internal Button PinButton { get; } = new() { Margin = new Thickness(0, 7, 6, 7), Padding = new Thickness(9, 0, 9, 0) };
-    internal Button SideButton { get; } = new() { Margin = new Thickness(0, 7, 8, 7), Padding = new Thickness(9, 0, 9, 0) };
+    private static readonly Thickness SectionInset = new(12, 8, 12, 8);
+    internal Button PinButton { get; } = new() { MinHeight = 28, Padding = new Thickness(9, 0, 9, 0) };
+    internal Button SideButton { get; } = new() { Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(9, 0, 9, 0) };
     private readonly DockPanel headingBar = new();
     private readonly Border dividerHost = new();
 
@@ -52,7 +53,7 @@ internal sealed partial class NotesWindow
         InputMethod.SetIsInputMethodEnabled(ListDivider, false);
         ListDivider.Cursor = Cursors.SizeWE;
         var track = new FrameworkElementFactory(typeof(Border), "DividerTrack");
-        track.SetValue(Border.BackgroundProperty, BodyPaper);
+        track.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         track.SetValue(Border.BorderBrushProperty, Rule);
         track.SetValue(Border.BorderThicknessProperty, new Thickness(1, 0, 0, 0));
         var template = new ControlTemplate(typeof(NotesDivider)) { VisualTree = track };
@@ -60,7 +61,6 @@ internal sealed partial class NotesWindow
         {
             var feedback = new Trigger { Property = property, Value = true };
             feedback.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "DividerTrack"));
-            feedback.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2, 0, 0, 0), "DividerTrack"));
             template.Triggers.Add(feedback);
         }
         ListDivider.Template = template;
@@ -107,23 +107,23 @@ internal sealed partial class NotesWindow
     private void ConfigureControls()
     {
         var layout = new Grid();
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());
         layout.ColumnDefinitions.Add(listColumn);
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(NotesLayoutMetrics.DividerWidth) });
         layout.ColumnDefinitions.Add(new ColumnDefinition());
         MoveSurface.Child = new TextBlock { Text = "便签", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        MoveSurface.Padding = new Thickness(15, 0, 0, 0);
         headingBar.Children.Add(MoveSurface);
         TitleBar.Background = HeaderPaper;
         TitleBar.BorderBrush = Outline;
         TitleBar.BorderThickness = new Thickness(0, 0, 0, 1);
+        TitleBar.Padding = SectionInset;
         TitleBar.Child = headingBar;
         Grid.SetColumnSpan(TitleBar, 3);
         layout.Children.Add(TitleBar);
 
         var indexPane = new DockPanel { Background = IndexPaper };
-        var indexBar = new DockPanel { Margin = new Thickness(12, 6, 10, 5), LastChildFill = false };
+        var indexBar = new DockPanel { Margin = SectionInset };
         DockPanel.SetDock(AddNote, Dock.Right);
         indexBar.Children.Add(AddNote);
         DockPanel.SetDock(openRecycleBin, Dock.Right);
@@ -134,48 +134,55 @@ internal sealed partial class NotesWindow
         DockPanel.SetDock(capacityButton, Dock.Bottom);
         indexPane.Children.Add(capacityButton);
         Index.Background = IndexPaper;
-        Index.BorderThickness = new Thickness(0);
-        Index.Padding = new Thickness(0);
+        // 系统 ListBox 模板会在滚动视口外再留一圈空白。
+        var viewport = new FrameworkElementFactory(typeof(ScrollViewer));
+        viewport.SetValue(ScrollViewer.CanContentScrollProperty, true);
+        viewport.SetValue(FocusableProperty, false);
+        viewport.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+        viewport.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        viewport.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+        Index.Template = new ControlTemplate(typeof(ListBox)) { VisualTree = viewport };
         Index.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        ScrollViewer.SetHorizontalScrollBarVisibility(Index, ScrollBarVisibility.Disabled);
-        ScrollViewer.SetVerticalScrollBarVisibility(Index, ScrollBarVisibility.Auto);
         KeyboardNavigation.SetTabNavigation(Index, KeyboardNavigationMode.Once);
         indexPane.Children.Add(Index);
         Place(indexPane, 1, 0);
 
-        dividerHost.Background = BodyPaper;
+        dividerHost.Background = Brushes.Transparent;
         dividerHost.BorderBrush = Rule;
         dividerHost.BorderThickness = new Thickness(1, 0, 0, 0);
+        // 可见线占 1 DIP，其余拖动热区覆盖右栏的留白，不再占用正文的排版宽度。
+        var main = new DockPanel { Background = BodyPaper, Margin = new Thickness(1, 0, 0, 0) };
+        Grid.SetColumnSpan(main, 2);
+        Place(main, 1, 1);
         Place(dividerHost, 1, 1);
-        var main = new DockPanel { Background = BodyPaper };
         heading.FontSize = 17;
         heading.FontWeight = FontWeights.SemiBold;
         title.Content = heading;
-        var titleRow = new Grid { MinHeight = 38, Margin = new Thickness(12, 8, 15, 0) };
+        title.Padding = new Thickness(0);
+        var titleRow = new Grid { MinHeight = 38 };
         titleRow.Children.Add(title);
         titleRow.Children.Add(rename);
-        titleFeedback.Margin = new Thickness(12, 0, 15, 2);
-        titleFeedback.Height = 15;
         titleFeedback.Foreground = Paper(0x8B3B29);
-        var titleArea = new StackPanel { Children = { titleRow, titleFeedback } };
+        var titleArea = new StackPanel { Margin = SectionInset, Children = { titleRow, titleFeedback } };
         DockPanel.SetDock(titleArea, Dock.Top);
         main.Children.Add(titleArea);
-        AddImageControls(main);
-        var footer = new DockPanel
-        {
-            Background = BodyPaper, MinHeight = 35,
-            Margin = new Thickness(14, 0, 14, 0)
-        };
-        retry.Margin = new Thickness(8, 4, 0, 4);
+        AddImageControls(titleArea);
+        var footer = new DockPanel { Background = BodyPaper, Margin = SectionInset };
+        retry.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(retry, Dock.Right);
         footer.Children.Add(retry);
         status.Foreground = MutedInk;
+        status.LineHeight = 28;
+        status.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         footer.Children.Add(status);
         var statusRow = new Border { BorderBrush = Rule, BorderThickness = new Thickness(0, 1, 0, 0), Child = footer };
         DockPanel.SetDock(statusRow, Dock.Bottom);
         main.Children.Add(statusRow);
+        var focus = new Border { BorderThickness = new Thickness(1), IsHitTestVisible = false };
+        Panel.SetZIndex(focus, 1);
+        bodyHost.Children.Add(focus);
+        bodyHost.IsKeyboardFocusWithinChanged += (_, _) => focus.BorderBrush = bodyHost.IsKeyboardFocusWithin ? Accent : null;
         main.Children.Add(bodyHost);
-        Place(main, 1, 2);
         Content = new Border { BorderBrush = Outline, BorderThickness = new Thickness(1), Child = layout };
 
         AddNote.TabIndex = 0;
@@ -203,14 +210,13 @@ internal sealed partial class NotesWindow
         {
             AcceptsReturn = true, AcceptsTab = false, IsDocumentEnabled = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = BodyRules.Clone(), Foreground = Ink, CaretBrush = Ink, BorderBrush = BodyPaper, BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 5, 14, 8), FontFamily = BodyFont, FontSize = BodyFontSize, TabIndex = 3,
+            Background = BodyRules.Clone(), Foreground = Ink, CaretBrush = Ink, BorderThickness = new Thickness(0),
+            Padding = SectionInset, FontFamily = BodyFont, FontSize = BodyFontSize, TabIndex = 3,
             UndoLimit = -1, IsUndoEnabled = false
         };
         box.Load(content);
         box.IsUndoEnabled = true;
         AutomationProperties.SetName(box, "便签正文");
-        box.IsKeyboardFocusWithinChanged += (_, _) => box.BorderBrush = box.IsKeyboardFocusWithin ? Accent : BodyPaper;
         var offset = new TranslateTransform();
         box.Background.Transform = offset;
         box.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
@@ -225,7 +231,7 @@ internal sealed partial class NotesWindow
             Children =
             {
                 new GeometryDrawing(BodyPaper, null, new RectangleGeometry(new Rect(0, 0, 1, BodyLineHeight))),
-                new GeometryDrawing(Paper(0xF0E9D7), null, new RectangleGeometry(new Rect(0, 4, 1, 0.66)))
+                new GeometryDrawing(Paper(0xF0E9D7), null, new RectangleGeometry(new Rect(0, 6, 1, 0.66)))
             }
         })
         {
@@ -252,14 +258,20 @@ internal sealed partial class NotesWindow
         border.SetValue(Border.BackgroundProperty, IndexPaper);
         border.SetValue(Border.BorderBrushProperty, Rule);
         border.SetValue(Border.BorderThicknessProperty, new Thickness(0, 0, 0, 1));
+        // 选中标记和键盘焦点描边与内容叠放，避免改变条目的对齐线。
+        var layers = new FrameworkElementFactory(typeof(Grid));
         var accent = new FrameworkElementFactory(typeof(Border));
         accent.Name = "Accent";
         accent.SetValue(Border.BorderThicknessProperty, new Thickness(3, 0, 0, 0));
         accent.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
-        accent.AppendChild(content);
-        border.AppendChild(accent);
+        var outline = new FrameworkElementFactory(typeof(Border), "Focus");
+        outline.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        layers.AppendChild(accent);
+        layers.AppendChild(content);
+        layers.AppendChild(outline);
+        border.AppendChild(layers);
         var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = border };
         var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
         selected.Setters.Add(new Setter(Border.BackgroundProperty, Highlight, "Row"));
@@ -267,7 +279,7 @@ internal sealed partial class NotesWindow
         template.Triggers.Add(selected);
         var focus = new Trigger { Property = IsKeyboardFocusWithinProperty, Value = true };
         focus.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "Row"));
-        focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1), "Row"));
+        focus.Setters.Add(new Setter(Border.BorderBrushProperty, Accent, "Focus"));
         template.Triggers.Add(focus);
         return template;
     }
@@ -286,16 +298,15 @@ internal sealed partial class NotesWindow
         {
             FontSize = 12, LineHeight = 16, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 32, ClipToBounds = true, Foreground = MutedInk, Margin = new Thickness(0, 3, 0, 0)
+            Height = 32, ClipToBounds = true, Foreground = MutedInk, Margin = new Thickness(0, 3, 0, 0)
         };
         internal Guid Id { get; }
 
         internal NoteRow(Guid id)
         {
             Id = id;
-            MinHeight = 72;
             Template = RowTemplate;
-            Content = new StackPanel { Margin = new Thickness(9, 8, 10, 7), Children = { name, summary } };
+            Content = new StackPanel { Margin = SectionInset, Children = { name, summary } };
         }
 
         internal void Update(string title, string body)

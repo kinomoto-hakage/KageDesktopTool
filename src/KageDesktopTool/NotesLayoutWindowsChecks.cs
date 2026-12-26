@@ -21,6 +21,8 @@ internal static class NotesLayoutWindowsChecks
         var layout = runtime.NotesLayout!;
         var handle = new WindowInteropHelper(panel).Handle;
         var initial = Current();
+        NotesSpacingChecks.Measure(workspace, layout, require);
+        NotesSpacingChecks.Check(panel);
         require(ReadBounds(handle) == initial.Bounds && initial.Bounds is { Width: 1080, Height: 750 }, "真实 HWND 为 720×500 DIP");
         var titleGap = DesktopInputTarget.For(null, panel, panel.TitleBar, () => new Point(10, 22));
         await session.Input.HoldPointerAsync(titleGap, async hold =>
@@ -66,6 +68,13 @@ internal static class NotesLayoutWindowsChecks
         });
         await session.Input.KeyAsync(Target(divider), 0x27);
         await Wait(() => Current().ListWidth == 206, "右 调整 4 DIP");
+        NotesSpacingChecks.Check(panel);
+        var beforeDrag = ReadBounds(handle);
+        await session.Input.HoldPointerAsync(Target(divider), async hold =>
+            await hold.MoveAsync(new Point(hold.Start.X - 30, hold.Start.Y)));
+        await Wait(() => Current().ListWidth == 186 && !layout.InputBusy, "拖动分隔线收窄列表 20 DIP");
+        require(ReadBounds(handle) == beforeDrag, "拖动分隔线后外框保持原位和原尺寸");
+        NotesSpacingChecks.Check(panel);
         await session.Input.KeyAsync(Target(divider), 0x23);
         await Wait(() => Current().ListWidth == 226, "End 调整到上界");
         await session.Input.KeyAsync(Target(divider), 0x24);
@@ -83,10 +92,15 @@ internal static class NotesLayoutWindowsChecks
         await Wait(() => panel.TitleEditor.IsVisible, "长标题可在原位置编辑");
         var longTitle = string.Concat(Enumerable.Repeat("最小尺寸保留完整便签标题", 8));
         panel.TitleEditor.Text = longTitle;
+        NotesSpacingChecks.Check(panel);
         await session.Input.KeyAsync(Target(panel.TitleEditor), 0x0D);
         await Wait(() => workspace.Notes!.Items[0].Title == longTitle && !panel.TitleEditor.IsVisible, "长标题完整入库");
         panel.Body.Text = string.Join("\r\n", Enumerable.Repeat("最小面板下正文独立换行和滚动。", 45));
         await Wait(() => workspace.Notes!.Items[0].Body.Contains("独立换行和滚动", StringComparison.Ordinal), "长文在最小面板保存");
+        panel.Body.ScrollToEnd();
+        await Wait(() => panel.Body.VerticalOffset > 0, "最小尺寸正文可滚动至末尾");
+        NotesSpacingChecks.Check(panel);
+        NotesSpacingChecks.Measure(workspace, layout, require);
         capture("01-最小外框.png");
 
         // 真正锁住索引，检验收纳在保存失败时仍保留编辑现场。
@@ -95,9 +109,12 @@ internal static class NotesLayoutWindowsChecks
             panel.Body.Text += "收纳前尚未落盘的稿件";
             await session.Input.ClickAsync(Target(panel.PinButton));
             await Wait(() => panel.SaveStatus.StartsWith("保存失败", StringComparison.Ordinal), "收纳前写盘被真实占用拦截");
+            NotesSpacingChecks.Check(panel);
             require(panel.IsVisible && !string.IsNullOrEmpty(panel.Body.Text) && workspace.Snapshot.NotesLayout!.Pinned,
                 "收纳失败保留已固定面板和正文");
         }
+        await session.Input.ClickAsync(Target(panel.RetrySave));
+        await Wait(() => panel.SaveStatus == "已保存" && !panel.RetrySave.IsVisible, "最小尺寸可点击重试并保存正文");
         await session.Input.ClickAsync(Target(panel.PinButton));
         await Wait(() => !panel.IsVisible && layout.BookmarkButton.IsVisible, "保存重试后释放面板并展示书签");
         var tab = Window.GetWindow(layout.BookmarkButton)!;

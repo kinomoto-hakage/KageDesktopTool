@@ -15,8 +15,8 @@ namespace Kage.Desktop;
 
 internal sealed partial class NotesWindow
 {
-    private readonly Button openRecycleBin = new() { Content = "回收站", Padding = new(6, 0, 6, 0), Margin = new(0, 0, 6, 0) };
-    private readonly Button capacityButton = new() { Content = "便签占用 · 正在统计…", Height = 28, Margin = new(10, 3, 10, 4), TabIndex = 8 };
+    private readonly Button openRecycleBin = new() { Content = "回收站", Padding = new(3, 0, 3, 0), Margin = new(0, 0, 8, 0) };
+    private readonly Button capacityButton = new() { Content = "便签占用 · 正在统计…", Height = 28, Margin = SectionInset, TabIndex = 8 };
     private readonly DispatcherTimer capacityTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
     private NoteCapacity? capacity;
     private string? capacityError;

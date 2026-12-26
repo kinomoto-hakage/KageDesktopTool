@@ -44,14 +44,13 @@ internal sealed partial class NotesWindow
     internal Button CancelImageImport => cancelImport;
     internal string ImageImportStatus => importFeedback.Text;
 
-    private void AddImageControls(DockPanel panel)
+    private void AddImageControls(StackPanel panel)
     {
-        var toolbar = new DockPanel { Margin = new(12, 0, 15, 4), MinHeight = 25 };
-        DockPanel.SetDock(toolbar, Dock.Top);
+        var toolbar = new DockPanel { Margin = new(0, 8, 0, 0), MinHeight = 25 };
         DockPanel.SetDock(importImages, Dock.Left);
         DockPanel.SetDock(cancelImport, Dock.Right);
         DockPanel.SetDock(importDetails, Dock.Right);
-        importFeedback.Margin = new(8, 0, 5, 0);
+        importFeedback.Margin = cancelImport.Margin = importDetails.Margin = new(8, 0, 0, 0);
         AutomationProperties.SetLiveSetting(importFeedback, AutomationLiveSetting.Polite);
         toolbar.Children.Add(importImages);
         toolbar.Children.Add(cancelImport);
