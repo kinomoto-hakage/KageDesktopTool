@@ -66,7 +66,6 @@ internal sealed partial class NotesWindow : Window
     internal string SaveStatus => status.Text;
     internal FrameworkElement StatusDisplay => status;
     internal NotesDesktopLayout? DesktopLayout { get; set; }
-    internal event Action? PreviewChanged;
     internal bool ProtectPresentation => leaving || closing || composing.Count != 0 || Importing || rejectingBody
         || modalDepth != 0 || openMenus.Count != 0 || draggingOver;
     internal bool MayHideForPlacement => !ProtectPresentation || restoringPlacement;
@@ -167,7 +166,6 @@ internal sealed partial class NotesWindow : Window
         var wasHidden = !IsVisible;
         if (!IsVisible)
         {
-            PreviewChanged?.Invoke();
             Show();
             RestoreScroll(CurrentEditor);
         }
@@ -180,7 +178,6 @@ internal sealed partial class NotesWindow : Window
     internal void HidePanel()
     {
         if (!IsVisible) return;
-        PreviewChanged?.Invoke();
         CurrentEditor.Offset = Body.VerticalOffset;
         Hide();
         SuspendPictures();
@@ -438,7 +435,6 @@ internal sealed partial class NotesWindow : Window
 
     private void PresentSelection(bool focusBody, bool focusIndex, Guid? readOnlySelection = null)
     {
-        PreviewChanged?.Invoke();
         presenting = true;
         updatingList = true;
         try
@@ -498,7 +494,6 @@ internal sealed partial class NotesWindow : Window
                 box.TextChanged += (_, e) =>
                 {
                     if (presenting || Current.Id != active.Id || composing.ContainsKey(box) || rejectingBody) return;
-                    PreviewChanged?.Invoke();
                     BodyEdited(e.UndoAction);
                 };
                 editors.Add(active.Id, active);

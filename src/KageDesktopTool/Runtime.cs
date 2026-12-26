@@ -37,10 +37,8 @@ internal sealed partial class Runtime : IDisposable
     internal string SessionStatus => (HotkeyRegistered ? "Ctrl+Alt+K 已启用。" : "Ctrl+Alt+K 注册失败，可能被占用；可从托盘创建。")
         + (Workspace.Snapshot.FoldersVisible ? "" : "\n已主动隐藏全部 Folder，可通过托盘恢复显示。")
         + (folderVisibilityFailure == null ? "" : "\n" + folderVisibilityFailure)
-        + (TaskEntry?.ShellNotice is { } taskNotice ? "\n" + taskNotice : "")
         + (DesktopAvailable ? "" : "\n桌面展示暂不可用，头部和展示部分等待恢复；内容及配置保留，可在设置中打开实际目录。");
     internal Window Controller { get; }
-    internal UnifiedTask? TaskEntry { get; }
     internal bool HotkeyRegistered { get; }
     internal Forms.NotifyIcon Tray { get; }
     internal bool Exiting => exiting || disposed;
@@ -95,7 +93,7 @@ internal sealed partial class Runtime : IDisposable
 
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
         Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false, string? isolatedStorageRoot = null,
-        bool enableUnifiedTask = false, Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true)
+        Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true)
     {
         Current = this;
         this.isolatedStorageRoot = isolatedStorageRoot;
@@ -155,7 +153,7 @@ internal sealed partial class Runtime : IDisposable
         menu.Items.Add(taskStatus);
         menu.Opening += (_, _) =>
         {
-            taskStatus.Text = taskBlockedStatus ?? TaskEntry?.ShellNotice ?? string.Empty;
+            taskStatus.Text = taskBlockedStatus ?? string.Empty;
             taskStatus.Visible = taskStatus.Text.Length != 0;
         };
         menu.Items.Add("新建 Folder", null, (_, _) => Dispatch(async () => await CreateAsync()));
@@ -179,14 +177,7 @@ internal sealed partial class Runtime : IDisposable
         menu.Items.Add("退出", null, (_, _) => RequestExit());
         Tray.ContextMenuStrip = menu;
         Tray.DoubleClick += (_, _) => Dispatch(ShowSettings);
-        if (enableUnifiedTask)
-        {
-            ApplyIcons(Workspace.Snapshot.IconChoice);
-            try { TaskEntry = new UnifiedTask(this); }
-            catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
-            { ReportTaskBlocked("统一任务入口暂不可用，仍可从托盘操作。"); }
-        }
-        if (TaskEntry != null) SystemEvents.SessionSwitch += SystemSessionSwitched;
+        SystemEvents.SessionSwitch += SystemSessionSwitched;
         refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         refresh.Tick += async (_, _) =>
         {
@@ -206,20 +197,6 @@ internal sealed partial class Runtime : IDisposable
     internal void Dispatch(Action action)
     {
         if (!disposed) Application.Current.Dispatcher.BeginInvoke(action);
-    }
-
-    private T OwnTaskDialog<T>(T dialog, Window? owner = null, bool modal = false) where T : Window
-    {
-        TaskEntry?.Own(dialog, owner, dialog: true, modal: modal);
-        return dialog;
-    }
-
-    internal bool PreserveSelectionWhileActivating(IntPtr target, Func<bool> activate)
-    {
-        var began = unchecked((uint)Environment.TickCount);
-        if (!activate()) return false;
-        selectionInput?.PreserveVisibilitySelection(target, began, unchecked((uint)Environment.TickCount));
-        return true;
     }
 
     internal void RefreshFrostedEnvironment(bool recreateBackdrop = false)
@@ -242,7 +219,6 @@ internal sealed partial class Runtime : IDisposable
     private void RequestDisplayRefresh()
     {
         displayRefreshPending = true;
-        TaskEntry?.InvalidatePreview();
         if (Interacting) CancelLayoutPreview();
         NotesLayout?.CancelGesture();
         NativeViewMetrics.Invalidate();
@@ -256,7 +232,6 @@ internal sealed partial class Runtime : IDisposable
         if (args.Reason != SessionSwitchReason.SessionUnlock) return;
         Dispatch(async () =>
         {
-            TaskEntry?.InvalidatePreview();
             RequestDisplayRefresh();
             await RefreshDesktopSessionAsync();
         });
@@ -330,7 +305,7 @@ internal sealed partial class Runtime : IDisposable
         taskBlockedStatus = message;
         Feedback.Record("当前操作", new OperationResult(Outcome.Conflict, message), enabled: false);
         settings?.Refresh();
-        Tray.ShowBalloonTip(5000, UnifiedTask.Title, message, Forms.ToolTipIcon.Info);
+        Tray.ShowBalloonTip(5000, "Kage 桌面整理", message, Forms.ToolTipIcon.Info);
     }
 
     internal void Complete(string title, OperationResult result)
@@ -365,7 +340,6 @@ internal sealed partial class Runtime : IDisposable
         if (disposed || exiting || Interacting || ContentInputActive || DraggingFiles || ApplyingFolderVisibility) return;
         var snapshot = Workspace.Snapshot;
         ApplyIcons(snapshot.IconChoice);
-        TaskEntry?.InvalidatePreview();
         foreach (var obsolete in Headers.Keys.Where(id => !snapshot.Folders.Any(folder => folder.Folder.Id == id)).ToArray())
         {
             CloseHeader(Headers[obsolete]);
@@ -382,7 +356,6 @@ internal sealed partial class Runtime : IDisposable
             if (!Headers.TryGetValue(folder.Folder.Id, out var header))
             {
                 header = new FolderHeader(folder);
-                TaskEntry?.TrackPanel(header);
                 new WindowInteropHelper(header).EnsureHandle();
                 Headers.Add(folder.Folder.Id, header);
             }
@@ -391,7 +364,6 @@ internal sealed partial class Runtime : IDisposable
         appearance?.RefreshFrostedStatus();
         NotesLayout?.Sync();
         settings?.Refresh();
-        TaskEntry?.InvalidatePreview();
     }
 
     internal async Task RefreshDesktopSessionAsync()
@@ -409,7 +381,6 @@ internal sealed partial class Runtime : IDisposable
                 Tray.Visible = true;
                 taskbarRestarted = false;
             }
-            if (TaskEntry is { } task) await task.RefreshShellAsync();
             // 不在文件移动、迁移或鼠标捕获期间重新挂接窗口。
             if (Exiting || Interacting || Moving || ChangingFolder || refreshing || ContentInputActive || ApplyingFolderVisibility
                 || NotesLayout?.InputBusy == true || NotesPanel?.ProtectPresentation == true) return;
@@ -444,6 +415,7 @@ internal sealed partial class Runtime : IDisposable
     internal async Task<OperationResult> SelectIconAsync(string key)
     {
         if (Exiting) return new(Outcome.Cancelled, "程序正在退出。");
+        if (!ModalAllows()) return new(Outcome.Conflict, taskBlockedStatus!);
         try
         {
             // 保存前核对包内资源可加载，失败保留当前显示及偏好。
@@ -462,13 +434,14 @@ internal sealed partial class Runtime : IDisposable
         }
     }
 
-    internal void ShowAppearance(Guid id)
+    internal void ShowAppearance(Guid id, Window? owner = null)
     {
-        if (TaskEntry?.ModalAllows(appearance) == false) return;
+        if (!ModalAllows(appearance)) return;
         var dialog = CreateAppearance(id);
         if (dialog == null) return;
         if (dialog.IsVisible) { dialog.Activate(); return; }
-        dialog.ShowDialog();
+        dialog.Owner = owner;
+        ToolWindows.ShowModal(dialog);
     }
 
     internal StyleDialog? CreateAppearance(Guid id)
@@ -488,13 +461,12 @@ internal sealed partial class Runtime : IDisposable
             }
         }
         var name = Workspace.Snapshot.Folders.Single(folder => folder.Folder.Id == id).Folder.Name;
-        appearance = OwnTaskDialog(new StyleDialog(this, interaction, name), modal: true);
+        appearance = new StyleDialog(this, interaction, name);
         return appearance;
     }
 
     internal void PreviewAppearance(AppearanceInteraction interaction)
     {
-        TaskEntry?.InvalidatePreview();
         if (Headers.TryGetValue(interaction.FolderId, out var header)) header.Display.Preview();
     }
 
@@ -511,15 +483,15 @@ internal sealed partial class Runtime : IDisposable
 
     private bool ShowSettingsCore()
     {
-        if (Exiting || checkingExit || TaskEntry?.ModalAllows(settings) == false) return false;
-        if (settings is { IsVisible: true } && TaskEntry?.IsOnCurrentDesktop(settings) == false)
+        if (Exiting || !ModalAllows() || checkingExit) return false;
+        if (settings is { IsVisible: true } && !ToolWindows.IsOnCurrentDesktop(new WindowInteropHelper(settings).Handle))
         {
             ReportTaskBlocked("设置窗口在其他虚拟桌面，请返回该桌面查看。");
             return false;
         }
         if (settings == null)
         {
-            settings = OwnTaskDialog(new SettingsWindow(this));
+            settings = new SettingsWindow(this);
             settings.Closed += (_, _) => settings = null;
         }
         settings.Show();
@@ -604,9 +576,9 @@ internal sealed partial class Runtime : IDisposable
 
     internal async Task CreateAsync(Window? owner)
     {
-        if (checkingExit || TaskEntry?.ModalAllows() == false) return;
+        if (Exiting || !ModalAllows() || checkingExit) return;
         CancelLayoutPreview();
-        if (creating || exiting || disposed || ChangingFolder || Migrating) return;
+        if (creating || ChangingFolder || Migrating) return;
         creating = true;
         try
         {
@@ -616,8 +588,8 @@ internal sealed partial class Runtime : IDisposable
             if (result.Outcome == Outcome.Conflict)
             {
                 const string question = "目标已存在。\n是：保留两份并自动编号\n否：跳过\n取消：取消创建";
-                var choice = TaskEntry?.ShowPrompt(owner, question, "同名冲突", MessageBoxButton.YesNoCancel)
-                    ?? MessageBox.Show(question, "同名冲突", MessageBoxButton.YesNoCancel);
+                var choice = owner is { IsVisible: true } ? MessageBox.Show(owner, question, "同名冲突", MessageBoxButton.YesNoCancel)
+                    : MessageBox.Show(question, "同名冲突", MessageBoxButton.YesNoCancel);
                 result = await Workspace.CreateFolderAsync(name, choice switch
                 {
                     MessageBoxResult.Yes => ConflictChoice.KeepBoth,
@@ -640,8 +612,8 @@ internal sealed partial class Runtime : IDisposable
 
     private string? AskName(Window? owner)
     {
-        var dialog = OwnTaskDialog(new Window { Title = "新建 Folder", Width = 400, Height = 180, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, Icon = ApplicationIcon }, owner, modal: true);
+        var dialog = new Window { Owner = owner, Title = "新建 Folder", Width = 400, Height = 180, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen, Icon = ApplicationIcon };
         var body = new StackPanel { Margin = new Thickness(20) };
         var name = new TextBox { Text = "新建文件夹", Margin = new Thickness(0, 10, 0, 12) };
         var confirm = new Button { Content = "创建", Width = 90, IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
@@ -652,14 +624,14 @@ internal sealed partial class Runtime : IDisposable
         dialog.Content = body;
         dialog.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
         // 原样校验名称，不通过修剪把非法的末尾空格伪装为有效输入。
-        return dialog.ShowDialog() == true ? name.Text : null;
+        return ToolWindows.ShowModal(dialog) == true ? name.Text : null;
     }
 
     internal async Task<BatchMoveResult?> MoveFilesAsync(string[] paths, MoveTarget target, bool cancelled = false, string? targetError = null,
         WindowsDesktop.POINT? desktopPosition = null)
     {
         if (Exiting || Moving || ChangingFolder) return null;
-        moveDialog = OwnTaskDialog(new MoveDialog());
+        moveDialog = new MoveDialog();
         var dialog = moveDialog;
         if (cancelled) dialog.Cancel();
         try { return LastMoveResult = await dialog.MoveAsync(paths, target, targetError, desktopPosition); }
@@ -694,7 +666,7 @@ internal sealed partial class Runtime : IDisposable
             ReportStatus("请先结束当前操作，再迁移或恢复存储根目录。");
             return null;
         }
-        var dialog = rootMigration = OwnTaskDialog(new RootMigrationDialog(recovering: target == null));
+        var dialog = rootMigration = new RootMigrationDialog(recovering: target == null);
         OperationResult? result = null;
         try
         {
@@ -738,13 +710,13 @@ internal sealed partial class Runtime : IDisposable
 
     internal void ShowFolderAction(Guid id, bool rename)
     {
-        if (checkingExit || TaskEntry?.ModalAllows() == false) return;
+        if (Exiting || !ModalAllows() || checkingExit) return;
         CancelLayoutPreview();
-        if (Exiting || Moving || creating || appearance != null) return;
+        if (Moving || creating || appearance != null) return;
         if (folderAction != null) { folderAction.Activate(); return; }
         var folder = Workspace.Snapshot.Folders.FirstOrDefault(item => item.Folder.Id == id);
         if (folder == null) return;
-        folderAction = OwnTaskDialog(new FolderActionDialog(this, folder, rename));
+        folderAction = new FolderActionDialog(this, folder, rename);
         folderAction.Closed += (_, _) => { folderAction = null; Render(); };
         folderAction.Show();
         folderAction.Activate();
@@ -770,7 +742,7 @@ internal sealed partial class Runtime : IDisposable
         source.RemoveHook(hook);
         SystemEvents.DisplaySettingsChanged -= SystemDisplayChanged;
         SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
-        if (TaskEntry != null) SystemEvents.SessionSwitch -= SystemSessionSwitched;
+        SystemEvents.SessionSwitch -= SystemSessionSwitched;
         if (HotkeyRegistered) WindowsDesktop.UnregisterHotKey(new WindowInteropHelper(Controller).Handle, 1);
         settings?.Close();
         appearance?.Close();
@@ -786,7 +758,6 @@ internal sealed partial class Runtime : IDisposable
         Tray.Dispose();
         menu?.Dispose();
         trayIcon.Dispose();
-        TaskEntry?.Dispose();
         Controller.Close();
     }
 }

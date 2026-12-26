@@ -43,6 +43,7 @@ internal sealed partial class NotesWindow
     private void ShowRecycleBin()
     {
         var dialog = ResourceDialog("便签回收站", width: 500, height: 380);
+        dialog.ShowInTaskbar = true;
         var panel = new DockPanel { Margin = new(14) };
         var commands = new WrapPanel { Margin = new(0, 0, 0, 8) };
         DockPanel.SetDock(commands, Dock.Top);
@@ -103,7 +104,7 @@ internal sealed partial class NotesWindow
         };
         dialog.Closing += (_, e) => e.Cancel = working;
         Populate();
-        InNoteDialog(dialog.ShowDialog);
+        InNoteDialog(() => ToolWindows.ShowModal(dialog));
 
         void Populate()
         {
@@ -288,7 +289,7 @@ internal sealed partial class NotesWindow
         updateCapacityDetails = Update;
         Update();
         QueueCapacityRefresh();
-        try { InNoteDialog(dialog.ShowDialog); }
+        try { InNoteDialog(() => ToolWindows.ShowModal(dialog)); }
         finally { updateCapacityDetails = null; }
 
         void Update()

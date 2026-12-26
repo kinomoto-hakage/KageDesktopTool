@@ -350,6 +350,6 @@ internal sealed partial class NotesWindow
         var dialog = new Window { Owner = this, Title = batchSummary, Content = results, Width = 530, Height = 290,
             ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-        InNoteDialog(dialog.ShowDialog);
+        InNoteDialog(() => ToolWindows.ShowModal(dialog));
     }
 }

@@ -1,9 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$NotesStage, [switch]$UnifiedTaskStage)
+param([string]$OutputDirectory, [switch]$NotesStage)
 
 $ErrorActionPreference = 'Stop'
-if ($NotesStage -and $UnifiedTaskStage) { throw '请指定一个检查阶段。' }
 . (Join-Path $PSScriptRoot 'ReleasePackage.ps1')
 . (Join-Path $PSScriptRoot 'CheckRun.ps1')
 $repository = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -30,15 +29,15 @@ try {
     $executable = Join-Path $destination 'KageDesktopTool.exe'
     $executableHash = Read-PackageSha256 $executable
     $stateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'KageDesktopTool'
-    if ($NotesStage -or $UnifiedTaskStage) {
+    if ($NotesStage) {
         $packageId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
             [Text.Encoding]::UTF8.GetBytes([IO.Path]::TrimEndingDirectorySeparator($destination).ToUpperInvariant()))).Substring(0, 16)
-        $reviewDirectory = if ($UnifiedTaskStage) { 'KageDesktopTool-TaskReview' } else { 'KageDesktopTool-NotesReview' }
+        $reviewDirectory = 'KageDesktopTool-NotesReview'
         $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "$reviewDirectory/$packageId"
         $stateDirectory = Join-Path $fixture '状态'
-        $launcher = if ($UnifiedTaskStage) { '打开统一任务阶段检查.cmd' } else { '打开便签阶段检查.cmd' }
-        $argument = if ($UnifiedTaskStage) { '--unified-task-manual-check' } else { '--notes-manual-check' }
-        $caption = if ($UnifiedTaskStage) { 'Kage 统一任务检查' } else { 'Kage 便签人工检查' }
+        $launcher = '打开便签阶段检查.cmd'
+        $argument = '--notes-manual-check'
+        $caption = 'Kage 便签人工检查'
         @"
 @echo off
 start "" "%~dp0KageDesktopTool.exe" $argument
