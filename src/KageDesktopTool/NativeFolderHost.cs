@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using Kage.Workspace;
 
 namespace Kage.Desktop;
 
@@ -112,24 +113,9 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
 
     private void RaiseWithinFolders()
     {
-        IntPtr first = IntPtr.Zero;
-        EnumWindows((window, _) =>
-        {
-            GetWindowThreadProcessId(window, out var process);
-            if (process != Environment.ProcessId || !WindowsDesktop.IsWindowVisible(window)) return true;
-            bool Background(IntPtr candidate)
-            {
-                var name = new System.Text.StringBuilder(128);
-                GetClassName(candidate, name, name.Capacity);
-                return name.ToString() == FrostedBackdrop.WindowClassName;
-            }
-            if (!Background(window) && !Background(GetWindow(window, 4))) return true;
-            first = window; return false;
-        }, IntPtr.Zero);
+        var first = WindowsDesktop.FirstFolderWindow();
         if (first == IntPtr.Zero || first == Foreground) return;
-        var previous = GetWindow(first, 3);
-        // 不跟随 topmost 窗口进入置顶层级。
-        if (previous != IntPtr.Zero && (WindowsDesktop.GetWindowLongPtr(previous, -20).ToInt64() & 8) != 0) previous = IntPtr.Zero;
+        var previous = WindowsDesktop.PreviousNonTopmost(first);
         if (first == backdrop!.Handle)
         {
             WindowsDesktop.SetWindowPos(Foreground, previous, 0, 0, 0, 0, 0x213);
@@ -139,12 +125,6 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         WindowsDesktop.SetWindowPos(backdrop.Handle, previous, 0, 0, 0, 0, 0x213);
         WindowsDesktop.SetWindowPos(Foreground, previous, 0, 0, 0, 0, 0x213);
     }
-
-    private delegate bool EnumerateWindow(IntPtr window, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumerateWindow callback, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
 
     private void Attach(bool needsWindow, bool frosted, bool preserveFailure = false)
     {
@@ -262,12 +242,15 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         ? IntPtr.Zero : WindowsDesktop.Attach(Foreground);
     private bool AcceptDrop(BackdropDropTarget target) => ReferenceEquals(dropTarget, target)
         && Attached && backdrop != null && bridge.Active() && FileDrag.CanReceive;
-    private void QueueDrop(BackdropDropTarget target, string[] paths)
+    // OLE POINTL 按两个有符号的 32 位屏幕坐标传入。排队前固定落点，避免释放后的鼠标移动改变目标。
+    private MoveTarget? DropTarget(BackdropDropTarget target, long point) => AcceptDrop(target)
+        ? FileDrag.DropTarget(folderId, unchecked((int)point), (int)(point >> 32)) : null;
+    private void QueueDrop(BackdropDropTarget target, MoveTarget destination, string[] paths)
     {
         pendingDrops++;
         bridge.Dispatcher.BeginInvoke(async () =>
         {
-            try { if (AcceptDrop(target)) await FileDrag.ReceiveAsync(folderId, paths); }
+            try { if (AcceptDrop(target)) await FileDrag.ReceiveAsync(destination, paths); }
             finally { pendingDrops--; }
         });
     }
@@ -303,14 +286,14 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
         public int DragEnter(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
         { var format = Format; files = data.QueryGetData(ref format) == 0; return DragOver(keys, point, ref effect); }
         public int DragOver(uint keys, long point, ref uint effect)
-        { effect = files && owner.AcceptDrop(this) ? effect & 2 : 0; return 0; }
+        { effect = files && owner.DropTarget(this, point) != null ? effect & 2 : 0; return 0; }
         public int DragLeave() { files = false; return 0; }
         public int Drop(System.Runtime.InteropServices.ComTypes.IDataObject data, uint keys, long point, ref uint effect)
         {
             effect = 0;
             try
             {
-                if (!owner.AcceptDrop(this)) return 0;
+                if (owner.DropTarget(this, point) is not { } destination) return 0;
                 var format = Format;
                 data.GetData(ref format, out var medium);
                 try
@@ -322,7 +305,7 @@ internal sealed class NativeFolderHost(Guid folderId, NativeFolderBridge bridge)
                         var text = new System.Text.StringBuilder((int)DragQueryFile(medium.unionmember, i, null, 0) + 1);
                         DragQueryFile(medium.unionmember, i, text, (uint)text.Capacity); paths[i] = text.ToString();
                     }
-                    owner.QueueDrop(this, paths);
+                    owner.QueueDrop(this, destination, paths);
                 }
                 finally { ReleaseStgMedium(ref medium); }
             }

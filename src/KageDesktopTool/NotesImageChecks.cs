@@ -350,7 +350,65 @@ internal static class NotesImageChecks
         return ready;
     }
 
-    private static async Task CheckDropAsync(DesktopCheckSession session, NotesWindow panel, string path)
+    internal static async Task VerifyOverlayDropsAsync(DesktopCheckSession session, Runtime runtime, FolderHeader folder,
+        Action<bool, string> require)
+    {
+        var workspace = runtime.Workspace;
+        var before = workspace.Snapshot.Folders.Single(item => item.Folder.Id == folder.FolderId);
+        require(folder.TryGetVisibleBounds(out var rect), "读取隔离 Folder 的实际外框");
+        await runtime.OpenNotesPanelAsync(activate: false);
+        var panel = runtime.NotesPanel!;
+        var move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        var bounds = move.Preview.Bounds;
+        var right = rect.Right - (rect.Right - rect.Left) / 4;
+        var middle = (rect.Top + rect.Bottom) / 2;
+        move.Update(right - bounds.Width - bounds.X, middle - bounds.Height / 2 - bounds.Y, right, middle);
+        require((await workspace.CommitNotesLayoutAsync(move)).Succeeded, "将便签正文移到隔离 Folder 上方");
+        runtime.Render();
+        panel.UpdateLayout();
+        var body = panel.Body;
+        var overlap = Rect.Intersect(new Rect(body.PointToScreen(new Point(20, 20)),
+            body.PointToScreen(new Point(body.ActualWidth - 28, body.ActualHeight - 20))),
+            new Rect(new Point(rect.Left + 8, rect.Top + 8), new Point(rect.Right - 8, rect.Bottom - 8)));
+        require(!overlap.IsEmpty && overlap.Width > 20 && overlap.Height > 20, "正文有真实重叠区");
+        var covered = new Point(overlap.Left + overlap.Width / 2, overlap.Top + overlap.Height / 2);
+        var exposed = new Point(rect.Right - (rect.Right - rect.Left) / 8, middle);
+        WindowsDesktop.POINT ScreenPoint(Point point) => new() { X = (int)point.X, Y = (int)point.Y };
+        Point ExposedPoint() => folder.OwnsInputWindow(WindowsDesktop.WindowFromPoint(ScreenPoint(exposed)))
+            ? exposed : throw new IOException("隔离 Folder 的露出区被遮挡。");
+        await session.Input.ClickAsync(new DesktopInputTarget(panel.Dispatcher, "露出的 Folder 展示部分",
+            () => Task.FromResult(ExposedPoint()), ExposedPoint));
+        require(WindowsDesktop.WindowFromPoint(ScreenPoint(covered)) == new WindowInteropHelper(panel).Handle,
+            "点击露出区后，重叠区仍命中便签正文");
+        runtime.Render();
+        require(WindowsDesktop.WindowFromPoint(ScreenPoint(covered)) == new WindowInteropHelper(panel).Handle,
+            "重新展示 Folder 后，重叠区仍命中便签正文");
+        var path = Path.Combine(session.DirectoryPath, "便签拒收.txt");
+        var gif = Path.Combine(session.DirectoryPath, "便签接收.gif");
+        var moved = Path.Combine(before.ActualPath, Path.GetFileName(path));
+        File.WriteAllText(path, "保留来源");
+        var bytes = Convert.FromBase64String(Gif);
+        File.WriteAllBytes(gif, bytes);
+        await CheckDropAsync(session, panel, path, covered);
+        await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.Contains("已插入 0/1"), "非图片未插入正文");
+        await CheckDropAsync(session, panel, gif, covered);
+        await DesktopCheckSession.WaitAsync(() => workspace.Notes!.Items.Single().ImagePlacements?.Count == 1, "重叠区正文已保存图片副本");
+        var image = workspace.Notes!.Items.Single().ImagePlacements!.Single().Image;
+        require(File.ReadAllBytes(gif).SequenceEqual(bytes) && (await workspace.ReadNoteImageAsync(image)).SequenceEqual(bytes),
+            "便签保存原图副本并保留来源文件");
+        require(File.ReadAllText(path) == "保留来源" && !File.Exists(moved)
+            && !File.Exists(Path.Combine(before.ActualPath, Path.GetFileName(gif)))
+            && workspace.Snapshot.Folders.Single(item => item.Folder.Id == folder.FolderId).FileCount == before.FileCount,
+            "重叠区拒收与导入均未移入下方 Folder，计数不变");
+        await CheckDropAsync(session, panel, path, exposed, folder);
+        await DesktopCheckSession.WaitAsync(() => !runtime.Moving && File.Exists(moved)
+            && workspace.Snapshot.Folders.Single(item => item.Folder.Id == folder.FolderId).FileCount == before.FileCount + 1,
+            "相同文件在露出区可移入并更新计数");
+        require(!File.Exists(path) && File.ReadAllText(moved) == "保留来源", "露出区实际移动且字节一致");
+    }
+
+    private static async Task CheckDropAsync(DesktopCheckSession session, NotesWindow panel, string path,
+        Point? dropPoint = null, FolderHeader? folder = null)
     {
         var source = new Button { Content = "隔离 OLE 来源" };
         using var owner = new DropFixture(panel, source);
@@ -367,7 +425,7 @@ internal static class NotesImageChecks
             reachedOle = true;
             var data = new DataObject();
             data.SetData(DataFormats.FileDrop, new[] { path });
-            effect = DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
+            effect = DragDrop.DoDragDrop(source, data, DragDropEffects.Copy | DragDropEffects.Move);
             completed = true;
         };
         try
@@ -376,15 +434,16 @@ internal static class NotesImageChecks
             {
                 await hold.MoveAsync(new Point(hold.Start.X + 18, hold.Start.Y + 8));
                 await DesktopCheckSession.WaitAsync(() => reachedOle, "按住真实鼠标进入 OLE 拖放");
-                var destination = body.PointToScreen(new Point(60, 30));
+                var destination = dropPoint ?? body.PointToScreen(new Point(60, 30));
                 var hit = WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)destination.X, Y = (int)destination.Y });
                 var target = new WindowInteropHelper(panel).Handle;
-                if (!panel.IsVisible || GetAncestor(hit, 2) != target)
-                    throw new IOException($"OLE 正文目标被遮挡：目标 HWND={target}；命中 HWND={hit}；落点={destination}。");
+                if (!panel.IsVisible || !(folder?.OwnsInputWindow(hit) ?? (GetAncestor(hit, 2) == target)))
+                    throw new IOException($"OLE 投递目标被遮挡：目标 HWND={target}；命中 HWND={hit}；落点={destination}。");
                 await hold.MoveAsync(destination);
-                await DesktopCheckSession.WaitAsync(() => acceptedCopy, "真实 OLE 正文目标收到拖入并允许复制");
+                if (folder == null) await DesktopCheckSession.WaitAsync(() => acceptedCopy, "真实 OLE 正文目标收到拖入并允许复制");
+                else await DesktopCheckSession.WaitAsync(() => folder.ReceivingFiles || folder.NativeHost.ReceivingFiles, "露出区接收 OLE 拖入");
             });
-            await DesktopCheckSession.WaitAsync(() => completed && effect == DragDropEffects.Copy, "OLE 目标以复制完成放置");
+            await DesktopCheckSession.WaitAsync(() => completed && (folder != null || effect == DragDropEffects.Copy), "OLE 目标完成投递");
         }
         finally { body.RemoveHandler(DragDrop.PreviewDragOverEvent, over); }
     }

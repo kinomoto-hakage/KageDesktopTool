@@ -27,7 +27,7 @@ internal static class NotesLayoutWindowsChecks
             await hold.MoveAsync(new Point(hold.Start.X - 42, hold.Start.Y - 24)));
         await Wait(() => Current().Bounds.X == initial.Bounds.X - 42 && Current().Bounds.Y == initial.Bounds.Y - 24,
             "标题栏空白拖动提交到物理坐标");
-        require(ReadBounds(handle) == Current().Bounds, "移动后的 HWND 与共享占位一致");
+        require(ReadBounds(handle) == Current().Bounds, "移动后的 HWND 与便签布局一致");
 
         var moved = Current();
         var edgeTarget = DesktopInputTarget.For(null, panel, panel, () => new Point(panel.ActualWidth - 3, panel.ActualHeight * .45));

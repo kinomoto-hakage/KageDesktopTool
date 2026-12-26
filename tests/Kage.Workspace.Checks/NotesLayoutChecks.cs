@@ -35,40 +35,73 @@ internal static class NotesLayoutChecks
         Check(resize.Preview.Bounds.Width == 705, "列表收窄后外框可到 470 DIP");
     }
 
-    internal static async Task SharedOccupancyAndRestart()
+    internal static async Task OverlayAndRestart()
     {
         using var fixture = new Fixture();
-        var folder = new FolderRecord(Guid.NewGuid(), "共同占位", 1100, 0, HeaderWidth: 1064, BodyHeight: 752, Expanded: true);
+        var folder = new FolderRecord(Guid.NewGuid(), "铺满主屏", 0, 0, HeaderWidth: 1100, BodyHeight: 752, Expanded: true);
         Directory.CreateDirectory(Path.Combine(fixture.Content, folder.Name));
         fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [folder] });
         DisplayArea[] areas = [new(0, 0, 1100, 800), new(1100, 0, 1400, 900)];
-        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        var store = new FailingStore(fixture.Store);
+        IDesktopWorkspace workspace = new DesktopWorkspace(store, new TestStartup());
         await workspace.InitializeAsync(areas, enableNotesLayout: true);
         await workspace.OpenNotesAsync();
         await workspace.EnableNotesLayoutAsync();
         await workspace.CreateNoteAsync();
         var selected = workspace.Notes!.SelectedId;
+        Check(workspace.Snapshot.Folders.Single() is { Visible: true, Folder: { X: 0, Y: 0, Expanded: true } }
+            && workspace.Snapshot.NotesLayout is { Pinned: true, Panel: { ListWidth: 226, Bounds: { X: 190, Y: 150, Width: 720, Height: 500 } } },
+            "主屏被 Folder 占满时仍在主屏居中固定，不移到空闲副屏");
 
-        Check((await workspace.SetNotesPinnedAsync(false)).Succeeded, "面板释放占位，选择同距时的左侧");
+        var move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        move.Update(-80, 0, 150, 160);
+        Check((await workspace.CommitNotesLayoutAsync(move)).Succeeded && workspace.Snapshot.NotesLayout!.Panel!.Bounds.X == 110,
+            "固定便签可在 Folder 上移动");
+        var resize = workspace.BeginNotesLayout(NotesLayoutGesture.Resize, ResizeEdges.Right)!;
+        resize.Update(30, 0);
+        Check((await workspace.CommitNotesLayoutAsync(resize)).Succeeded && workspace.Snapshot.NotesLayout!.Panel!.Bounds.Width == 750,
+            "固定便签可在 Folder 上缩放");
+        Check((await workspace.SetNotesPinnedAsync(false)).Succeeded, "从靠左位置收纳");
         Check(workspace.Snapshot.NotesLayout is { Panel: null, Bookmark.Bounds: { X: 0, Width: 36, Height: 108 } }, "书签尺寸及位置");
         Check((await workspace.ShowNotesAsync()).Succeeded, "可以从同屏书签召唤");
         var summoned = workspace.Snapshot.NotesLayout!.Panel;
         Check(summoned is { Bounds.X: 36 }, "召唤从书签内边开始");
-        Check((await workspace.SetNotesPinnedAsync(true)).Succeeded && workspace.Snapshot.NotesLayout!.Panel == summoned, "固定保留召唤位置");
+        move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        move.Update(-36, 0, 50, 160);
+        Check((await workspace.CommitNotesLayoutAsync(move)).Succeeded && workspace.Snapshot.NotesLayout!.Panel == summoned,
+            "临时便签向书签移动时仍避让书签");
+        resize = workspace.BeginNotesLayout(NotesLayoutGesture.Resize, ResizeEdges.Bottom)!;
+        resize.Update(0, 50);
+        Check((await workspace.CommitNotesLayoutAsync(resize)).Succeeded && workspace.Snapshot.NotesLayout!.Panel!.Bounds.Height == 550,
+            "临时便签可在 Folder 上缩放");
+        var resized = workspace.Snapshot.NotesLayout!.Panel!;
+        Check((await workspace.SetNotesPinnedAsync(true)).Succeeded && workspace.Snapshot.NotesLayout!.Panel == resized, "固定保留召唤位置");
         Check((await workspace.SetNotesPinnedAsync(false)).Succeeded, "再次收纳");
-        var drag = workspace.BeginLayout(folder.Id)!;
-        drag.BeginDrag(1101, 50);
-        drag.DragTo(1, 50);
-        Check((await workspace.CommitLayoutAsync(drag)).Succeeded && workspace.Snapshot.Folders[0].Folder.X == 36, "Folder 可与书签零间距紧贴");
         await workspace.ReportDesktopAvailabilityAsync(true);
         Check(workspace.SetFoldersVisible(false, () => new(Outcome.Success, "")).Succeeded, "隐藏全部 Folder");
-        Check(!(await workspace.ShowNotesAsync()).Succeeded && workspace.Snapshot.NotesLayout!.Panel == null, "隐藏 Folder 仍占位，同屏无位时不换屏");
-
-        Check((await workspace.ToggleFolderAsync(folder.Id)).Succeeded && (await workspace.ShowNotesAsync()).Succeeded, "原屏腾出空间后可重试同一便签");
+        Check((await workspace.ShowNotesAsync()).Succeeded, "隐藏 Folder 后仍可从原侧召唤");
         Check(!workspace.Snapshot.FoldersVisible && workspace.Notes.SelectedId == selected, "便签展开不改变 Folder 可见性和选择");
         var bookmark = workspace.BeginNotesLayout(NotesLayoutGesture.Bookmark)!;
         bookmark.Update(0, 80);
-        Check((await workspace.CommitNotesLayoutAsync(bookmark)).Succeeded, "保存书签沿边位置");
+        Check((await workspace.CommitNotesLayoutAsync(bookmark)).Succeeded && workspace.Snapshot.NotesLayout!.Bookmark!.Bounds.Y == 230,
+            "沿被 Folder 占满的边缘移动并保存书签位置");
+        var beforeFailure = workspace.Snapshot.NotesLayout;
+        store.FailOnSave = store.Saves + 1;
+        Check(!(await workspace.SwitchNotesSideAsync()).Succeeded && workspace.Snapshot.NotesLayout == beforeFailure,
+            "换侧保存失败后书签和临时便签一起保留");
+        store.FailOnSave = -1;
+        var beforeSwitch = workspace.Snapshot.NotesLayout!.Panel;
+        Check((await workspace.SwitchNotesSideAsync()).Succeeded
+            && workspace.Snapshot.NotesLayout is { Side: NotesSide.Right, Bookmark.Bounds: { X: 1064, Y: 230 } }
+            && workspace.Snapshot.NotesLayout.Panel == beforeSwitch, "临时展开时可换到另一处有 Folder 的侧边");
+        move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+        move.Update(600, 0, 820, 200);
+        Check((await workspace.CommitNotesLayoutAsync(move)).Succeeded && workspace.Snapshot.NotesLayout!.Panel!.Bounds.X == 314,
+            "临时面板移动到右侧 Folder 上方时与右书签紧贴");
+        var beforeShow = workspace.Snapshot.NotesLayout;
+        Check(workspace.SetFoldersVisible(true, () => new(Outcome.Success, "")).Succeeded
+            && workspace.Snapshot.NotesLayout == beforeShow && workspace.Snapshot.Folders.Single().Folder == folder,
+            "重新显示后 Folder 原位不动，便签及书签不变");
         var bookmarkBounds = workspace.Snapshot.NotesLayout!.Bookmark!.Bounds;
         workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
         await workspace.InitializeAsync(areas, enableNotesLayout: true);
@@ -76,6 +109,41 @@ internal static class NotesLayoutChecks
         await workspace.EnableNotesLayoutAsync();
         Check(workspace.Snapshot.NotesLayout is { Panel: null, Bookmark: { } reopened }
             && reopened.Bounds == bookmarkBounds && workspace.Notes!.SelectedId == selected, "重启恢复书签和选择，临时面板不恢复");
+    }
+
+    internal static async Task OverlayDrops()
+    {
+        using var fixture = new Fixture();
+        var folder = new FolderRecord(Guid.NewGuid(), "接收", HeaderWidth: 1100, BodyHeight: 752, Expanded: true);
+        var directory = Directory.CreateDirectory(Path.Combine(fixture.Content, folder.Name)).FullName;
+        fixture.Store.Save(new WorkspaceState { Root = fixture.Content, Folders = [folder] });
+        IDesktopWorkspace workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
+        await workspace.InitializeAsync([new(0, 0, 1100, 800)]);
+        await workspace.OpenNotesAsync();
+        await workspace.EnableNotesLayoutAsync();
+        var source = Path.Combine(fixture.Home, "测试.txt");
+        var moved = Path.Combine(directory, "测试.txt");
+        File.WriteAllText(source, "隔离投递");
+
+        await Drop(550, 400);
+        Check((await workspace.SetNotesPinnedAsync(false)).Succeeded, "收纳便签以检查书签落点");
+        await Drop(35, 160);
+        Check((await workspace.ShowNotesAsync()).Succeeded, "展开临时便签以检查正文落点");
+        await Drop(36, 160);
+        Check(File.ReadAllText(source) == "隔离投递" && !File.Exists(moved) && workspace.Snapshot.Folders.Single().FileCount == 0,
+            "固定面板、书签和临时面板的重叠区均不向下投递");
+        await Drop(756, 160);
+        Check(!File.Exists(source) && File.ReadAllText(moved) == "隔离投递" && workspace.Snapshot.Folders.Single().FileCount == 1,
+            "紧贴面板右缘的露出像素可移入");
+        await workspace.MoveAsync([moved], MoveTarget.Directory(fixture.Home));
+        Check(File.ReadAllText(source) == "隔离投递" && !File.Exists(moved) && workspace.Snapshot.Folders.Single().FileCount == 0,
+            "移出后原路径和计数同步恢复");
+
+        async Task Drop(int x, int y)
+        {
+            if (workspace.Snapshot.FolderDropTarget(folder.Id, x, y) is { } target)
+                await workspace.MoveAsync([source], target);
+        }
     }
 
     internal static async Task ResizeDirectionsAndDisplayChange()

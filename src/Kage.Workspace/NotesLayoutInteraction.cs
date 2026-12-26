@@ -49,6 +49,8 @@ public static class NotesLayoutMetrics
 public sealed record NotesPlacement(DisplayBounds Bounds, DisplayArea Display, double Width, double Height, double ListWidth);
 public sealed record NotesLayoutSnapshot(bool Pinned, NotesSide? Side, NotesPlacement? Panel, NotesPlacement? Bookmark, string? Notice = null)
 {
+    public bool Covers(int x, int y) => Panel?.Bounds.ContainsPoint(x, y) == true || Bookmark?.Bounds.ContainsPoint(x, y) == true;
+
     internal IEnumerable<DisplayBounds> Occupied
     {
         get

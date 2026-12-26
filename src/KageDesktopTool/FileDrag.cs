@@ -16,15 +16,23 @@ internal static class FileDrag
         && !Runtime.Current.Interacting && !Runtime.Current.ApplyingFolderVisibility
         && Runtime.Current.Workspace.Snapshot is { RecoveryRequired: false, FoldersVisible: true };
 
-    internal static Task ReceiveAsync(Guid folderId, string[] paths) => paths.Length == 0 || !CanReceive
-        ? Task.CompletedTask : Runtime.Current.MoveFilesAsync(paths, MoveTarget.Folder(folderId));
+    internal static MoveTarget? DropTarget(Guid folderId, int x, int y)
+        => CanReceive ? Runtime.Current.Workspace.Snapshot.FolderDropTarget(folderId, x, y) : null;
+
+    internal static Task ReceiveAsync(MoveTarget target, string[] paths) => paths.Length == 0 || !CanReceive
+        ? Task.CompletedTask : Runtime.Current.MoveFilesAsync(paths, target);
 
     internal static void Receive(FolderHeader header)
     {
         header.AllowDrop = true;
+        MoveTarget? Target(DragEventArgs e)
+        {
+            var point = header.PointToScreen(e.GetPosition(header));
+            return DropTarget(header.FolderId, (int)Math.Round(point.X), (int)Math.Round(point.Y));
+        }
         void DragOver(object sender, DragEventArgs e)
         {
-            header.ReceivingFiles = CanReceive && e.Data.GetDataPresent(DataFormats.FileDrop);
+            header.ReceivingFiles = Target(e) != null && e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = header.ReceivingFiles ? DragDropEffects.Move : DragDropEffects.None;
             e.Handled = true;
         }
@@ -37,8 +45,8 @@ internal static class FileDrag
             // 本程序拥有实际移动；不给外部源全局 Move 标志，避免删除跳过或失败的源。
             e.Effects = DragDropEffects.None;
             e.Handled = true;
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length != 0)
-                await ReceiveAsync(header.FolderId, paths);
+            if (Target(e) is { } target && e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length != 0)
+                await ReceiveAsync(target, paths);
         };
     }
 
@@ -56,7 +64,7 @@ internal static class FileDrag
             if (contents == null) return;
             GetCursorPos(out var cursor);
             var screen = new Point(cursor.X, cursor.Y);
-            if (contents.ContainsScreenPoint(screen)) contents.InsertionAt(screen, true);
+            if (Runtime.Current.Workspace.Snapshot.NotesLayout?.Covers(cursor.X, cursor.Y) != true && contents.ContainsScreenPoint(screen)) contents.InsertionAt(screen, true);
             else contents.Feedback.Children.Clear();
         }
         void Continue(object sender, QueryContinueDragEventArgs e)
@@ -114,9 +122,10 @@ internal static class FileDrag
 
     private static MoveTarget? TargetAt(WindowsDesktop.POINT point)
     {
+        var snapshot = Runtime.Current.Workspace.Snapshot;
         var window = WindowsDesktop.WindowFromPoint(point);
         foreach (var header in Runtime.Current.Headers.Values)
-            if (header.OwnsInputWindow(window)) return MoveTarget.Folder(header.FolderId);
+            if (header.OwnsInputWindow(window)) return snapshot.FolderDropTarget(header.FolderId, point.X, point.Y);
         return WindowsDesktop.ContentTargetAt(point);
     }
 

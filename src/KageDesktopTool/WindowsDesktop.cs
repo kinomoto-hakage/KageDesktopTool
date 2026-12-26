@@ -102,10 +102,52 @@ internal static class WindowsDesktop
             return SetWindowPos(window, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, noActivate | noOwnerZOrder | noZOrder);
         var root = GetParent(Host());
         if (!IsDesktopRoot(root)) return false;
-        var previous = GetWindow(root, 3); // GW_HWNDPREV
-        // 贴在承载桌面图标的窗口上方。未激活时保持在普通应用下方。
+        // 透明输入面和毛玻璃前景是桌面拥有的顶层窗口。只贴在桌面根窗口前会被它们遮挡。
+        var first = FirstFolderWindow();
+        var previous = PreviousNonTopmost(first == IntPtr.Zero ? root : first);
         return SetWindowPos(window, previous, bounds.X, bounds.Y, bounds.Width, bounds.Height,
             noActivate | noOwnerZOrder | (previous == window ? noZOrder : 0));
+    }
+
+    // 顶层 Folder 的内容获焦时保留原有层次。显式布局和拖动仍走不激活窗口的定位路径。
+    internal static void PreserveFolderOrder(IntPtr window, IntPtr parameter)
+    {
+        const uint noZOrder = 0x0004, noActivate = 0x0010;
+        var position = Marshal.PtrToStructure<WindowPosition>(parameter);
+        if ((position.Flags & (noActivate | noZOrder)) != 0 || position.After != IntPtr.Zero
+            || (GetWindowLongPtr(window, -16).ToInt64() & 0x40000000L) != 0) return;
+        position.Flags |= noZOrder;
+        Marshal.StructureToPtr(position, parameter, false);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPosition
+    {
+        internal IntPtr Window, After;
+        internal int X, Y, Width, Height;
+        internal uint Flags;
+    }
+
+    internal static IntPtr FirstFolderWindow()
+    {
+        var first = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var process);
+            if (process != Environment.ProcessId || !IsWindowVisible(window)) return true;
+            if (!IsClass(window, FrostedBackdrop.WindowClassName)
+                && !IsClass(GetWindow(window, 4), FrostedBackdrop.WindowClassName)) return true;
+            first = window;
+            return false;
+        }, IntPtr.Zero);
+        return first;
+    }
+
+    internal static IntPtr PreviousNonTopmost(IntPtr window)
+    {
+        var previous = GetWindow(window, 3); // GW_HWNDPREV
+        // 紧邻置顶窗口时使用普通层顶部，避免便签或拖动中的 Folder 被带入置顶层。
+        return previous != IntPtr.Zero && (GetWindowLongPtr(previous, -20).ToInt64() & 8) != 0 ? IntPtr.Zero : previous;
     }
 
     // 文件拖放只向调用方返回实际目标，不泄露 Explorer 窗口类名或层次。
