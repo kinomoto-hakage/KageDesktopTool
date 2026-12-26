@@ -70,6 +70,7 @@ internal sealed partial class Runtime
         if (Exiting) return;
         if (RequestSafeCancellation() is { } reason) { ReportTaskBlocked(reason); return; }
         if (!ModalAllows(appearance)) return;
+        if (folderAction is { HasRenameDraft: true } draft && !ToolAvailableHere(draft)) return;
         if (folderAction is { } action && !await action.SaveRenameForExitAsync())
         {
             ReportTaskBlocked("Folder 改名尚未保存，请处理后再次退出。");

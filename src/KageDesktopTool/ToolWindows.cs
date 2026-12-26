@@ -8,12 +8,27 @@ namespace Kage.Desktop;
 
 internal sealed partial class Runtime
 {
+    private bool ToolAvailableHere(Window window)
+    {
+        if (isOnCurrentDesktop(new WindowInteropHelper(window).Handle)) return true;
+        ReportTaskBlocked($"“{window.Title}”在其他虚拟桌面，请返回该桌面处理。");
+        return false;
+    }
+
+    private bool ReturnToTool(Window window)
+    {
+        if (!ToolAvailableHere(window)) return false;
+        ToolWindows.Activate(new WindowInteropHelper(window).Handle);
+        taskBlockedStatus = null;
+        return true;
+    }
+
     // 托盘和热键仍能在原生模态消息循环期间收到命令，必须先处理最内层对话框。
     private bool ModalAllows(Window? allowed = null)
     {
         var modal = ToolWindows.CurrentModal();
         if (modal == IntPtr.Zero) return true;
-        if (!ToolWindows.IsOnCurrentDesktop(modal))
+        if (!isOnCurrentDesktop(modal))
         {
             ReportTaskBlocked("其他虚拟桌面上的工具对话框正在等待处理。请返回该桌面处理后重试。");
             return false;
@@ -53,8 +68,23 @@ internal static class ToolWindows
         return current is { IsVisible: true } ? new WindowInteropHelper(current).Handle : IntPtr.Zero;
     }
 
-    internal static bool IsOnCurrentDesktop(IntPtr hwnd) =>
-        DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked == 0;
+    internal static bool IsOnCurrentDesktop(IntPtr hwnd)
+    {
+        // 先排除切换中仍由 Shell 隐藏的窗口。原生子对话框不一定单独登记为虚拟桌面视图。
+        var known = DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0;
+        if (known && cloaked != 0) return false;
+        try
+        {
+            var manager = WindowsVirtualDesktops.Connect();
+            try { return manager.IsWindowOnCurrentVirtualDesktop(hwnd); }
+            finally { Marshal.ReleaseComObject(manager); }
+        }
+        catch (Exception error) when (error is COMException or InvalidCastException
+            or ArgumentException or NotImplementedException or UnauthorizedAccessException)
+        {
+            return known;
+        }
+    }
 
     internal static void Activate(IntPtr hwnd)
     {

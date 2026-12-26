@@ -30,6 +30,7 @@ internal sealed class NotesDesktopLayout : IDisposable
     private bool disposed;
     private long outsideSince;
     private string? layoutFeedback;
+    internal string? SharingNotice { get; private set; }
 
     internal Button BookmarkButton { get; } = new() { Content = "便\n签", Padding = new Thickness(0), FontSize = 14 };
     internal bool InputBusy => interaction != null || applying;
@@ -40,6 +41,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         this.runtime = runtime;
         this.panel = panel;
         panel.EnableDesktopLayout(this);
+        panel.IsVisibleChanged += OnVisibilityChanged;
         bookmark = new()
         {
             Title = "桌面便签书签", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -53,6 +55,7 @@ internal sealed class NotesDesktopLayout : IDisposable
         var side = new MenuItem { Header = "切换收纳侧" };
         side.Click += async (_, _) => await ChangeAsync(Workspace.SwitchNotesSideAsync);
         BookmarkButton.ContextMenu = new ContextMenu { Items = { side } };
+        bookmark.IsVisibleChanged += OnVisibilityChanged;
         bookmark.Closing += (_, e) => e.Cancel = !disposed;
         bookmark.Deactivated += (_, _) => Sync();
         panel.Deactivated += (_, _) => { keyboardOpened = false; Sync(); };
@@ -121,6 +124,41 @@ internal sealed class NotesDesktopLayout : IDisposable
         TrackPointer(bookmark);
         idle.Tick += async (_, _) => await CheckIdleAsync();
         idle.Start();
+    }
+
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        // 先完成 WPF 的 Show，给 Shell 登记窗口视图的机会。
+        if (args.NewValue is true) runtime.Dispatch(RefreshSharing);
+    }
+
+    internal void RefreshSharing()
+    {
+        if (disposed || runtime.Exiting || !panel.IsVisible && !bookmark.IsVisible) return;
+        try
+        {
+            // Folder 由 Explorer 桌面承载。只固定便签和书签各自的视图，不固定整个应用。
+            using var views = new WindowsTaskViews();
+            Share(panel);
+            Share(bookmark);
+            SharingNotice = null;
+
+            void Share(Window surface)
+            {
+                if (!surface.IsVisible) return;
+                var hwnd = new WindowInteropHelper(surface).Handle;
+                if (views.IsPinned(hwnd)) return;
+                views.Pin(hwnd);
+                if (!views.IsPinned(hwnd)) throw new InvalidOperationException("Windows 尚未确认跨桌面共享。");
+            }
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidCastException
+            or NotImplementedException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+        {
+            if (SharingNotice != null) return;
+            SharingNotice = $"便签跨桌面共享暂不可用，将自动重试。Windows 错误 0x{error.HResult:X8}。";
+            runtime.ReportStatus(SharingNotice);
+        }
     }
 
     private static void RejectUnhandledDrops(Window surface)
@@ -387,6 +425,8 @@ internal sealed class NotesDesktopLayout : IDisposable
     public void Dispose()
     {
         disposed = true;
+        panel.IsVisibleChanged -= OnVisibilityChanged;
+        bookmark.IsVisibleChanged -= OnVisibilityChanged;
         hover.Stop();
         idle.Stop();
         CancelGesture();

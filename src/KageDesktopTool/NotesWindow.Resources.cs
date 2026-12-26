@@ -43,6 +43,11 @@ internal sealed partial class NotesWindow
     private void ShowRecycleBin()
     {
         var dialog = ResourceDialog("便签回收站", width: 500, height: 380);
+        // 窗口 owner 与便签共享 Shell 视图，导致回收站也被固定。保留 ShowDialog 的模态约束。
+        dialog.Owner = null;
+        dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+        dialog.Left = Left + (ActualWidth - dialog.Width) / 2;
+        dialog.Top = Top + (ActualHeight - dialog.Height) / 2;
         dialog.ShowInTaskbar = true;
         var panel = new DockPanel { Margin = new(14) };
         var commands = new WrapPanel { Margin = new(0, 0, 0, 8) };
