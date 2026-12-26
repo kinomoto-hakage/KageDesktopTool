@@ -4,7 +4,7 @@
 
 每个桌面 Folder 都对应一个真实文件夹。你可以直接在桌面查看、打开和整理内容，也可以随时在资源管理器中访问它们。
 
-**[下载 Windows x64 版 · 1.2.0](https://github.com/kinomoto-hakage/KageDesktopTool/releases/download/v1.2.0/KageDesktopTool-win-x64-1.2.0.zip)** · [发布说明](https://github.com/kinomoto-hakage/KageDesktopTool/releases/tag/v1.2.0) · [SHA256 校验文件](https://github.com/kinomoto-hakage/KageDesktopTool/releases/download/v1.2.0/KageDesktopTool-win-x64-1.2.0.zip.sha256)
+**[下载 Windows x64 版 · 1.2.0](https://github.com/kinomoto-hakage/KageDesktopTool/releases/download/v1.2.0/KageDesktopTool-win-x64-1.2.0.zip)** · [V1.2.0 版本说明](docs/release-notes/v1.2.0.md) · [SHA256 校验文件](https://github.com/kinomoto-hakage/KageDesktopTool/releases/download/v1.2.0/KageDesktopTool-win-x64-1.2.0.zip.sha256)
 
 ## 软件特色
 
@@ -12,7 +12,7 @@
 - **拖放即可整理**：支持桌面、资源管理器和不同 Folder 之间的多文件拖放；同名文件可选择保留两份、跳过或取消。
 - **自由安排布局**：拖动头部调整位置，松手后自动寻找附近空位，其他 Folder 保持原位；宽度、内容区高度和头部高度均可调整。
 - **按习惯查看内容**。网格、列表和平铺随时切换，提供四档图标尺寸，可按名称、修改日期、大小或自定义顺序排列。
-- **在桌面上记便签**。文字、图片与动画可混排。便签区可固定或收纳到侧边，随存储根目录一同迁移。
+- **在桌面上记便签**。文字、图片与动画可混排。便签区可固定显示或收纳到侧边，即使桌面已摆满 Folder 也能打开。便签数据随存储根目录一同迁移。
 - **保留熟悉的 Windows 操作**：双击打开文件，右键显示原生传统文件菜单，支持 Ctrl／Shift 多选和框选。
 - **每个 Folder 都有自己的样式**：独立设置四向头部、横排／竖排名称、头部高度／宽度、背景颜色与透明度，支持实时毛玻璃和 0–100% 模糊强度；实时预览，取消恢复样式与位置，另有四套应用／托盘图标方案可选。
 - **保存布局与操作结果**：重启恢复布局和偏好，文件操作结果可从通知查看；支持开机自启、整体存储目录迁移和中断恢复。
@@ -23,7 +23,7 @@
 
 GitHub 的 **Source code (zip)** 和 **Source code (tar.gz)** 是源码，不包含可直接运行的完整程序。日常使用请下载上方的 Windows x64 发布包，无需运行源码仓库中的 `.cmd` 或 `.ps1` 脚本。
 
-点击上方下载链接获取完整发布包，也可进入仓库右侧的 **Releases**，在 **Assets** 中选择 `KageDesktopTool-win-x64-1.2.0.zip`。下载后按以下步骤使用。
+可在 [Releases](https://github.com/kinomoto-hakage/KageDesktopTool/releases) 中核对版本号，使用同名的 `.sha256` 文件校验 ZIP，解压后可用 `SHA256SUMS.txt` 核对各文件。要直接运行本仓库的 V1.2.0 源码，请参阅[源码运行说明](docs/开发与发布.md#源码运行)。
 
 1. 将整个 ZIP 解压到固定目录，例如 `D:\工具\KageDesktopTool\`，保留包内全部文件，包括 DLL、`Assets`、运行时和辅助程序。
 2. 双击 `KageDesktopTool.exe`，在系统托盘找到程序图标。
@@ -33,13 +33,11 @@ GitHub 的 **Source code (zip)** 和 **Source code (tar.gz)** 是源码，不包
 
 首次运行没有 Folder，第一次从托盘打开便签区时才建立便签数据。
 
-**开发版变更**　程序仅在系统托盘常驻。双击托盘图标打开设置，右键查看完整菜单。桌面 Folder、便签和侧边书签在任务栏、Win+Tab 和 Alt+Tab 中均无独立入口或布局预览。
+### V1.2.0 的桌面布局
 
-开发版在所有 Windows 虚拟桌面共享一套 Folder、便签区和侧边书签。工具窗口留在打开它的桌面。若托盘提示已有窗口或待确认的对话框，请按 Win+Tab 返回原桌面处理。升级时无须修改 Windows 设置或重置工作区。
-
-开发版新建 Folder 时优先让头部露出。若找不到新建的 Folder，可先移开便签或收纳便签区，再从设置查看是否空间不足。手动摆放时可直接把 Folder 拖到便签区或书签下方，Folder 之间仍会相互避让。
-
-下载页提供 ZIP 的 `.sha256` 校验文件，解压后另有逐文件 `SHA256SUMS.txt`，可用于核对文件完整性。
+- **仅在托盘常驻**。双击托盘图标打开设置，右键查看完整菜单。任务栏、Win+Tab 和 Alt+Tab 中不会出现桌面布局入口或便签预览。
+- **便签可覆盖 Folder**。便签区和侧边书签挡住 Folder 时，点击和拖放只作用于上层。新建 Folder 优先让头部露出，空间不足时可放在便签下方。Folder 之间仍会相互避让。
+- **跨虚拟桌面共享布局**。各桌面共用一套 Folder、便签区和侧边书签。工具窗口留在打开它的桌面。若托盘提示已有窗口或待确认的对话框，请按 Win+Tab 返回原桌面处理。
 
 ## 日常操作
 
@@ -54,7 +52,7 @@ GitHub 的 **Source code (zip)** 和 **Source code (tar.gz)** 是源码，不包
 | 移动或调整 Folder 大小 | 拖动头部移动，拖动外框各边或角缩放，拖动头身分隔线调整头部厚度 |
 | 全体隐藏或显示 Folder | 双击桌面空白处，或使用托盘中的全体显隐命令 |
 | 打开便签 | 从托盘选择“打开便签区” |
-| 切换到工具窗口 | 开发版可从任务栏、Win+Tab 或 Alt+Tab 返回已打开的设置、新建 Folder、Folder 样式或便签回收站 |
+| 切换到工具窗口 | 从任务栏、Win+Tab 或 Alt+Tab 返回已打开的设置、新建 Folder、Folder 样式或便签回收站 |
 | 修改样式或名称 | 右键头部，选择“样式…”或“重命名…” |
 | 调整毛玻璃 | 在“样式…”中勾选“启用毛玻璃”，调整强度后点击“应用” |
 | 查看文件操作结果 | 点击 Windows 通知，或打开“设置 → 通知” |
@@ -94,7 +92,7 @@ GitHub 的 **Source code (zip)** 和 **Source code (tar.gz)** 是源码，不包
 
 **Folder 暂时不见了怎么办？**
 
-打开设置查看提示，尝试“刷新展示”。若显示存储位置不可用或操作待恢复，可在“恢复与状态”中查看实际路径并处理。
+先移开或收纳便签，查看下方是否有 Folder。如果设置中提示空间不足，腾出空间后选择“刷新展示”。若存储位置不可用或操作待恢复，可在“恢复与状态”中查看实际路径并处理。
 
 **如何更新版本？**
 
@@ -111,7 +109,7 @@ GitHub 的 **Source code (zip)** 和 **Source code (tar.gz)** 是源码，不包
 - **文件内容**：位于你在“设置 → 存储”中选择的根目录下，每个 Folder 对应一个同名文件夹。
 - **布局和偏好**：保存在 `%LOCALAPPDATA%\KageDesktopTool\`，独立于程序安装目录。备份时请同时保留重要内容和该设置目录。
 
-当前发布版已在 Windows 11 x64、单屏 150% 缩放环境验证；实际多屏与混合 DPI 环境尚待验证。
+V1.2.0 已完成自动化检查和人工复核。Windows 自动化实测环境为 Windows 11 x64、单屏 150% 缩放。具体范围见[验收记录](docs/verification/tray-and-notes-overlay.md)。
 
 ## 更多信息
 
