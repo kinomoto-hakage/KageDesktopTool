@@ -57,9 +57,12 @@ internal static class NotesSpacingChecks
         void Reachable(FrameworkElement item, string label)
         {
             var point = item.TranslatePoint(new Point(item.ActualWidth / 2, item.ActualHeight / 2), frame);
-            var hit = VisualTreeHelper.HitTest(frame, point)?.VisualHit;
-            if (item.ActualWidth <= 0 || item.ActualHeight <= 0 || hit == null || hit != item && !item.IsAncestorOf(hit))
-                throw new IOException($"便签区操作被遮挡或没有可用空间：{label}，缩放 {scale:P0}。");
+            var hit = panel.Content == frame ? frame.InputHitTest(point) as DependencyObject : OffscreenHit(frame, point);
+            var current = hit;
+            while (current != null && current != item)
+                current = current is Visual ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
+            if (item.ActualWidth <= 0 || item.ActualHeight <= 0 || !item.IsEnabled || current != item)
+                throw new IOException($"便签区操作被遮挡或没有可用空间：{label}，缩放 {scale:P0}，实际命中 {hit?.GetType().Name ?? "空"}。");
         }
 
         var caption = Bounds((FrameworkElement)panel.MoveSurface.Child);
@@ -148,5 +151,20 @@ internal static class NotesSpacingChecks
             Gap("保存状态与重试间距", retry.Left - status.Right, 8);
             Reachable(panel.RetrySave, "重试保存");
         }
+    }
+
+    // 离屏视觉树没有输入源。排除隐藏和不接收输入的分支，避免折叠的改名框仍以旧绘图遮住标题。
+    private static DependencyObject? OffscreenHit(Border frame, Point point)
+    {
+        DependencyObject? hit = null;
+        VisualTreeHelper.HitTest(frame,
+            node => node is UIElement { Visibility: not Visibility.Visible } or UIElement { IsHitTestVisible: false }
+                ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+            result =>
+            {
+                hit = result.VisualHit;
+                return HitTestResultBehavior.Stop;
+            }, new PointHitTestParameters(point));
+        return hit;
     }
 }
