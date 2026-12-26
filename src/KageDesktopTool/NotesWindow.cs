@@ -599,7 +599,7 @@ internal sealed partial class NotesWindow : Window
         var error = titleError ?? bodyError ?? navigationError;
         titleFeedback.Text = titleError ?? "";
         titleFeedback.ToolTip = titleError;
-        titleFeedback.Visibility = titleError == null ? Visibility.Hidden : Visibility.Visible;
+        titleFeedback.Visibility = titleError == null ? Visibility.Collapsed : Visibility.Visible;
         var next = error != null ? "保存失败：" + error
             : workspace.Snapshot.RootMigration != null ? "根目录迁移待恢复，便签区只读"
             : composing.Count != 0 || BodyChanged || Renaming && rename.Text != Current.Title ? "待保存" : layoutError ?? workspace.Notes?.Notice ?? "已保存";

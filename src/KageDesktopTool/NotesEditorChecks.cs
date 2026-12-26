@@ -103,6 +103,7 @@ internal static class NotesEditorChecks
                 var firstCaret = panel.Body.CaretIndex;
                 var firstOffset = panel.Body.VerticalOffset;
                 Require(firstOffset > 0 && panel.Body.CanUndo, $"记录正文光标 {firstCaret}、滚动 {firstOffset} 及撤销");
+                NotesSpacingChecks.Check(panel);
                 var lineA = panel.Body.LineTop(44);
                 var lineB = panel.Body.LineTop(45);
                 Require(Math.Abs(lineB - lineA - 28) < 0.7, $"正文行距 {lineB - lineA:F2} DIP");
@@ -159,6 +160,7 @@ internal static class NotesEditorChecks
                         && workspace.Notes.Items[0].Title == savedTitle && panel.Body.Text == draft && !runtime.Exiting,
                         "失败拦截收回与退出，草稿和原名均保留");
                     Capture("02-失败保护.png");
+                    NotesSpacingChecks.Check(panel);
                 }
                 await Click(panel.RetrySave);
                 await DesktopCheckSession.WaitAsync(() => panel.SaveStatus == "已保存" && !panel.TitleEditor.IsVisible, "释放占用并点击重试后提交正文和标题");
