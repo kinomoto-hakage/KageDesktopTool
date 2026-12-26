@@ -9,7 +9,6 @@ public sealed class LayoutInteraction
     private readonly Guid target;
     private readonly DisplayArea[] displays;
     private FolderSnapshot[] folders;
-    private readonly DisplayBounds[] notesBounds;
     private (int X, int Y)? anchor;
     private ResizeEdges verticalResizeEdge;
     internal bool Dragged { get; private set; }
@@ -26,7 +25,6 @@ public sealed class LayoutInteraction
         folders = snapshot.Folders.ToArray();
         Original = folders.Select(folder => folder.Folder).ToArray();
         displays = areas.ToArray();
-        notesBounds = snapshot.NotesLayout?.Occupied.ToArray() ?? [];
     }
 
     public void BeginDrag(int screenX, int screenY) { if (!Closed) anchor = (screenX, screenY); }
@@ -169,7 +167,7 @@ public sealed class LayoutInteraction
         return FolderSizeLimits.Valid(changed) && Replace(changed, Occupied());
     }
 
-    private DisplayBounds[] Occupied() => [.. HeaderLayout.Occupied(folders, target), .. notesBounds];
+    private DisplayBounds[] Occupied() => HeaderLayout.Occupied(folders, target);
 
     private bool Replace(FolderRecord changed, IReadOnlyList<DisplayBounds> occupied)
     {

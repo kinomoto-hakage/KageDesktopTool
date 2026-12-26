@@ -94,10 +94,13 @@ internal static class DisplayChecks
         var recovered = workspace.Snapshot.Folders.Single();
         Check(recovered.Visible && recovered.Folder.X <= 500 && recovered.ActualPath == path,
             "提交失败仍按当前显示区发布可见位置，不继续展示屏幕外旧边界");
+        Check((await workspace.CreateFolderAsync("恢复期间新建")).Succeeded
+            && workspace.Snapshot.Folders.First().Folder == recovered.Folder && workspace.Snapshot.Folders.All(item => item.Visible),
+            "新建时保留已恢复到当前工作区的临时位置");
         Check((await workspace.RefreshAsync([new(0, 0, 800, 600)])).Succeeded, "恢复保存可以重试");
         workspace = new DesktopWorkspace(fixture.Store, new TestStartup());
         await workspace.InitializeAsync([new(0, 0, 800, 600)]);
-        Check(workspace.Snapshot.Folders.Single().Folder == recovered.Folder && File.ReadAllBytes(Path.Combine(path, "保留.bin")).SequenceEqual(new byte[] { 0, 42, 255 }),
+        Check(workspace.Snapshot.Folders.First().Folder == recovered.Folder && File.ReadAllBytes(Path.Combine(path, "保留.bin")).SequenceEqual(new byte[] { 0, 42, 255 }),
             "重试后重启保持恢复位置与内容字节");
     }
 

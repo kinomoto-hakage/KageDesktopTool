@@ -214,8 +214,8 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
                 if (!Taken()) break;
             }
         }
-        // 新建项尚未占位，先保留已经固定的面板、书签与现有 Folder。
-        var folder = new FolderRecord(Guid.NewGuid(), name, LayoutHidden: snapshot.NotesLayout != null);
+        // 把选定的位置随创建意图一起保存，中断恢复时沿用该位置。
+        var folder = HeaderLayout.PlaceNew(new FolderRecord(Guid.NewGuid(), name), displays, snapshot);
         var intent = state with { PendingCreate = folder };
         store.Save(intent);
         state = intent;
@@ -380,7 +380,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         var changed = target.Folder with { Expanded = !target.Folder.Expanded };
         if (changed.Expanded)
         {
-            var occupied = FolderObstacles(id);
+            var occupied = HeaderLayout.Occupied(snapshot.Folders, id);
             if (HeaderLayout.Available(changed, displays, occupied) == null)
                 return new(Outcome.Failed, "当前位置无法容纳头部与展示部分，已保持折叠；请先移动 Folder 或缩小尺寸。");
         }
@@ -423,12 +423,12 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
             if (interaction.Dragged)
             {
                 var target = proposed.Single(folder => folder.Folder.Id == interaction.Target);
-                var others = FolderObstacles(interaction.Target, proposed);
+                var others = HeaderLayout.Occupied(proposed, interaction.Target);
                 var placed = interaction.DropDisplay is { } screen ? NearestPlacement.OnScreen(target.Folder, screen, others) : null;
                 if (placed == null) return new(Outcome.Failed, "桌面工作区没有可容纳位置，已恢复原布局。");
                 proposed = proposed.Select(folder => folder.Folder.Id == interaction.Target ? folder with { Folder = placed } : folder).ToArray();
             }
-            var occupied = new List<DisplayBounds>(snapshot.NotesLayout?.Occupied ?? []);
+            var occupied = new List<DisplayBounds>();
             foreach (var folder in proposed.Where(folder => folder.Visible))
             {
                 var area = HeaderLayout.Available(folder.Folder, displays, occupied);
@@ -567,7 +567,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         var current = snapshot.Folders.Single(f => f.Folder.Id == interaction.FolderId).Folder;
         if (!SameGeometry(current, interaction.Original))
             return new(Outcome.Failed, "Folder 布局已变化，请取消后重新打开样式。");
-        placed = HeaderLayout.Available(candidate, displays, FolderObstacles(interaction.FolderId)) == null
+        placed = HeaderLayout.Available(candidate, displays, HeaderLayout.Occupied(snapshot.Folders, interaction.FolderId)) == null
             ? null : candidate;
         return placed == null ? new(Outcome.Failed, "当前位置无法容纳本次样式，已保留上一个可用布局；请先移动 Folder 或缩小尺寸。")
             : new(Outcome.Success, "头部布局已预览。");
@@ -599,7 +599,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         if (interaction.Error.Length != 0) return new(Outcome.Failed, interaction.Error);
         var current = state.Folders.Single(folder => folder.Id == interaction.FolderId);
         var changed = MergeAppearance(current, interaction);
-        if (HeaderLayout.Available(changed, displays, FolderObstacles(changed.Id)) == null)
+        if (HeaderLayout.Available(changed, displays, HeaderLayout.Occupied(snapshot.Folders, changed.Id)) == null)
             return new(Outcome.Failed, "布局已变化，草稿位置不可用；请取消后重新打开样式。");
         var next = state with { Folders = state.Folders.Select(folder => folder.Id == changed.Id ? changed : folder).ToArray() };
         try { store.Save(next); }
@@ -619,13 +619,9 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
 
     private void PlaceAndPublish(bool save)
     {
-        NotesLayoutSnapshot? notesPlacement = null;
         var layout = CurrentNotesLayout;
-        var placement = HeaderLayout.Place(state.Folders, displays, layout == null ? null : _ =>
-        {
-            notesPlacement = ResolveNotesLayout(layout);
-            return notesPlacement.Occupied;
-        });
+        var notesPlacement = layout == null ? null : ResolveNotesLayout(layout);
+        var placement = HeaderLayout.Place(state.Folders, displays);
         var recovered = layout;
         if (layout is { Pinned: true } && notesPlacement?.Panel is { } panel) recovered = AtPanel(layout, panel);
         if (layout is { Pinned: false } && notesPlacement?.Bookmark is { } bookmark) recovered = AtBookmark(layout, bookmark);
