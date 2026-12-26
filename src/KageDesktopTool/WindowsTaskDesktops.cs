@@ -34,7 +34,7 @@ internal sealed class WindowsTaskViews : IDisposable
     private bool WithView(IntPtr hwnd, Func<object, bool> action)
     {
         views.GetViewForHwnd(hwnd, out var view);
-        if (view == null) throw new COMException("Shell 尚未登记统一任务。", unchecked((int)0x8002802B));
+        if (view == null) throw new COMException("Shell 尚未登记此窗口。", unchecked((int)0x8002802B));
         try { return action(view); }
         finally { Marshal.ReleaseComObject(view); }
     }

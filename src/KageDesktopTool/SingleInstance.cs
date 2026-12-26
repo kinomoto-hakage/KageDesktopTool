@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -33,10 +35,17 @@ internal sealed class SingleInstance : IDisposable
     {
         using var client = new NamedPipeClientStream(".", pipe, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await client.ConnectAsync(5000);
+        // 将这次由用户启动取得的前台权限交给接收请求的现有实例。
+        if (GetNamedPipeServerProcessId(client.SafePipeHandle, out var processId)) AllowSetForegroundWindow(processId);
         using var writer = new StreamWriter(client);
         await writer.WriteLineAsync(request);
         await writer.FlushAsync();
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint processId);
 
     internal void Listen(Action showSettings, Action<string> report, Action<Guid?>? showResult = null)
     {

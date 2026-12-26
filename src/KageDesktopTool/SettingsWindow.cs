@@ -235,7 +235,7 @@ internal sealed class SettingsWindow : Window
             row.Children.Add(new TextBlock { Text = $"{folder.Folder.Name} · {display}", FontWeight = FontWeights.SemiBold });
             row.Children.Add(new TextBlock { Text = folder.ActualPath + (folder.Notice == null ? "" : "\n" + folder.Notice), TextWrapping = TextWrapping.Wrap });
             AddButton(row, "打开内容文件夹", () => Runtime.Open(folder.ActualPath));
-            AddButton(row, "样式…", () => runtime.ShowAppearance(folder.Folder.Id));
+            AddButton(row, "样式…", () => runtime.ShowAppearance(folder.Folder.Id, this));
             AddButton(row, "重命名…", () => runtime.ShowFolderAction(folder.Folder.Id, true));
             AddButton(row, "删除…", () => runtime.ShowFolderAction(folder.Folder.Id, false));
             folders.Children.Add(row);

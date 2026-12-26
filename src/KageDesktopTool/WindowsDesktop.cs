@@ -256,18 +256,6 @@ internal static class WindowsDesktop
         return shell != 0 && shell == process;
     }
 
-    internal static bool IsTaskSwitchSurface(IntPtr hwnd, bool includeTaskbar = true)
-    {
-        var root = GetAncestor(hwnd, 2);
-        if (!IsClass(root, "XamlExplorerHostIslandWindow") && !IsClass(root, "MultitaskingViewFrame")
-            && !IsClass(root, "TaskSwitcherWnd")
-            && !(includeTaskbar && (IsClass(root, "Shell_TrayWnd") || IsClass(root, "Shell_SecondaryTrayWnd"))))
-            return false;
-        GetWindowThreadProcessId(root, out var owner);
-        GetWindowThreadProcessId(GetShellWindow(), out var shell);
-        return shell != 0 && owner == shell;
-    }
-
     private static bool IsClass(IntPtr window, string expected)
     {
         var name = new StringBuilder(32);
