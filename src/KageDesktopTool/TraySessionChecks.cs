@@ -196,6 +196,8 @@ internal static class TraySessionChecks
 
     private static async Task<TrayButton> FindTrayButtonAsync(string caption, Func<TrayButton, Task> openOverflow)
     {
+        // Explorer 可能把首次注册时的标题与当前提示文本拼成 UIA 名称。
+        var combinedCaption = "Kage 桌面整理 " + caption;
         var overflowOpened = false;
         TrayButton? previous = null;
         var stable = 0;
@@ -209,7 +211,7 @@ internal static class TraySessionChecks
                     .SelectMany(handle => ButtonsUnder(handle).Select(element => ReadButton(element, handle)))
                     .Where(button => !button.Bounds.IsEmpty && button.Bounds.Width > 0
                         && HitsWindow(Center(button.Bounds), button.Root)).ToArray();
-                var matches = buttons.Where(button => button.Name.Equals(caption, StringComparison.Ordinal)).Take(2).ToArray();
+                var matches = buttons.Where(button => button.Name == caption || button.Name == combinedCaption).Take(2).ToArray();
                 if (matches.Length > 1) throw new InvalidOperationException("存在重复的通知区域按钮：" + caption);
                 var button = matches.SingleOrDefault();
                 current = button ?? (overflowOpened ? null
