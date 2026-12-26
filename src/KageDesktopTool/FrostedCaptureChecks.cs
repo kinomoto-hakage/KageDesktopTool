@@ -110,7 +110,63 @@ internal static class FrostedCaptureChecks
                 await Toggle(false); await Toggle(true);
                 dialog = runtime.CreateAppearance(id); Require(dialog != null, "全部捕获轨迹之后样式窗口仍可打开"); dialog!.Close();
                 Require(File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }), "捕获丢失不改变真实内容字节");
+                await ReleaseOverNotesAsync();
                 exit = 0;
+
+                async Task ReleaseOverNotesAsync()
+                {
+                    // 毛玻璃像素由前景绘制。保留完全透明的着色，关闭材质后验证原生输入面。
+                    var transparent = workspace.BeginAppearance(id)!;
+                    transparent.SetFrosted(false);
+                    Require((await workspace.ApplyAppearanceAsync(transparent)).Succeeded, "切换为完全透明 Folder");
+                    runtime.Render();
+                    await runtime.OpenNotesPanelAsync(activate: false);
+                    Require(header.TryGetVisibleBounds(out var bounds), "读取透明 Folder 外框");
+                    var x = (bounds.Left + bounds.Right) / 2;
+                    var y = (bounds.Top + bounds.Bottom) / 2;
+                    var move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+                    var panel = move.Preview.Bounds;
+                    move.Update(x - panel.Width - panel.X, y - panel.Height / 2 - panel.Y, x, y);
+                    Require((await workspace.CommitNotesLayoutAsync(move)).Succeeded, "便签覆盖透明 Folder 左侧");
+                    runtime.Render();
+                    var destination = new WindowsDesktop.POINT { X = bounds.Left + 20, Y = y };
+                    var notes = new WindowInteropHelper(runtime.NotesPanel!).Handle;
+                    await Wait(() => WindowsDesktop.WindowFromPoint(destination) == notes, "落点真实命中上层便签");
+                    var start = new WindowsDesktop.POINT();
+                    var hits = new System.Collections.Generic.HashSet<IntPtr>();
+                    bool FindBackground()
+                    {
+                        for (var row = bounds.Bottom - 25; row > y; row -= 15)
+                            for (var col = bounds.Right - 25; col > x; col -= 15)
+                            {
+                                start = new() { X = col, Y = row };
+                                var hit = WindowsDesktop.WindowFromPoint(start);
+                                hits.Add(hit);
+                                if (hit != IntPtr.Zero && hit == header.NativeHost.Background) return true;
+                            }
+                        return false;
+                    }
+                    try { await Wait(FindBackground, "右键起点真实命中透明输入面"); }
+                    finally
+                    {
+                        File.AppendAllText(log, $"右键检查：前景={header.Handle}，背景={header.NativeHost.Background}，便签={notes}，"
+                            + $"采样命中={string.Join('、', hits)}，起点={start.X},{start.Y}，便签外框={workspace.Snapshot.NotesLayout!.Panel!.Bounds}，Folder={header.Record}\n");
+                    }
+                    Point Exposed()
+                    {
+                        if (WindowsDesktop.WindowFromPoint(start) != header.NativeHost.Background)
+                            throw new IOException("右键起点的透明输入面已被遮挡。");
+                        return new Point(start.X, start.Y);
+                    }
+                    var target = new DesktopInputTarget(app.Dispatcher, "透明 Folder 露出区", () => Task.FromResult(Exposed()), Exposed);
+                    await session.Input.HoldRightButtonAsync(target, async hold =>
+                    {
+                        await Wait(() => GetCapture() == header.NativeHost.Background, "露出区右键取得原生捕获");
+                        await hold.MoveAsync(new Point(destination.X, destination.Y));
+                    });
+                    await Wait(() => !header.OwnsInputWindow(GetCapture()), "在便签上松开右键结束原生捕获");
+                    Require(!header.MenuOpen && !session.Input.HasPendingInput, "松开时不打开下层 Folder 菜单");
+                }
 
                 async Task<ResizePreview> Resize(Func<ResizePreview, Task> scenario)
                 {

@@ -78,6 +78,16 @@ internal static class DesktopVisibilityChecks
                 if (restartExplorer)
                 {
                     var oldList = blank.Observe(null).HitWindow;
+                    await runtime.OpenNotesPanelAsync(activate: true);
+                    var notes = runtime.NotesPanel!;
+                    var layout = runtime.NotesLayout!;
+                    const string draft = "Explorer 恢复后仍可从书签召唤";
+                    notes.Body.Text = draft;
+                    Require(await layout.RequestStowAsync(), "重建前保存便签并收纳");
+                    var stowed = workspace.Snapshot.NotesLayout!;
+                    Require(stowed is { Pinned: false, Panel: null, Bookmark: not null }
+                        && layout.Bookmark.IsVisible && !notes.IsVisible && !workspace.Snapshot.FoldersVisible,
+                        "重建前仅显示书签，Folder 全部隐藏");
                     await DesktopRecoveryChecks.RestartExplorerAsync(journal, async () =>
                     {
                         await runtime.RefreshDesktopSessionAsync();
@@ -88,10 +98,24 @@ internal static class DesktopVisibilityChecks
                         await ShowState(false, "Explorer 重建后仍保持全体隐藏");
                         await DesktopCheckSession.WaitAsync(() => runtime.DesktopAvailable && workspace.Snapshot.DesktopAvailable,
                             "等待新 Explorer 宿主挂接和会话可用");
+                        await DesktopCheckSession.WaitAsync(() => layout.Bookmark.IsVisible && layout.SharingNotice == null,
+                            "等待书签在新 Explorer 中恢复共享");
+                        Require(workspace.Snapshot.NotesLayout == stowed && !notes.IsVisible
+                            && workspace.Snapshot.Folders.Select(item => item.Folder).SequenceEqual(formal),
+                            "重建后保持原书签位置、收纳状态与隐藏的 Folder 布局");
+                        using (var views = new WindowsTaskViews())
+                            Require(views.IsPinned(new WindowInteropHelper(layout.Bookmark).Handle), "重建后的书签仍跨桌面共享");
+                        await session.Input.ClickAsync(DesktopInputTarget.For(runtime, layout.Bookmark, layout.BookmarkButton));
+                        await DesktopCheckSession.WaitAsync(() => notes.IsVisible && notes.Body.Text == draft,
+                            "重建后点击书签召唤原便签");
+                        Require(!workspace.Snapshot.FoldersVisible && await layout.RequestStowAsync(),
+                            "召唤不改变全体隐藏，再次收纳便签");
                         blank = await FindBlank(app, area, Log);
                         Require(blank.Observe(null).HitWindow != oldList, "识别目标从旧桌面列表转到重建后的 HWND");
                         await session.Input.DoubleClickAsync(blank, interval);
                         await ShowState(true, "真实重建后的桌面双击恢复展示");
+                        Require(workspace.Snapshot.NotesLayout == stowed && layout.Bookmark.IsVisible && !notes.IsVisible,
+                            "恢复 Folder 展示不改变便签收纳状态");
                     });
                     exit = 0;
                     return;

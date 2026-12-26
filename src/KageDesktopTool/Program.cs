@@ -152,7 +152,7 @@ public static class Program
     }
 
     internal static async Task<Runtime> StartDesktopRuntimeAsync(IDesktopWorkspace workspace, string? resultDirectory = null,
-        Func<Task>? onIsolatedShutdown = null, Func<IntPtr, bool>? isOnCurrentDesktop = null)
+        Func<Task>? onIsolatedShutdown = null, Func<IntPtr, bool?>? isOnCurrentDesktop = null)
     {
         await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
         // 只恢复已登记的便签区。首次建立数据由用户从托盘明确打开。

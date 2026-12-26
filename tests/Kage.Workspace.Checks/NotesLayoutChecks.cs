@@ -126,8 +126,12 @@ internal static class NotesLayoutChecks
         File.WriteAllText(source, "隔离投递");
 
         await Drop(550, 400);
+        Check(workspace.Snapshot.FolderDropTarget(folder.Id, 550, 400, coveredByNotes: false)?.FolderId == folder.Id,
+            "仅有保存的便签位置时，当前桌面露出的 Folder 仍可接收");
         Check((await workspace.SetNotesPinnedAsync(false)).Succeeded, "收纳便签以检查书签落点");
         await Drop(35, 160);
+        Check(workspace.Snapshot.FolderDropTarget(folder.Id, 35, 160, coveredByNotes: false)?.FolderId == folder.Id,
+            "当前桌面没有显示书签时允许投递到原位置");
         Check((await workspace.ShowNotesAsync()).Succeeded, "展开临时便签以检查正文落点");
         await Drop(36, 160);
         Check(File.ReadAllText(source) == "隔离投递" && !File.Exists(moved) && workspace.Snapshot.Folders.Single().FileCount == 0,
@@ -141,7 +145,8 @@ internal static class NotesLayoutChecks
 
         async Task Drop(int x, int y)
         {
-            if (workspace.Snapshot.FolderDropTarget(folder.Id, x, y) is { } target)
+            var snapshot = workspace.Snapshot;
+            if (snapshot.FolderDropTarget(folder.Id, x, y, snapshot.NotesLayout!.Covers(x, y)) is { } target)
                 await workspace.MoveAsync([source], target);
         }
     }

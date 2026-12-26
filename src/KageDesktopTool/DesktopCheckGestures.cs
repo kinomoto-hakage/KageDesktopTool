@@ -24,6 +24,7 @@ internal interface IDesktopCheckGestures
     Task RightClickAsync(DesktopInputTarget target);
     Task DoubleClickAsync(DesktopInputTarget target, int maximumIntervalMilliseconds);
     Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
+    Task HoldRightButtonAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action);
     Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers);
     Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action);
     Task DragSliderAsync(Runtime runtime, Window window, Slider slider, int value);
@@ -165,6 +166,7 @@ internal sealed class DesktopCheckGestures(IDesktopInputAdapter adapter, Action<
         return RunAsync(target, [DesktopInputCode.LeftButton], _ => Task.CompletedTask, maximumIntervalMilliseconds);
     }
     public Task HoldPointerAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action) => RunAsync(target, [DesktopInputCode.LeftButton], action);
+    public Task HoldRightButtonAsync(DesktopInputTarget target, Func<DesktopPointerHold, Task> action) => RunAsync(target, [DesktopInputCode.RightButton], action);
     public Task KeyAsync(DesktopInputTarget target, int key, params int[] modifiers) =>
         HoldKeysAsync(target, modifiers.Append(key).ToArray(), () => Task.CompletedTask);
     public Task HoldKeysAsync(DesktopInputTarget target, IReadOnlyList<int> keys, Func<Task> action) =>

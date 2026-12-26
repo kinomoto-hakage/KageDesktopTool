@@ -347,8 +347,8 @@ internal sealed partial class NotesWindow
     {
         var results = new TextBox { IsReadOnly = true, Text = batchDetails, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new(12), BorderThickness = new(0) };
-        var dialog = new Window { Owner = this, Title = batchSummary, Content = results, Width = 530, Height = 290,
-            ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = ResourceDialog(batchSummary, width: 530, height: 290);
+        dialog.Content = results;
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
         InNoteDialog(() => ToolWindows.ShowModal(dialog));
     }

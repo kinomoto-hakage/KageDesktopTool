@@ -22,8 +22,10 @@ internal static class ToolWindowChecks
         Runtime? runtime = null;
         session.Defer(() => runtime?.Dispose());
         var remoteWindow = IntPtr.Zero;
+        var unknownWindow = IntPtr.Zero;
         var exit = 1;
         var shutdownStarted = false;
+        var exitClickFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Startup += async (_, _) =>
         {
             try
@@ -35,10 +37,11 @@ internal static class ToolWindowChecks
                 store.Save(new WorkspaceState { Root = content, NotificationsEnabled = false });
                 var workspace = new DesktopWorkspace(store, new NoStartup());
                 runtime = await Program.StartDesktopRuntimeAsync(workspace);
+                runtime.Tray.Text = "Kage 新装检查 " + Guid.NewGuid().ToString("N")[..8];
                 await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Require(runtime.Tray.Visible && !workspace.Snapshot.NotesConfigured && store.Read().State.NotesArea == null
                     && !Directory.EnumerateFileSystemEntries(content).Any(), "首次启动可用托盘，未建立便签数据");
-                Entry("打开便签区").PerformClick();
+                await ClickTrayAsync("打开便签区");
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "托盘打开便签区失败");
                 var original = runtime.NotesPanel!;
                 await VerifySharedAsync(original, "固定便签");
@@ -49,22 +52,8 @@ internal static class ToolWindowChecks
                 await VerifySharedAsync(original, "临时展开便签");
                 Require((await workspace.SetNotesPinnedAsync(true)).Succeeded, "重新固定便签");
                 layout.Sync();
-                var recycle = NotesResourceChecks.ButtonNamed(original, "回收站");
-                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, original, recycle));
-                Window? bin = null;
-                try
-                {
-                    await DesktopCheckSession.WaitAsync(() => (bin = app.Windows.OfType<Window>()
-                        .SingleOrDefault(w => w.Title == "便签回收站" && w.IsVisible)) != null, "回收站未打开");
-                    using var views = new WindowsTaskViews();
-                    Require(!views.IsPinned(new WindowInteropHelper(bin!).Handle), "回收站留在当前桌面");
-                    Require(views.IsPinned(new WindowInteropHelper(original).Handle), "打开回收站后便签仍跨桌面共享");
-                    runtime.ShowSettings();
-                    Require(bin!.IsActive && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
-                        "请求设置时优先处理回收站");
-                    Require(!IsWindowEnabled(new WindowInteropHelper(original).Handle), "打开回收站时原生便签窗口不可输入");
-                }
-                finally { bin?.Close(); }
+                await VerifyNoteDialogAsync(original, "回收站", "便签回收站");
+                await VerifyNoteDialogAsync(original, "便签占用 ", "便签容量详情");
                 original.Body.Text = "升级保留的正文";
                 Require(await original.TryLeaveAsync(), "保存升级前正文");
                 runtime.Dispose();
@@ -73,7 +62,7 @@ internal static class ToolWindowChecks
                 workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(session.DirectoryPath), pausedTransfer);
                 // 只替换虚拟桌面归属查询。托盘、模态消息循环、窗口最小化和还原均沿用正式路径。
                 runtime = await Program.StartDesktopRuntimeAsync(workspace,
-                    isOnCurrentDesktop: hwnd => hwnd != remoteWindow && ToolWindows.IsOnCurrentDesktop(hwnd),
+                    isOnCurrentDesktop: hwnd => hwnd == unknownWindow ? null : hwnd == remoteWindow ? false : ToolWindows.IsOnCurrentDesktop(hwnd),
                     onIsolatedShutdown: async () =>
                 {
                     shutdownStarted = true;
@@ -87,11 +76,17 @@ internal static class ToolWindowChecks
                         exit = 0;
                     }
                     catch (Exception error) { File.AppendAllText(log, $"退出核对失败：{error}\n"); }
-                    finally { await RestoreAsync(); }
+                    finally
+                    {
+                        // 退出回调可能早于最后一次点击的局部释放完成。
+                        await exitClickFinished.Task;
+                        await RestoreAsync();
+                    }
                 });
+                runtime.Tray.Text = "Kage 升级检查 " + Guid.NewGuid().ToString("N")[..8];
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "已有便签未恢复");
                 Require(runtime.NotesPanel!.Body.Text == "升级保留的正文" && runtime.Tray.Visible, "升级恢复已有正文与托盘");
-                Entry("设置").PerformClick();
+                await ClickTrayAsync("设置");
                 await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<SettingsWindow>().Any(w => w.IsActive), "托盘未打开设置");
                 var settings = app.Windows.OfType<SettingsWindow>().Single(w => w.IsActive);
                 await VerifySharedAsync(runtime.NotesPanel, "升级后恢复的便签");
@@ -103,9 +98,14 @@ internal static class ToolWindowChecks
                 Require(settings.WindowState == WindowState.Minimized && runtime.Feedback.Entries.First().Summary.Contains("其他虚拟桌面"),
                     "模拟设置在异桌面时提示返回，不抢先还原");
                 remoteWindow = IntPtr.Zero;
+                unknownWindow = new WindowInteropHelper(settings).Handle;
+                runtime.ShowSettings();
+                Require(settings.WindowState == WindowState.Minimized && runtime.Feedback.Entries.First().Summary.Contains("无法确认"),
+                    "桌面归属未知时保留设置最小化并提示重试");
+                unknownWindow = IntPtr.Zero;
                 runtime.ShowSettings();
                 Require(settings.IsActive && settings.WindowState == WindowState.Normal, "回到原桌面可还原同一设置窗口");
-                Entry("新建 Folder").PerformClick();
+                await ClickTrayAsync("新建 Folder");
                 Window? create = null;
                 try
                 {
@@ -117,11 +117,10 @@ internal static class ToolWindowChecks
                         "模拟异桌面模态窗口时阻断退出并提示回到原桌面");
                     remoteWindow = IntPtr.Zero;
                     var choice = workspace.Snapshot.IconChoice;
-                    var icons = Entry("图标方案");
-                    icons.DropDownItems[0].PerformClick();
-                    await app.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    Require(workspace.Snapshot.IconChoice == choice && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
-                        "新建窗口打开时托盘不能越过模态确认更改图标");
+                    var blocked = await runtime.SelectIconAsync(IconChoices.Options.First(option => option.Key != choice).Key);
+                    Require(blocked.Outcome == Outcome.Conflict && workspace.Snapshot.IconChoice == choice
+                        && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
+                        "命令检查：新建窗口打开时不能越过模态确认更改图标");
                     runtime.ShowSettings();
                     Require(create!.IsActive && !settings.IsActive, "重复请求设置优先激活待处理窗口");
                 }
@@ -134,7 +133,8 @@ internal static class ToolWindowChecks
                 await VerifyExitProtectionAsync(runtime, workspace, store, pausedTransfer);
                 var notes = runtime.NotesPanel;
                 notes.Body.Text = "退出时的最后修改";
-                Entry("退出").PerformClick();
+                try { await ClickTrayAsync("退出"); }
+                finally { exitClickFinished.TrySetResult(); }
                 await DesktopCheckSession.WaitAsync(() => shutdownStarted, "托盘退出请求未完成");
             }
             catch (Exception e) { File.AppendAllText(log, $"失败：{e}\n"); }
@@ -149,6 +149,26 @@ internal static class ToolWindowChecks
         };
         app.Run();
         return exit;
+
+        async Task VerifyNoteDialogAsync(NotesWindow panel, string button, string title)
+        {
+            var target = NotesResourceChecks.ButtonStartingWith(panel, button);
+            await session.Input.ClickAsync(DesktopInputTarget.For(runtime, panel, target));
+            Window? dialog = null;
+            try
+            {
+                await DesktopCheckSession.WaitAsync(() => (dialog = app.Windows.OfType<Window>()
+                    .SingleOrDefault(w => w.Title == title && w.IsVisible)) != null, title + "未打开");
+                using var views = new WindowsTaskViews();
+                Require(!views.IsPinned(new WindowInteropHelper(dialog!).Handle), title + "留在当前桌面");
+                Require(views.IsPinned(new WindowInteropHelper(panel).Handle), $"打开{title}后便签仍跨桌面共享");
+                runtime!.ShowSettings();
+                Require(dialog!.IsActive && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
+                    "请求设置时优先处理" + title);
+                Require(!IsWindowEnabled(new WindowInteropHelper(panel).Handle), $"打开{title}时原生便签窗口不可输入");
+            }
+            finally { dialog?.Close(); }
+        }
 
         async Task VerifySharedAsync(Window window, string label)
         {
@@ -201,15 +221,22 @@ internal static class ToolWindowChecks
                     "保存失败丢失了输入、样式草稿或程序");
             }
 
-            Entry("退出").PerformClick();
+            // 以下场景在已有模态窗口或未完成操作中请求退出，直接验证命令，不插入额外鼠标输入。
+            runtime.RequestExit();
             var prompt = IntPtr.Zero;
             await DesktopCheckSession.WaitAsync(() =>
             {
                 prompt = WindowsDesktop.GetForegroundWindow();
                 return GetWindow(prompt, 4) == styleHandle && GetDlgItem(prompt, 7) != IntPtr.Zero;
             }, "提交便签后没有弹出样式退出确认");
+            unknownWindow = prompt;
             runtime.ShowSettings();
-            Require(WindowsDesktop.GetForegroundWindow() == prompt, "设置请求不能绕过样式退出确认");
+            Require(WindowsDesktop.GetForegroundWindow() == prompt && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
+                "原生确认没有独立桌面归属时，按当前桌面的样式窗口处理");
+            remoteWindow = styleHandle;
+            runtime.ShowSettings();
+            Require(runtime.Feedback.Entries.First().Summary.Contains("其他虚拟桌面"), "原生确认的父窗口位于异桌面时提示返回");
+            remoteWindow = unknownWindow = IntPtr.Zero;
             var no = GetDlgItem(prompt, 7); // IDNO
             await session.Input.ClickAsync(new DesktopInputTarget(app.Dispatcher, "退出确认中的否", () => Task.FromResult(NoButton()), NoButton));
             Point NoButton()
@@ -217,7 +244,7 @@ internal static class ToolWindowChecks
                 if (WindowsDesktop.GetForegroundWindow() != prompt || !WindowsDesktop.GetWindowRect(no, out var bounds))
                     throw new InvalidOperationException("退出确认的否按钮尚未就绪");
                 var center = new Point((bounds.Left + bounds.Right) / 2d, (bounds.Top + bounds.Bottom) / 2d);
-                Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)center.X, Y = (int)center.Y }) == no, "退出确认的否按钮已被遮挡");
+                Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)center.X, Y = (int)center.Y }) == no, "退出确认的否按钮真实命中");
                 return center;
             }
             await DesktopCheckSession.WaitAsync(() => !WindowsDesktop.IsWindow(prompt), "退出返回没有关闭确认");
@@ -257,14 +284,17 @@ internal static class ToolWindowChecks
                 var original = store.Read().State;
                 var notePath = Path.Combine(original.Root, original.NotesArea!.DirectoryName, "notes.json");
                 var noteBytes = File.ReadAllBytes(notePath);
+                await DesktopCheckSession.WaitAsync(() => !runtime.ChangingFolder && !notes.ProtectPresentation
+                    && !runtime.NotesInputBlocked, "等待改名和便签退出保护结束");
                 var migration = runtime.MigrateRootAsync(nextRoot);
                 try
                 {
-                    await pausedTransfer.Moved.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    if (await Task.WhenAny(pausedTransfer.Moved.Task, migration).WaitAsync(TimeSpan.FromSeconds(15)) == migration)
+                        throw new InvalidOperationException("未进到待取消的迁移步骤：" + (await migration)?.Message);
                     Require(!File.Exists(sample) && File.Exists(Path.Combine(nextRoot, folder.Folder.Name, Path.GetFileName(sample))),
                         "发出退出前要有已移动但未提交的真实目录");
-                    Entry("退出").PerformClick();
-                    Require((await migration)?.Outcome == Outcome.Cancelled, "托盘退出未取消未提交迁移");
+                    runtime.RequestExit();
+                    Require((await migration)?.Outcome == Outcome.Cancelled, "退出命令未取消未提交迁移");
                     var restored = store.Read().State;
                     Require(!runtime.Exiting && workspace.Snapshot.RootMigration == null && restored.PendingRootMigration == null
                         && restored.Root == original.Root && File.ReadAllText(sample) == text && File.ReadAllBytes(notePath).SequenceEqual(noteBytes)
@@ -291,13 +321,14 @@ internal static class ToolWindowChecks
                 await session.Input.KeyAsync(DesktopInputTarget.For(null, panel, panel.Body), 0x56, 0x11);
                 await DesktopCheckSession.WaitAsync(() => panel.CancelImageImport.IsVisible, "粘贴后没有开始真实的图片导入");
                 await VerifyBlockedExitAsync("先完成便签操作并保存");
-                Require(panel.IsVisible && !runtime.Exiting, "托盘退出在图片导入中应保留程序及便签");
+                Require(panel.IsVisible && !runtime.Exiting, "图片导入中发出退出命令应保留程序及便签");
                 if (panel.CancelImageImport.IsVisible)
                 {
                     await session.Input.ClickAsync(DesktopInputTarget.For(null, panel, panel.CancelImageImport));
                     await DesktopCheckSession.WaitAsync(() => panel.ImageImportStatus.StartsWith("已取消剩余项", StringComparison.Ordinal),
                         "真实点击应结束剩余图片导入");
                 }
+                await VerifyNoteDialogAsync(panel, "详情", panel.ImageImportStatus);
                 panel.Body.Text = originalText;
                 Require(await panel.TryLeaveAsync() && workspace.Notes!.Items.Single().Body == originalText,
                     "取消剩余图片后仍可保存原便签");
@@ -340,9 +371,9 @@ internal static class ToolWindowChecks
             async Task VerifyBlockedExitAsync(string summary)
             {
                 var previous = runtime.Feedback.Entries.FirstOrDefault()?.Id;
-                Entry("退出").PerformClick();
+                runtime.RequestExit();
                 await DesktopCheckSession.WaitAsync(() => runtime.Feedback.Entries.TakeWhile(item => item.Id != previous)
-                    .Any(item => item.Summary.Contains(summary, StringComparison.Ordinal)), "未观察到此次托盘退出反馈：" + summary);
+                    .Any(item => item.Summary.Contains(summary, StringComparison.Ordinal)), "未观察到此次退出命令反馈：" + summary);
             }
         }
 
@@ -352,8 +383,12 @@ internal static class ToolWindowChecks
             catch (Exception e) { exit = 1; File.AppendAllText(log, $"恢复失败：{e}\n"); }
         }
 
-        Forms.ToolStripMenuItem Entry(string label) => runtime!.Tray.ContextMenuStrip!.Items
-            .OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == label);
+        async Task ClickTrayAsync(string label)
+        {
+            var item = runtime!.Tray.ContextMenuStrip!.Items.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == label);
+            await TraySessionChecks.ClickEntryAsync(runtime, session.Input, item);
+            File.AppendAllText(log, $"真实点击托盘菜单「{label}」\n");
+        }
 
         void Require(bool condition, string message)
         {
@@ -380,7 +415,7 @@ internal static class ToolWindowChecks
         {
             transfer.Move(source, destination, cancellation);
             Moved.TrySetResult();
-            if (!cancellation.WaitHandle.WaitOne(TimeSpan.FromSeconds(20))) throw new TimeoutException("未收到托盘发出的迁移取消请求。");
+            if (!cancellation.WaitHandle.WaitOne(TimeSpan.FromSeconds(20))) throw new TimeoutException("未收到退出命令发出的迁移取消请求。");
             cancellation.ThrowIfCancellationRequested();
         }
 

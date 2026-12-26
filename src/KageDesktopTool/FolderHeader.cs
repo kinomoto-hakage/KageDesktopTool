@@ -383,7 +383,11 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     }
 
     private bool CoveredByNotes(WindowsDesktop.POINT cursor)
-        => runtime.Workspace.Snapshot.NotesLayout?.Covers(cursor.X, cursor.Y) == true;
+        => runtime.CoveredByNotes(cursor.X, cursor.Y);
+
+    // 只拦截新按下、双击与滚轮。已捕获的拖动、缩放仍须收到移动和松开。
+    private static bool StartsPointerAction(uint message)
+        => message is 0x201 or 0x203 or 0x204 or 0x206 or 0x20A or 0x20E;
 
     // 背景 alpha=0 像素得到真实原生消息时，以同一可视树命中和业务入口
     // 处理初次按下。之后仍使用既有 WPF 鼠标捕获，不产生人工 routed event。
@@ -391,8 +395,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         WindowsDesktop.GetCursorPos(out var cursor);
-        // 已捕获的拖动要能跨过便签并正常结束；新按下和滚轮不能投递给下层。
-        if (message is (0x201 or 0x203 or 0x204 or 0x20A) && CoveredByNotes(cursor)) return;
+        if (StartsPointerAction(message) && CoveredByNotes(cursor)) return;
         var screen = new Point(cursor.X, cursor.Y);
         var hit = InputHitTest(PointFromScreen(screen)) as DependencyObject;
         if (message == 0x200)
@@ -453,7 +456,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             if (nativeButton != null)
             {
                 var pressed = nativeButton; nativeButton = null; NativeRelease();
-                if (FindParent<Button>(hit) == pressed)
+                if (!CoveredByNotes(cursor) && FindParent<Button>(hit) == pressed)
                 {
                     var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(pressed);
                     (peer?.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)
@@ -470,6 +473,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         {
             var item = nativeRightItem; nativeRightItem = false;
             NativeRelease();
+            if (CoveredByNotes(cursor)) return;
             if (item) _ = Contents.PointerInput.PointerRightUpAsync(screen);
             else if (ContextMenu != null) { runtime.Selection.Clear(); ContextMenu.PlacementTarget = this; ContextMenu.IsOpen = true; }
         }
@@ -508,7 +512,7 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
     {
         if (message == 0x46 && runtime.NotesLayout != null) // WM_WINDOWPOSCHANGING
             WindowsDesktop.PreserveFolderOrder(hwnd, lp);
-        if (message is (0x201 or 0x203 or 0x204 or 0x206 or 0x20A or 0x20E)
+        if (StartsPointerAction((uint)message)
             && WindowsDesktop.GetCursorPos(out var cursorPoint) && CoveredByNotes(cursorPoint))
         {
             if (nativeNameHover && Mouse.Captured == title) { nativeNameHover = false; Mouse.Capture(null); }

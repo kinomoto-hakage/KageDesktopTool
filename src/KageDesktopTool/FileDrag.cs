@@ -17,7 +17,8 @@ internal static class FileDrag
         && Runtime.Current.Workspace.Snapshot is { RecoveryRequired: false, FoldersVisible: true };
 
     internal static MoveTarget? DropTarget(Guid folderId, int x, int y)
-        => CanReceive ? Runtime.Current.Workspace.Snapshot.FolderDropTarget(folderId, x, y) : null;
+        => CanReceive ? Runtime.Current.Workspace.Snapshot.FolderDropTarget(folderId, x, y,
+            Runtime.Current.CoveredByNotes(x, y)) : null;
 
     internal static Task ReceiveAsync(MoveTarget target, string[] paths) => paths.Length == 0 || !CanReceive
         ? Task.CompletedTask : Runtime.Current.MoveFilesAsync(paths, target);
@@ -64,7 +65,8 @@ internal static class FileDrag
             if (contents == null) return;
             GetCursorPos(out var cursor);
             var screen = new Point(cursor.X, cursor.Y);
-            if (Runtime.Current.Workspace.Snapshot.NotesLayout?.Covers(cursor.X, cursor.Y) != true && contents.ContainsScreenPoint(screen)) contents.InsertionAt(screen, true);
+            if (contents.ContainsScreenPoint(screen) && !Runtime.Current.CoveredByNotes(cursor.X, cursor.Y))
+                contents.InsertionAt(screen, true);
             else contents.Feedback.Children.Clear();
         }
         void Continue(object sender, QueryContinueDragEventArgs e)
@@ -122,10 +124,9 @@ internal static class FileDrag
 
     private static MoveTarget? TargetAt(WindowsDesktop.POINT point)
     {
-        var snapshot = Runtime.Current.Workspace.Snapshot;
         var window = WindowsDesktop.WindowFromPoint(point);
         foreach (var header in Runtime.Current.Headers.Values)
-            if (header.OwnsInputWindow(window)) return snapshot.FolderDropTarget(header.FolderId, point.X, point.Y);
+            if (header.OwnsInputWindow(window)) return DropTarget(header.FolderId, point.X, point.Y);
         return WindowsDesktop.ContentTargetAt(point);
     }
 
