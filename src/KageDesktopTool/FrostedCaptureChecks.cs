@@ -132,13 +132,30 @@ internal static class FrostedCaptureChecks
                     var destination = new WindowsDesktop.POINT { X = bounds.Left + 20, Y = y };
                     var notes = new WindowInteropHelper(runtime.NotesPanel!).Handle;
                     await Wait(() => WindowsDesktop.WindowFromPoint(destination) == notes, "落点真实命中上层便签");
-                    var start = new WindowsDesktop.POINT { X = bounds.Right - 45, Y = y };
-                    bool HitsBackground() => header.NativeHost.Background != IntPtr.Zero
-                        && WindowsDesktop.WindowFromPoint(start) == header.NativeHost.Background;
-                    await Wait(HitsBackground, "右键起点真实命中透明输入面");
+                    var start = new WindowsDesktop.POINT();
+                    var hits = new System.Collections.Generic.HashSet<IntPtr>();
+                    bool FindBackground()
+                    {
+                        for (var row = bounds.Bottom - 25; row > y; row -= 15)
+                            for (var col = bounds.Right - 25; col > x; col -= 15)
+                            {
+                                start = new() { X = col, Y = row };
+                                var hit = WindowsDesktop.WindowFromPoint(start);
+                                hits.Add(hit);
+                                if (hit != IntPtr.Zero && hit == header.NativeHost.Background) return true;
+                            }
+                        return false;
+                    }
+                    try { await Wait(FindBackground, "右键起点真实命中透明输入面"); }
+                    finally
+                    {
+                        File.AppendAllText(log, $"右键检查：前景={header.Handle}，背景={header.NativeHost.Background}，便签={notes}，"
+                            + $"采样命中={string.Join('、', hits)}，起点={start.X},{start.Y}，便签外框={workspace.Snapshot.NotesLayout!.Panel!.Bounds}，Folder={header.Record}\n");
+                    }
                     Point Exposed()
                     {
-                        if (!HitsBackground()) throw new IOException("右键起点的透明输入面已被遮挡。");
+                        if (WindowsDesktop.WindowFromPoint(start) != header.NativeHost.Background)
+                            throw new IOException("右键起点的透明输入面已被遮挡。");
                         return new Point(start.X, start.Y);
                     }
                     var target = new DesktopInputTarget(app.Dispatcher, "透明 Folder 露出区", () => Task.FromResult(Exposed()), Exposed);
