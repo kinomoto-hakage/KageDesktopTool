@@ -71,7 +71,6 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public bool FoldersVisible { get; init; } = true;
     public bool DesktopDoubleClickEnabled { get; init; } = true;
     public bool NotificationsEnabled { get; init; } = true;
-    public bool TaskOnCurrentDesktopOnly { get; init; }
     public PendingRootMigration? RootMigration { get; init; }
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
     public bool NotesConfigured { get; init; }
@@ -123,7 +122,6 @@ public interface IDesktopWorkspace
     Task<OperationResult> SetStartupAsync(bool enabled);
     Task<OperationResult> SetNotificationsAsync(bool enabled);
     Task<OperationResult> SetDesktopDoubleClickAsync(bool enabled);
-    Task<OperationResult> SetTaskOnCurrentDesktopOnlyAsync(bool currentOnly);
     Task<OperationResult> RestoreBackupAsync();
     Task<OperationResult> ConfirmPendingCreateAsync();
     Task<OperationResult> RefreshAsync(IReadOnlyList<DisplayArea> displays);
@@ -192,6 +190,7 @@ public sealed record WorkspaceState
     public RetainedFolder[] RetainedFolders { get; init; } = [];
     public bool NotificationsEnabled { get; init; } = true;
     public bool DesktopDoubleClickEnabled { get; init; } = true;
+    // 仅读写旧工作区时保留，桌面布局和工具窗口不再采用旧统一任务的范围。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool TaskOnCurrentDesktopOnly { get; init; }
     public PendingRootMigration? PendingRootMigration { get; init; }

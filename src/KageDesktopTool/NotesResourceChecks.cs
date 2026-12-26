@@ -362,7 +362,7 @@ internal static class NotesResourceChecks
         }
     }
 
-    private static Button ButtonNamed(Window window, string name) => Children<Button>(window).Single(button => Equals(button.Content, name));
+    internal static Button ButtonNamed(Window window, string name) => Children<Button>(window).Single(button => Equals(button.Content, name));
     private static bool HasFeedback(Window window, string text) => Children<TextBlock>(window).Any(label => label.Text.Contains(text, StringComparison.Ordinal));
 
     private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject

@@ -21,6 +21,7 @@ internal static class ToolWindowChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Runtime? runtime = null;
         session.Defer(() => runtime?.Dispose());
+        var remoteWindow = IntPtr.Zero;
         var exit = 1;
         var shutdownStarted = false;
         app.Startup += async (_, _) =>
@@ -40,12 +41,40 @@ internal static class ToolWindowChecks
                 Entry("打开便签区").PerformClick();
                 await DesktopCheckSession.WaitAsync(() => runtime.NotesPanel?.IsVisible == true, "托盘打开便签区失败");
                 var original = runtime.NotesPanel!;
+                await VerifySharedAsync(original, "固定便签");
+                var layout = runtime.NotesLayout!;
+                Require(await layout.RequestStowAsync(), "首次收纳便签");
+                await VerifySharedAsync(layout.Bookmark, "侧边书签");
+                await layout.OpenAsync(activate: true);
+                await VerifySharedAsync(original, "临时展开便签");
+                Require((await workspace.SetNotesPinnedAsync(true)).Succeeded, "重新固定便签");
+                layout.Sync();
+                var recycle = NotesResourceChecks.ButtonNamed(original, "回收站");
+                await session.Input.ClickAsync(DesktopInputTarget.For(runtime, original, recycle));
+                Window? bin = null;
+                try
+                {
+                    await DesktopCheckSession.WaitAsync(() => (bin = app.Windows.OfType<Window>()
+                        .SingleOrDefault(w => w.Title == "便签回收站" && w.IsVisible)) != null, "回收站未打开");
+                    using var views = new WindowsTaskViews();
+                    Require(!views.IsPinned(new WindowInteropHelper(bin!).Handle), "回收站留在当前桌面");
+                    Require(views.IsPinned(new WindowInteropHelper(original).Handle), "打开回收站后便签仍跨桌面共享");
+                    runtime.ShowSettings();
+                    Require(bin!.IsActive && runtime.Feedback.Entries.First().Summary.Contains("请先处理"),
+                        "请求设置时优先处理回收站");
+                    Require(!IsWindowEnabled(new WindowInteropHelper(original).Handle), "打开回收站时原生便签窗口不可输入");
+                }
+                finally { bin?.Close(); }
                 original.Body.Text = "升级保留的正文";
                 Require(await original.TryLeaveAsync(), "保存升级前正文");
                 runtime.Dispose();
+                store.Save(store.Read().State with { TaskOnCurrentDesktopOnly = true });
                 var pausedTransfer = new PausedTransfer();
                 workspace = new DesktopWorkspace(store, new NoStartup(), new WindowsFolderShell(session.DirectoryPath), pausedTransfer);
-                runtime = await Program.StartDesktopRuntimeAsync(workspace, onIsolatedShutdown: async () =>
+                // 只替换虚拟桌面归属查询。托盘、模态消息循环、窗口最小化和还原均沿用正式路径。
+                runtime = await Program.StartDesktopRuntimeAsync(workspace,
+                    isOnCurrentDesktop: hwnd => hwnd != remoteWindow && ToolWindows.IsOnCurrentDesktop(hwnd),
+                    onIsolatedShutdown: async () =>
                 {
                     shutdownStarted = true;
                     try
@@ -65,12 +94,28 @@ internal static class ToolWindowChecks
                 Entry("设置").PerformClick();
                 await DesktopCheckSession.WaitAsync(() => app.Windows.OfType<SettingsWindow>().Any(w => w.IsActive), "托盘未打开设置");
                 var settings = app.Windows.OfType<SettingsWindow>().Single(w => w.IsActive);
+                await VerifySharedAsync(runtime.NotesPanel, "升级后恢复的便签");
+                using (var views = new WindowsTaskViews())
+                    Require(!views.IsPinned(new WindowInteropHelper(settings).Handle), "独立设置未随便签一起固定");
+                settings.WindowState = WindowState.Minimized;
+                remoteWindow = new WindowInteropHelper(settings).Handle;
+                runtime.ShowSettings();
+                Require(settings.WindowState == WindowState.Minimized && runtime.Feedback.Entries.First().Summary.Contains("其他虚拟桌面"),
+                    "模拟设置在异桌面时提示返回，不抢先还原");
+                remoteWindow = IntPtr.Zero;
+                runtime.ShowSettings();
+                Require(settings.IsActive && settings.WindowState == WindowState.Normal, "回到原桌面可还原同一设置窗口");
                 Entry("新建 Folder").PerformClick();
                 Window? create = null;
                 try
                 {
                     await DesktopCheckSession.WaitAsync(() => (create = app.Windows.OfType<Window>()
                         .FirstOrDefault(w => w.Title == "新建 Folder" && w.IsVisible)) != null, "托盘未打开新建窗口");
+                    remoteWindow = new WindowInteropHelper(create!).Handle;
+                    await runtime.ExitAsync();
+                    Require(!runtime.Exiting && create!.IsVisible && runtime.Feedback.Entries.First().Summary.Contains("其他虚拟桌面"),
+                        "模拟异桌面模态窗口时阻断退出并提示回到原桌面");
+                    remoteWindow = IntPtr.Zero;
                     var choice = workspace.Snapshot.IconChoice;
                     var icons = Entry("图标方案");
                     icons.DropDownItems[0].PerformClick();
@@ -105,6 +150,14 @@ internal static class ToolWindowChecks
         app.Run();
         return exit;
 
+        async Task VerifySharedAsync(Window window, string label)
+        {
+            await runtime!.RefreshDesktopSessionAsync();
+            using var views = new WindowsTaskViews();
+            Require(window.IsVisible && views.IsPinned(new WindowInteropHelper(window).Handle),
+                $"Windows 已确认{label}跨桌面共享。{runtime.SessionStatus}");
+        }
+
         async Task VerifyExitProtectionAsync(Runtime runtime, IDesktopWorkspace workspace, JsonWorkspaceStore store, PausedTransfer pausedTransfer)
         {
             var notes = runtime.NotesPanel!;
@@ -123,6 +176,9 @@ internal static class ToolWindowChecks
             Require((await workspace.CreateFolderAsync("退出检查")).Succeeded, "建立退出检查 Folder");
             runtime.Render();
             var record = workspace.Snapshot.Folders.Single();
+            var header = runtime.Headers[record.Folder.Id];
+            Require(WindowsDesktop.IsWindowVisible(header.Handle)
+                && WindowsDesktop.IsDesktopRoot(GetAncestor(header.Handle, 3)), "可见 Folder 由 Explorer 桌面承载");
             await VerifyRenameExitAsync(record);
             await VerifyMigrationExitAsync(record);
             await VerifyImportExitAsync(notes, text);
@@ -175,6 +231,14 @@ internal static class ToolWindowChecks
                 var rename = runtime.ActiveFolderAction ?? throw new InvalidOperationException("未打开 Folder 改名窗口。");
                 try
                 {
+                    rename.NameInput.Text = "异桌面未提交改名";
+                    remoteWindow = new WindowInteropHelper(rename).Handle;
+                    runtime.ShowFolderAction(folder.Folder.Id, rename: true);
+                    Require(runtime.Feedback.Entries.First().Summary.Contains("其他虚拟桌面"), "模拟异桌面改名提示返回");
+                    await runtime.ExitAsync();
+                    Require(!runtime.Exiting && rename.HasRenameDraft && Directory.Exists(folder.ActualPath),
+                        "异桌面退出不能直接提交改名草稿");
+                    remoteWindow = IntPtr.Zero;
                     rename.NameInput.Text = "?";
                     await VerifyBlockedExitAsync("Folder 改名尚未保存");
                     Require(rename.IsVisible && rename.NameInput.Text == "?" && !runtime.Exiting
@@ -298,6 +362,10 @@ internal static class ToolWindowChecks
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")]

@@ -23,6 +23,7 @@ internal sealed partial class Runtime : IDisposable
     internal IDesktopWorkspace Workspace { get; }
     // 能力事实来自 Windows 边界；隔离验收可注入不可用环境而不修改系统设置。
     private readonly Func<bool> frostedCapability;
+    private readonly Func<IntPtr, bool> isOnCurrentDesktop;
     private readonly Func<FrostedEnvironment> readFrostedEnvironment;
     private readonly WindowsFrostedEnvironment? systemFrostedEnvironment;
     internal FrostedEnvironment FrostedEnvironment { get; private set; } = new();
@@ -37,6 +38,7 @@ internal sealed partial class Runtime : IDisposable
     internal string SessionStatus => (HotkeyRegistered ? "Ctrl+Alt+K 已启用。" : "Ctrl+Alt+K 注册失败，可能被占用；可从托盘创建。")
         + (Workspace.Snapshot.FoldersVisible ? "" : "\n已主动隐藏全部 Folder，可通过托盘恢复显示。")
         + (folderVisibilityFailure == null ? "" : "\n" + folderVisibilityFailure)
+        + (NotesLayout?.SharingNotice is { } sharing ? "\n" + sharing : "")
         + (DesktopAvailable ? "" : "\n桌面展示暂不可用，头部和展示部分等待恢复；内容及配置保留，可在设置中打开实际目录。");
     internal Window Controller { get; }
     internal bool HotkeyRegistered { get; }
@@ -93,9 +95,10 @@ internal sealed partial class Runtime : IDisposable
 
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
         Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false, string? isolatedStorageRoot = null,
-        Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true)
+        Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true, Func<IntPtr, bool>? isOnCurrentDesktop = null)
     {
         Current = this;
+        this.isOnCurrentDesktop = isOnCurrentDesktop ?? ToolWindows.IsOnCurrentDesktop;
         this.isolatedStorageRoot = isolatedStorageRoot;
         this.onIsolatedShutdown = onIsolatedShutdown;
         frostedThemeRecovery.Tick += (_, _) =>
@@ -386,6 +389,7 @@ internal sealed partial class Runtime : IDisposable
                 || NotesLayout?.InputBusy == true || NotesPanel?.ProtectPresentation == true) return;
             NotesLayout?.Sync();
             if (!DesktopAvailable || reportedAvailability != DesktopAvailable) Render();
+            NotesLayout?.RefreshSharing();
             var available = DesktopAvailable;
             if (reportedAvailability == available) return;
             var previous = reportedAvailability;
@@ -439,7 +443,7 @@ internal sealed partial class Runtime : IDisposable
         if (!ModalAllows(appearance)) return;
         var dialog = CreateAppearance(id);
         if (dialog == null) return;
-        if (dialog.IsVisible) { dialog.Activate(); return; }
+        if (dialog.IsVisible) { ReturnToTool(dialog); return; }
         dialog.Owner = owner;
         ToolWindows.ShowModal(dialog);
     }
@@ -484,18 +488,13 @@ internal sealed partial class Runtime : IDisposable
     private bool ShowSettingsCore()
     {
         if (Exiting || !ModalAllows() || checkingExit) return false;
-        if (settings is { IsVisible: true } && !ToolWindows.IsOnCurrentDesktop(new WindowInteropHelper(settings).Handle))
-        {
-            ReportTaskBlocked("设置窗口在其他虚拟桌面，请返回该桌面查看。");
-            return false;
-        }
+        if (settings is { IsVisible: true }) return ReturnToTool(settings);
         if (settings == null)
         {
             settings = new SettingsWindow(this);
             settings.Closed += (_, _) => settings = null;
         }
         settings.Show();
-        if (settings.WindowState == WindowState.Minimized) settings.WindowState = WindowState.Normal;
         settings.Activate();
         taskBlockedStatus = null;
         return true;
@@ -713,7 +712,7 @@ internal sealed partial class Runtime : IDisposable
         if (Exiting || !ModalAllows() || checkingExit) return;
         CancelLayoutPreview();
         if (Moving || creating || appearance != null) return;
-        if (folderAction != null) { folderAction.Activate(); return; }
+        if (folderAction != null) { ReturnToTool(folderAction); return; }
         var folder = Workspace.Snapshot.Folders.FirstOrDefault(item => item.Folder.Id == id);
         if (folder == null) return;
         folderAction = new FolderActionDialog(this, folder, rename);
