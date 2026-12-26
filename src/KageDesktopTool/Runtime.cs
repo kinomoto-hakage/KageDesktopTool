@@ -23,7 +23,7 @@ internal sealed partial class Runtime : IDisposable
     internal IDesktopWorkspace Workspace { get; }
     // 能力事实来自 Windows 边界；隔离验收可注入不可用环境而不修改系统设置。
     private readonly Func<bool> frostedCapability;
-    private readonly Func<IntPtr, bool> isOnCurrentDesktop;
+    private readonly Func<IntPtr, bool?> isOnCurrentDesktop;
     private readonly Func<FrostedEnvironment> readFrostedEnvironment;
     private readonly WindowsFrostedEnvironment? systemFrostedEnvironment;
     internal FrostedEnvironment FrostedEnvironment { get; private set; } = new();
@@ -95,7 +95,7 @@ internal sealed partial class Runtime : IDisposable
 
     internal Runtime(IDesktopWorkspace workspace, string? resultDirectory = null, Func<bool>? frostedCapability = null,
         Func<FrostedEnvironment>? frostedEnvironment = null, bool enableNotes = false, string? isolatedStorageRoot = null,
-        Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true, Func<IntPtr, bool>? isOnCurrentDesktop = null)
+        Func<Task>? onIsolatedShutdown = null, bool openNotesOnStartup = true, Func<IntPtr, bool?>? isOnCurrentDesktop = null)
     {
         Current = this;
         this.isOnCurrentDesktop = isOnCurrentDesktop ?? ToolWindows.IsOnCurrentDesktop;
@@ -487,7 +487,7 @@ internal sealed partial class Runtime : IDisposable
 
     private bool ShowSettingsCore()
     {
-        if (Exiting || !ModalAllows() || checkingExit) return false;
+        if (!CanOpenTool()) return false;
         if (settings is { IsVisible: true }) return ReturnToTool(settings);
         if (settings == null)
         {
@@ -575,7 +575,7 @@ internal sealed partial class Runtime : IDisposable
 
     internal async Task CreateAsync(Window? owner)
     {
-        if (Exiting || !ModalAllows() || checkingExit) return;
+        if (!CanOpenTool()) return;
         CancelLayoutPreview();
         if (creating || ChangingFolder || Migrating) return;
         creating = true;
@@ -709,7 +709,7 @@ internal sealed partial class Runtime : IDisposable
 
     internal void ShowFolderAction(Guid id, bool rename)
     {
-        if (Exiting || !ModalAllows() || checkingExit) return;
+        if (!CanOpenTool()) return;
         CancelLayoutPreview();
         if (Moving || creating || appearance != null) return;
         if (folderAction != null) { ReturnToTool(folderAction); return; }

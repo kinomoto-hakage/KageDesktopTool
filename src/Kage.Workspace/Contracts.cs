@@ -76,11 +76,11 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public bool NotesConfigured { get; init; }
     public NotesLayoutSnapshot? NotesLayout { get; init; }
 
-    // 调用方先用原生命中确定候选 Folder，再按投递时的屏幕物理坐标排除上层便签与书签。
-    public MoveTarget? FolderDropTarget(Guid id, int x, int y)
+    // 由桌面端提供实际覆盖情况，保存的布局不能代表投递时该桌面上的可见窗口。
+    public MoveTarget? FolderDropTarget(Guid id, int x, int y, bool coveredByNotes)
     {
         var folder = Folders.FirstOrDefault(item => item.Folder.Id == id);
-        if (!FoldersVisible || folder is not { Visible: true } || NotesLayout?.Covers(x, y) == true) return null;
+        if (!FoldersVisible || folder is not { Visible: true } || coveredByNotes) return null;
         var bounds = NearestPlacement.FolderBounds(folder.Folder, folder.DisplayScale);
         return bounds.ContainsPoint(x, y) ? MoveTarget.Folder(id) : null;
     }

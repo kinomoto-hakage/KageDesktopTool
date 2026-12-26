@@ -8,10 +8,14 @@ namespace Kage.Desktop;
 
 internal sealed partial class Runtime
 {
+    private bool CanOpenTool() => !Exiting && ModalAllows() && !checkingExit;
+
     private bool ToolAvailableHere(Window window)
     {
-        if (isOnCurrentDesktop(new WindowInteropHelper(window).Handle)) return true;
-        ReportTaskBlocked($"“{window.Title}”在其他虚拟桌面，请返回该桌面处理。");
+        var here = isOnCurrentDesktop(new WindowInteropHelper(window).Handle);
+        if (here == true) return true;
+        ReportTaskBlocked(here == false ? $"“{window.Title}”在其他虚拟桌面，请返回该桌面处理。"
+            : $"无法确认“{window.Title}”所在的虚拟桌面，请稍后重试。");
         return false;
     }
 
@@ -28,9 +32,15 @@ internal sealed partial class Runtime
     {
         var modal = ToolWindows.CurrentModal();
         if (modal == IntPtr.Zero) return true;
-        if (!isOnCurrentDesktop(modal))
+        var here = isOnCurrentDesktop(modal);
+        // 原生子对话框可能没有独立视图。只接受非共享工具窗口的归属作为依据。
+        if (here == null && ToolWindows.NativeDialogOwner(modal) is { } owner
+            && HwndSource.FromHwnd(owner)?.RootVisual is Window parent && parent != NotesPanel && parent != NotesLayout?.Bookmark)
+            here = isOnCurrentDesktop(owner);
+        if (here != true)
         {
-            ReportTaskBlocked("其他虚拟桌面上的工具对话框正在等待处理。请返回该桌面处理后重试。");
+            ReportTaskBlocked(here == false ? "其他虚拟桌面上的工具对话框正在等待处理。请返回该桌面处理后重试。"
+                : "无法确认待处理对话框所在的虚拟桌面，请先处理对话框或稍后重试。");
             return false;
         }
         if (allowed != null && modal == new WindowInteropHelper(allowed).Handle) return true;
@@ -59,8 +69,7 @@ internal static class ToolWindows
         EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
         {
             if (!WindowsDesktop.IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) return true;
-            var name = new StringBuilder(32);
-            if (GetClassName(hwnd, name, name.Capacity) == 0 || name.ToString() != "#32770") return true;
+            if (!IsNativeDialog(hwnd)) return true;
             native = hwnd;
             return false;
         }, IntPtr.Zero);
@@ -68,11 +77,22 @@ internal static class ToolWindows
         return current is { IsVisible: true } ? new WindowInteropHelper(current).Handle : IntPtr.Zero;
     }
 
-    internal static bool IsOnCurrentDesktop(IntPtr hwnd)
+    private static bool IsNativeDialog(IntPtr hwnd)
     {
-        // 先排除切换中仍由 Shell 隐藏的窗口。原生子对话框不一定单独登记为虚拟桌面视图。
-        var known = DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0;
-        if (known && cloaked != 0) return false;
+        var name = new StringBuilder(32);
+        return GetClassName(hwnd, name, name.Capacity) != 0 && name.ToString() == "#32770";
+    }
+
+    internal static IntPtr? NativeDialogOwner(IntPtr hwnd)
+    {
+        var owner = IsNativeDialog(hwnd) ? GetWindow(hwnd, 4) : IntPtr.Zero; // GW_OWNER
+        return owner == IntPtr.Zero ? null : owner;
+    }
+
+    internal static bool? IsOnCurrentDesktop(IntPtr hwnd)
+    {
+        // Shell 隐藏的窗口不应被激活。未隐藏本身不能证明它属于当前桌面。
+        if (DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
         try
         {
             var manager = WindowsVirtualDesktops.Connect();
@@ -82,7 +102,7 @@ internal static class ToolWindows
         catch (Exception error) when (error is COMException or InvalidCastException
             or ArgumentException or NotImplementedException or UnauthorizedAccessException)
         {
-            return known;
+            return null;
         }
     }
 
@@ -94,6 +114,8 @@ internal static class ToolWindows
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")]

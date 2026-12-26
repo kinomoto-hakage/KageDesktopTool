@@ -110,7 +110,39 @@ internal static class FrostedCaptureChecks
                 await Toggle(false); await Toggle(true);
                 dialog = runtime.CreateAppearance(id); Require(dialog != null, "全部捕获轨迹之后样式窗口仍可打开"); dialog!.Close();
                 Require(File.ReadAllBytes(file).SequenceEqual(new byte[] { 0, 42, 255 }), "捕获丢失不改变真实内容字节");
+                await ReleaseOverNotesAsync();
                 exit = 0;
+
+                async Task ReleaseOverNotesAsync()
+                {
+                    await runtime.OpenNotesPanelAsync(activate: false);
+                    Require(header.TryGetVisibleBounds(out var bounds), "读取透明 Folder 外框");
+                    var x = (bounds.Left + bounds.Right) / 2;
+                    var y = (bounds.Top + bounds.Bottom) / 2;
+                    var move = workspace.BeginNotesLayout(NotesLayoutGesture.Move)!;
+                    var panel = move.Preview.Bounds;
+                    move.Update(x - panel.Width - panel.X, y - panel.Height / 2 - panel.Y, x, y);
+                    Require((await workspace.CommitNotesLayoutAsync(move)).Succeeded, "便签覆盖透明 Folder 左侧");
+                    runtime.Render();
+                    var destination = new WindowsDesktop.POINT { X = bounds.Left + 20, Y = y };
+                    var notes = new WindowInteropHelper(runtime.NotesPanel!).Handle;
+                    await Wait(() => WindowsDesktop.WindowFromPoint(destination) == notes, "落点真实命中上层便签");
+                    Point Exposed()
+                    {
+                        var point = new WindowsDesktop.POINT { X = bounds.Right - 45, Y = y };
+                        if (WindowsDesktop.WindowFromPoint(point) != header.NativeHost.Background)
+                            throw new IOException("右键起点未命中透明输入面。");
+                        return new Point(point.X, point.Y);
+                    }
+                    var target = new DesktopInputTarget(app.Dispatcher, "透明 Folder 露出区", () => Task.FromResult(Exposed()), Exposed);
+                    await session.Input.HoldRightButtonAsync(target, async hold =>
+                    {
+                        await Wait(() => GetCapture() == header.NativeHost.Background, "露出区右键取得原生捕获");
+                        await hold.MoveAsync(new Point(destination.X, destination.Y));
+                    });
+                    await Wait(() => !header.OwnsInputWindow(GetCapture()), "在便签上松开右键结束原生捕获");
+                    Require(!header.MenuOpen && !session.Input.HasPendingInput, "松开时不打开下层 Folder 菜单");
+                }
 
                 async Task<ResizePreview> Resize(Func<ResizePreview, Task> scenario)
                 {

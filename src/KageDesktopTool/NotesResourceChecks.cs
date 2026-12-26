@@ -232,7 +232,7 @@ internal static class NotesResourceChecks
 
         async Task<Window> OpenDialogAsync(string buttonLabel, string title)
         {
-            var button = Children<Button>(panel).Single(button => button.Content is string label && label.StartsWith(buttonLabel, StringComparison.Ordinal));
+            var button = ButtonStartingWith(panel, buttonLabel);
             var click = Click(panel, button);
             Window? opened = null;
             await DesktopCheckSession.WaitAsync(() =>
@@ -363,6 +363,8 @@ internal static class NotesResourceChecks
     }
 
     internal static Button ButtonNamed(Window window, string name) => Children<Button>(window).Single(button => Equals(button.Content, name));
+    internal static Button ButtonStartingWith(Window window, string prefix) => Children<Button>(window)
+        .Single(button => button.Content is string label && label.StartsWith(prefix, StringComparison.Ordinal));
     private static bool HasFeedback(Window window, string text) => Children<TextBlock>(window).Any(label => label.Text.Contains(text, StringComparison.Ordinal));
 
     private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
