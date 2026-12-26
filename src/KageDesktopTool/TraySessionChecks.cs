@@ -36,7 +36,10 @@ internal static class TraySessionChecks
                 runtime = new Runtime(workspace);
                 runtime.Tray.Text = "Kage 托盘检查 " + Guid.NewGuid().ToString("N")[..8];
                 Check(workspace.Snapshot.IconChoice == "d", "新工作区默认 D");
-                runtime.ShowSettings();
+                var settingsEntry = runtime.Tray.ContextMenuStrip!.Items.OfType<Forms.ToolStripMenuItem>()
+                    .Single(item => item.Text == "设置");
+                await ClickEntryAsync(runtime, session.Input, settingsEntry);
+                await WaitUntil(() => app.Windows.OfType<SettingsWindow>().Any(window => window.IsActive), "托盘设置未激活。");
                 foreach (var option in IconChoices.Options)
                 {
                     await SelectAsync(runtime, session.Input, option.Key);

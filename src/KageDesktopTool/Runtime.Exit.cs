@@ -30,8 +30,8 @@ internal sealed partial class Runtime
         try
         {
             taskBlockedStatus = null;
+            if (!ModalAllows(appearance)) return;
             if (RequestSafeCancellation() is { } reason) { ReportTaskBlocked(reason); return; }
-            if (TaskEntry?.ModalAllows(appearance) == false) return;
             CancelLayoutPreview();
             NotesLayout?.CancelGesture();
             if (NotesPanel is not { } notes) await FinishExitAsync();
@@ -69,9 +69,7 @@ internal sealed partial class Runtime
     {
         if (Exiting) return;
         if (RequestSafeCancellation() is { } reason) { ReportTaskBlocked(reason); return; }
-        if (TaskEntry is { } task) await task.RefreshShellAsync();
-        if (RequestSafeCancellation() is { } afterShell) { ReportTaskBlocked(afterShell); return; }
-        if (TaskEntry?.ModalAllows(appearance) == false) return;
+        if (!ModalAllows(appearance)) return;
         if (folderAction is { } action && !await action.SaveRenameForExitAsync())
         {
             ReportTaskBlocked("Folder 改名尚未保存，请处理后再次退出。");
@@ -86,7 +84,7 @@ internal sealed partial class Runtime
             }
         }
         if (RequestSafeCancellation() is { } busy) { ReportTaskBlocked(busy); return; }
-        if (TaskEntry?.ModalAllows(appearance) == false) return;
+        if (!ModalAllows(appearance)) return;
         if (folderAction?.HasRenameDraft == true || Headers.Values.Any(header => header.Contents.Renaming))
         {
             ReportTaskBlocked("请先完成新输入的改名，再次退出。");

@@ -73,6 +73,9 @@ internal static class SessionChecks
                 app.Windows.OfType<SettingsWindow>().Single().Close();
                 Check(runtime.Tray.Visible && runtime.Headers.Values.All(h => WindowsDesktop.IsWindowVisible(h.Handle)), "关闭设置保留托盘和头部");
 
+                runtime.ShowSettings();
+                var settings = app.Windows.OfType<SettingsWindow>().Single();
+                settings.WindowState = WindowState.Minimized;
                 var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var resultRequest = new TaskCompletionSource<Guid?>();
                 instance.Listen(() => { runtime.Dispatch(runtime.ShowSettings); request.TrySetResult(); }, error => request.TrySetException(new Exception(error)),
@@ -84,8 +87,10 @@ internal static class SessionChecks
                     Check(child.ExitCode == 0, "重复进程转交设置请求并结束");
                 }
                 await request.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                await Task.Delay(100);
-                Check(app.Windows.OfType<SettingsWindow>().Count() == 1 && runtime.Headers.Count == 3, "重复启动只打开现有设置，不创建重复头部");
+                await DesktopCheckSession.WaitAsync(() => settings.IsActive && settings.WindowState != WindowState.Minimized,
+                    "重复启动没有还原并激活原设置窗口");
+                Check(settings.IsVisible && runtime.Tray.Visible && runtime.Headers.Values.All(h => WindowsDesktop.IsWindowVisible(h.Handle)),
+                    "重复启动复用设置并保留托盘和原头部");
                 var expectedResult = Guid.NewGuid();
                 var countBeforeResult = runtime.Feedback.Entries.Count;
                 using (var child = Process.Start(new ProcessStartInfo(startupExecutable()) { UseShellExecute = false, CreateNoWindow = true,

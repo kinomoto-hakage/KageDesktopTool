@@ -20,11 +20,7 @@ public static class Program
         if (args.Contains("--notes-migration-check")) return NotesEditorChecks.Run("notes-migration");
         if (args.Length == 3 && args[0] == "--notes-clipboard-receiver-check") return NotesResourceChecks.ReceiveClipboard(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--notes-manual-check") return NotesManualChecks.Run();
-        if (args.Length == 1 && args[0] == "--unified-task-manual-check") return NotesManualChecks.Run(unifiedTask: true);
-        if (args.Contains("--unified-task-check")) return UnifiedTaskWindowsChecks.Run(args.Contains("--entry-only"),
-            args.Contains("--activation-exit"), args.Contains("--cold-start-only"), args.Contains("--style-preview-only"));
-        if (args.Length is 2 or 3 && args[0] == "--unified-task-restart-child-check") return UnifiedTaskProbeChecks.Run("restart-child", args[1], args.Contains("--product"));
-        if (args.Contains("--unified-task-probe-check")) return UnifiedTaskProbeChecks.Run(args.FirstOrDefault(a => a.StartsWith("--phase="))?[8..] ?? "preview", product: args.Contains("--product"));
+        if (args.Contains("--tool-windows-check")) return ToolWindowChecks.Run();
         if (args.Contains("--backdrop-frames-check")) return BackdropFrameChecks.Run(args);
         if (args.Contains("--folder-surface-check")) return FolderSurfaceChecks.Run();
         if (args.Contains("--row-snapping-check")) return RowSnappingChecks.Run(args.Contains("--smoke"), args.Contains("--cases-only"));
@@ -155,11 +151,12 @@ public static class Program
         return 0;
     }
 
-    internal static async Task<Runtime> StartDesktopRuntimeAsync(IDesktopWorkspace workspace, string? resultDirectory = null)
+    internal static async Task<Runtime> StartDesktopRuntimeAsync(IDesktopWorkspace workspace, string? resultDirectory = null,
+        Func<Task>? onIsolatedShutdown = null)
     {
         await workspace.InitializeAsync(WindowsDesktop.Displays(), enableNotesLayout: true);
         // 只恢复已登记的便签区。首次建立数据由用户从托盘明确打开。
-        return new Runtime(workspace, resultDirectory, enableNotes: true, enableUnifiedTask: true,
-            openNotesOnStartup: workspace.Snapshot.NotesConfigured);
+        return new Runtime(workspace, resultDirectory, enableNotes: true,
+            openNotesOnStartup: workspace.Snapshot.NotesConfigured, onIsolatedShutdown: onIsolatedShutdown);
     }
 }
