@@ -46,7 +46,6 @@ internal sealed class NotesDesktopLayout : IDisposable
             ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
             UseLayoutRounding = true, Content = BookmarkButton
         };
-        runtime.TaskEntry?.Own(bookmark, parent: null, dialog: false);
         BookmarkButton.Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xE4, 0xBF));
         AutomationProperties.SetName(BookmarkButton, "打开桌面便签书签");
         AutomationProperties.SetHelpText(BookmarkButton, "Enter 打开便签，上下方向键移动书签，Shift 加方向键移动较远。");

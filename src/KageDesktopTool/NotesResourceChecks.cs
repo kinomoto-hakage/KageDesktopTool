@@ -73,6 +73,9 @@ internal static class NotesResourceChecks
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == first
             && workspace.Notes.Recycled.SingleOrDefault()?.Id == note, "真实 Delete 回收当前便签并选中默认");
         var recycle = await OpenDialogAsync("回收站", "便签回收站");
+        runtime.ShowSettings();
+        Require(recycle.IsActive && runtime.Feedback.Entries.First().Summary.Contains("请先处理", StringComparison.Ordinal),
+            "回收站待处理时优先返回原窗口");
         await Click(recycle, ButtonNamed(recycle, "恢复"));
         await DesktopCheckSession.WaitAsync(() => workspace.Notes.SelectedId == note && HasFeedback(recycle, "已恢复便签"), "通过回收站恢复");
         recycle.Close();
