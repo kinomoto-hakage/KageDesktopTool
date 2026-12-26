@@ -244,7 +244,7 @@ internal static class ToolWindowChecks
                 if (WindowsDesktop.GetForegroundWindow() != prompt || !WindowsDesktop.GetWindowRect(no, out var bounds))
                     throw new InvalidOperationException("退出确认的否按钮尚未就绪");
                 var center = new Point((bounds.Left + bounds.Right) / 2d, (bounds.Top + bounds.Bottom) / 2d);
-                Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)center.X, Y = (int)center.Y }) == no, "退出确认的否按钮已被遮挡");
+                Require(WindowsDesktop.WindowFromPoint(new WindowsDesktop.POINT { X = (int)center.X, Y = (int)center.Y }) == no, "退出确认的否按钮真实命中");
                 return center;
             }
             await DesktopCheckSession.WaitAsync(() => !WindowsDesktop.IsWindow(prompt), "退出返回没有关闭确认");
@@ -284,10 +284,13 @@ internal static class ToolWindowChecks
                 var original = store.Read().State;
                 var notePath = Path.Combine(original.Root, original.NotesArea!.DirectoryName, "notes.json");
                 var noteBytes = File.ReadAllBytes(notePath);
+                await DesktopCheckSession.WaitAsync(() => !runtime.ChangingFolder && !notes.ProtectPresentation
+                    && !runtime.NotesInputBlocked, "等待改名和便签退出保护结束");
                 var migration = runtime.MigrateRootAsync(nextRoot);
                 try
                 {
-                    await pausedTransfer.Moved.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    if (await Task.WhenAny(pausedTransfer.Moved.Task, migration).WaitAsync(TimeSpan.FromSeconds(15)) == migration)
+                        throw new InvalidOperationException("未进到待取消的迁移步骤：" + (await migration)?.Message);
                     Require(!File.Exists(sample) && File.Exists(Path.Combine(nextRoot, folder.Folder.Name, Path.GetFileName(sample))),
                         "发出退出前要有已移动但未提交的真实目录");
                     runtime.RequestExit();

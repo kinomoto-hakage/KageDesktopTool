@@ -273,25 +273,44 @@ internal static class TraySessionChecks
         menu.Items.OfType<Forms.ToolStripMenuItem>().SingleOrDefault(item => item.Text == "图标方案")
         ?? throw new InvalidOperationException("托盘菜单缺少图标方案入口。");
 
-    private static Point Center(Forms.ToolStrip menu, Forms.ToolStripItem item)
+    private static Point ItemPoint(Forms.ToolStrip menu, Forms.ToolStripItem item, double fraction)
     {
-        var point = menu.PointToScreen(new System.Drawing.Point(item.Bounds.Left + item.Bounds.Width / 2, item.Bounds.Top + item.Bounds.Height / 2));
+        var point = menu.PointToScreen(new System.Drawing.Point(item.Bounds.Left + (int)(item.Bounds.Width * fraction),
+            item.Bounds.Top + item.Bounds.Height / 2));
         return new Point(point.X, point.Y);
     }
 
     private static async Task ClickReady(Runtime runtime, IDesktopCheckGestures input, Forms.ToolStrip menu, Forms.ToolStripItem item)
     {
-        await WaitUntil(() =>
+        var fraction = .5;
+        try
         {
-            if (!menu.Visible || !menu.IsHandleCreated || !WindowsDesktop.IsWindowVisible(menu.Handle)) return false;
-            return HitsWindow(Center(menu, item), menu.Handle);
-        }, "托盘菜单项目的真实窗口命中尚未就绪。");
+            await WaitUntil(() =>
+            {
+                if (!menu.Visible || !menu.IsHandleCreated || !WindowsDesktop.IsWindowVisible(menu.Handle)) return false;
+                // 通知可能遮住菜单的一部分，只使用确实露出的同一菜单项。
+                foreach (var x in new[] { .5, .2, .8 })
+                {
+                    if (!HitsWindow(ItemPoint(menu, item, x), menu.Handle)) continue;
+                    fraction = x;
+                    return true;
+                }
+                return false;
+            }, "托盘菜单项目的真实窗口命中尚未就绪。");
+        }
+        catch (TimeoutException error)
+        {
+            var state = menu.IsHandleCreated
+                ? $"可见={menu.Visible}，窗口={menu.Handle}，菜单项={item.Bounds}，中心命中={WindowAt(ItemPoint(menu, item, .5))}"
+                : "菜单已关闭";
+            throw new TimeoutException($"托盘菜单「{item.Text}」未能点击，{state}。", error);
+        }
         var handle = menu.Handle;
         Point CurrentCenter()
         {
             if (!menu.Visible || !menu.IsHandleCreated || menu.Handle != handle || !item.Available || !menu.Items.Contains(item))
                 throw new InvalidOperationException("托盘菜单项已退出当前菜单。");
-            var point = Center(menu, item);
+            var point = ItemPoint(menu, item, fraction);
             if (menu.GetItemAt(menu.PointToClient(new System.Drawing.Point((int)point.X, (int)point.Y))) != item)
                 throw new InvalidOperationException("托盘菜单内的实际落点已移出当前项。");
             return point;

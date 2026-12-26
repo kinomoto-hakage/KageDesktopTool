@@ -115,6 +115,11 @@ internal static class FrostedCaptureChecks
 
                 async Task ReleaseOverNotesAsync()
                 {
+                    // 毛玻璃像素由前景绘制。保留完全透明的着色，关闭材质后验证原生输入面。
+                    var transparent = workspace.BeginAppearance(id)!;
+                    transparent.SetFrosted(false);
+                    Require((await workspace.ApplyAppearanceAsync(transparent)).Succeeded, "切换为完全透明 Folder");
+                    runtime.Render();
                     await runtime.OpenNotesPanelAsync(activate: false);
                     Require(header.TryGetVisibleBounds(out var bounds), "读取透明 Folder 外框");
                     var x = (bounds.Left + bounds.Right) / 2;
@@ -127,12 +132,14 @@ internal static class FrostedCaptureChecks
                     var destination = new WindowsDesktop.POINT { X = bounds.Left + 20, Y = y };
                     var notes = new WindowInteropHelper(runtime.NotesPanel!).Handle;
                     await Wait(() => WindowsDesktop.WindowFromPoint(destination) == notes, "落点真实命中上层便签");
+                    var start = new WindowsDesktop.POINT { X = bounds.Right - 45, Y = y };
+                    bool HitsBackground() => header.NativeHost.Background != IntPtr.Zero
+                        && WindowsDesktop.WindowFromPoint(start) == header.NativeHost.Background;
+                    await Wait(HitsBackground, "右键起点真实命中透明输入面");
                     Point Exposed()
                     {
-                        var point = new WindowsDesktop.POINT { X = bounds.Right - 45, Y = y };
-                        if (WindowsDesktop.WindowFromPoint(point) != header.NativeHost.Background)
-                            throw new IOException("右键起点未命中透明输入面。");
-                        return new Point(point.X, point.Y);
+                        if (!HitsBackground()) throw new IOException("右键起点的透明输入面已被遮挡。");
+                        return new Point(start.X, start.Y);
                     }
                     var target = new DesktopInputTarget(app.Dispatcher, "透明 Folder 露出区", () => Task.FromResult(Exposed()), Exposed);
                     await session.Input.HoldRightButtonAsync(target, async hold =>
