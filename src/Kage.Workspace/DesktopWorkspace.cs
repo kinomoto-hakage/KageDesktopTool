@@ -621,9 +621,9 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
     {
         NotesLayoutSnapshot? notesPlacement = null;
         var layout = CurrentNotesLayout;
-        var placement = HeaderLayout.Place(state.Folders, displays, layout == null ? null : occupied =>
+        var placement = HeaderLayout.Place(state.Folders, displays, layout == null ? null : _ =>
         {
-            notesPlacement = ResolveNotesLayout(layout, occupied);
+            notesPlacement = ResolveNotesLayout(layout);
             return notesPlacement.Occupied;
         });
         var recovered = layout;
@@ -695,7 +695,7 @@ public sealed partial class DesktopWorkspace(IWorkspaceStore store, IStartupRegi
         if (state.PendingContentRename is { } rename) messages.Add($"待协调内容改名：{rename.SourceName} → {rename.DestinationName}；稳定文件身份 {rename.Identity}。请核对实际项目后重启。");
         if (state.PendingRootMigration != null)
             messages.Add($"迁移清单已按实际位置核对：{recovery.Count(item => !item.Restored)} 项尚未恢复。查看下方原位置、迁移位置和实际快捷方式目标。");
-        if (CurrentNotesLayout is { } layout) notesPlacement ??= ResolveNotesLayout(layout, placed);
+        if (CurrentNotesLayout is { } layout) notesPlacement ??= ResolveNotesLayout(layout);
         snapshot = new(state.Root, state.StartupEnabled, state.IconChoice, rendered.AsReadOnly(), blocked, messages.AsReadOnly())
             { DesktopAvailable = desktopAvailable, NotificationsEnabled = state.NotificationsEnabled,
                 FoldersVisible = snapshot.FoldersVisible, DesktopDoubleClickEnabled = state.DesktopDoubleClickEnabled,

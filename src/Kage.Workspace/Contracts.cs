@@ -19,7 +19,10 @@ public sealed record OperationResult(Outcome Outcome, string Message, string? Ac
 }
 
 // 位置使用屏幕物理像素，尺寸使用 DIP；布局按显示器 Scale 换算边界。
-public sealed record DisplayBounds(int X, int Y, int Width, int Height);
+public sealed record DisplayBounds(int X, int Y, int Width, int Height)
+{
+    internal bool ContainsPoint(int x, int y) => x >= X && x < (long)X + Width && y >= Y && y < (long)Y + Height;
+}
 public sealed record DisplayArea(int X, int Y, int Width, int Height, double Scale = 1)
 {
     // 工作区决定合法落点；包含任务栏的完整监视器范围决定鼠标的目标屏。
@@ -73,6 +76,15 @@ public sealed record WorkspaceSnapshot(string Root, bool StartupEnabled, string 
     public IReadOnlyList<MigrationRecoveryItem> MigrationRecovery { get; init; } = [];
     public bool NotesConfigured { get; init; }
     public NotesLayoutSnapshot? NotesLayout { get; init; }
+
+    // 调用方先用原生命中确定候选 Folder，再按投递时的屏幕物理坐标排除上层便签与书签。
+    public MoveTarget? FolderDropTarget(Guid id, int x, int y)
+    {
+        var folder = Folders.FirstOrDefault(item => item.Folder.Id == id);
+        if (!FoldersVisible || folder is not { Visible: true } || NotesLayout?.Covers(x, y) == true) return null;
+        var bounds = NearestPlacement.FolderBounds(folder.Folder, folder.DisplayScale);
+        return bounds.ContainsPoint(x, y) ? MoveTarget.Folder(id) : null;
+    }
 }
 
 public interface IDesktopWorkspace

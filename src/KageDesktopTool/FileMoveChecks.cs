@@ -333,6 +333,7 @@ internal static class FileMoveChecks
                     Check(deniedResult.Items.Single().Outcome == Outcome.Failed && File.ReadAllText(Path.Combine(firstPath, "后续.txt")) == "源内容", "真实 ACL 权限不足逐项失败并保留源字节");
                 }
                 finally { permissions.SetSecurityDescriptorBinaryForm(originalPermissions.GetSecurityDescriptorBinaryForm(), AccessControlSections.Access); denied.SetAccessControl(permissions); }
+                await NotesImageChecks.VerifyOverlayDropsAsync(session, runtime, first, Check);
                 exit = 0;
             }
             catch (Exception e)

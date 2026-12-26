@@ -116,10 +116,27 @@ internal sealed class NotesDesktopLayout : IDisposable
             if (BookmarkButton.IsMouseOver && !InputBusy && BookmarkButton.ContextMenu?.IsOpen != true)
                 await OpenAsync(activate: false, report: false);
         };
+        RejectUnhandledDrops(panel);
+        RejectUnhandledDrops(bookmark);
         TrackPointer(panel);
         TrackPointer(bookmark);
         idle.Tick += async (_, _) => await CheckIdleAsync();
         idle.Start();
+    }
+
+    private static void RejectUnhandledDrops(Window surface)
+    {
+        // 让整块表面接住 OLE 拖放，临时便签在拖入空白处时也能保持展开。
+        // 正文的 PreviewDragOver / PreviewDrop 优先处理图片，其余落点明确拒收。
+        surface.AllowDrop = true;
+        surface.DragOver += Reject;
+        surface.Drop += Reject;
+
+        static void Reject(object sender, DragEventArgs e)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
     }
 
     internal async Task OpenAsync(bool activate, bool report = true)

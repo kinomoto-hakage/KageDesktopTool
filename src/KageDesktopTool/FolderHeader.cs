@@ -190,18 +190,18 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
         {
             if (!nativeNameHover || Mouse.Captured != title) return;
             WindowsDesktop.GetCursorPos(out var cursor);
-            if (InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) == title) return;
+            if (!CoveredByNotes(cursor) && InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) == title) return;
             nativeNameHover = false; Mouse.Capture(null);
         };
         PreviewMouseDown += (_, e) =>
         {
             if (!nativeNameHover || Mouse.Captured != title) return;
             WindowsDesktop.GetCursorPos(out var cursor);
-            if (InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) == title) return;
+            if (!CoveredByNotes(cursor) && InputHitTest(PointFromScreen(new Point(cursor.X, cursor.Y))) == title) return;
             // 光标移动与按下可紧邻到达；按实际落点释放旧 hover，不能将这次
             // 内容点击当作名称点击。继续同一个正式输入入口，不重发 routed event。
             nativeNameHover = false; Mouse.Capture(null); e.Handled = true;
-            if (e.ChangedButton is MouseButton.Left or MouseButton.Right)
+            if (!CoveredByNotes(cursor) && e.ChangedButton is (MouseButton.Left or MouseButton.Right))
                 BackdropInput(e.ChangedButton == MouseButton.Right ? 0x204u : 0x201u, IntPtr.Zero, NativeHost.Host != IntPtr.Zero ? NativeHost.Host : Handle);
         };
         PreviewMouseDown += (_, e) =>
@@ -382,12 +382,17 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
             runtime.Preview(interaction);
     }
 
+    private bool CoveredByNotes(WindowsDesktop.POINT cursor)
+        => runtime.Workspace.Snapshot.NotesLayout?.Covers(cursor.X, cursor.Y) == true;
+
     // 背景 alpha=0 像素得到真实原生消息时，以同一可视树命中和业务入口
     // 处理初次按下。之后仍使用既有 WPF 鼠标捕获，不产生人工 routed event。
     internal void BackdropInput(uint message, IntPtr wp, IntPtr nativeHandle)
     {
         if (closed || !runtime.Owns(this) || !NativeHost.Attached) return;
         WindowsDesktop.GetCursorPos(out var cursor);
+        // 已捕获的拖动要能跨过便签并正常结束；新按下和滚轮不能投递给下层。
+        if (message is (0x201 or 0x203 or 0x204 or 0x20A) && CoveredByNotes(cursor)) return;
         var screen = new Point(cursor.X, cursor.Y);
         var hit = InputHitTest(PointFromScreen(screen)) as DependencyObject;
         if (message == 0x200)
@@ -501,6 +506,15 @@ internal sealed class FolderHeader : Window, IFolderDisplayTarget
 
     private IntPtr ObserveCapture(IntPtr hwnd, int message, IntPtr wp, IntPtr lp, ref bool handled)
     {
+        if (message == 0x46 && runtime.NotesLayout != null) // WM_WINDOWPOSCHANGING
+            WindowsDesktop.PreserveFolderOrder(hwnd, lp);
+        if (message is (0x201 or 0x203 or 0x204 or 0x206 or 0x20A or 0x20E)
+            && WindowsDesktop.GetCursorPos(out var cursorPoint) && CoveredByNotes(cursorPoint))
+        {
+            if (nativeNameHover && Mouse.Captured == title) { nativeNameHover = false; Mouse.Capture(null); }
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (message == 0x21)
         {
             WindowsDesktop.GetCursorPos(out var cursor);

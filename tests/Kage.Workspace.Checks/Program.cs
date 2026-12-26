@@ -47,7 +47,8 @@ if (args.Length == 2 && args[0] == "--rollback-package")
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("便签分隔线与外框独立，保存失败回退", NotesLayoutChecks.DividerAndRollback),
-    ("书签、便签面板和隐藏 Folder 共同占位，召唤与重启", NotesLayoutChecks.SharedOccupancyAndRestart),
+    ("便签覆盖已占满主屏的 Folder，召唤与重启", NotesLayoutChecks.OverlayAndRestart),
+    ("便签覆盖区拒绝 Folder 文件投递，露出区照常移入移出", NotesLayoutChecks.OverlayDrops),
     ("便签八向固定物理对边，显示变化取消预览", NotesLayoutChecks.ResizeDirectionsAndDisplayChange),
     ("新建 Folder 使用便签面板以外的剩余空间", NotesLayoutChecks.CreateFolderBesideNotes),
     ("便签初始化避开同名并保留已有 Folder", NotesChecks.InitializeOnce),

@@ -35,7 +35,7 @@ public sealed partial class DesktopWorkspace
         var x = shown.Side == NotesSide.Left
             ? shown.Bookmark?.Bounds is { } left ? left.X + left.Width : area.X
             : (shown.Bookmark?.Bounds.X ?? area.X + area.Width) - bounds.Width;
-        var placed = NearestPlacement.OnScreen(bounds with { X = x }, area, [.. FolderOccupancy(), .. shown.Occupied]);
+        var placed = NearestPlacement.OnScreen(bounds with { X = x }, area, NotesObstacles(snapshot, NotesLayoutGesture.Move));
         if (placed == null) return NoNotesSpace();
         summonedNotes = new(placed, area, layout.Width, layout.Height, layout.ListWidth);
         PublishNotesLayout(layout);
@@ -65,8 +65,8 @@ public sealed partial class DesktopWorkspace
         };
         if (!pinned)
         {
-            var bookmark = PlaceBookmark(changed, area, FolderOccupancy().ToArray());
-            if (bookmark == null) return new(Outcome.Failed, "这侧没有书签空位，可切换收纳侧或腾出空间后重试。");
+            var bookmark = PlaceBookmark(changed, area, []);
+            if (bookmark == null) return new(Outcome.Failed, "当前工作区无法容纳书签，已保留便签区。");
             changed = changed with { BookmarkY = bookmark.Bounds.Y };
         }
         StoreNotesLayout(changed);
@@ -86,9 +86,7 @@ public sealed partial class DesktopWorkspace
         var changed = layout with { Side = currentSide == NotesSide.Left ? NotesSide.Right : NotesSide.Left };
         if (!layout.Pinned)
         {
-            var occupied = FolderOccupancy().ToList();
-            if (shown.Panel != null) occupied.Add(shown.Panel.Bounds);
-            var bookmark = PlaceBookmark(changed, area, occupied);
+            var bookmark = PlaceBookmark(changed, area, NotesObstacles(snapshot, NotesLayoutGesture.Bookmark));
             if (bookmark == null) return new(Outcome.Failed, "另一侧没有书签空位，已保留当前位置。");
             changed = AtBookmark(changed, bookmark);
         }
@@ -174,14 +172,14 @@ public sealed partial class DesktopWorkspace
                 + Math.Pow((double)Math.Clamp(layout.Y, area.Y, area.Y + area.Height - 1) - layout.Y, 2))
             .ThenBy(area => area.Y).ThenBy(area => area.X);
 
-    private NotesLayoutSnapshot ResolveNotesLayout(NotesLayoutState layout, IReadOnlyList<DisplayBounds> occupied)
+    private NotesLayoutSnapshot ResolveNotesLayout(NotesLayoutState layout)
     {
         if (layout.Pinned)
         {
             foreach (var area in OrderedNotesDisplays(layout))
             {
                 var bounds = NotesLayoutMetrics.Bounds(layout.X, layout.Y, layout.Width, layout.Height, area);
-                var placed = NearestPlacement.OnScreen(bounds, area, occupied);
+                var placed = NearestPlacement.OnScreen(bounds, area, []);
                 if (placed != null)
                     return new(true, layout.Side, new(placed, area, layout.Width, layout.Height, layout.ListWidth), null);
             }
@@ -190,18 +188,18 @@ public sealed partial class DesktopWorkspace
         var savedDisplay = layout.Display?.Find(displays);
         var candidates = savedDisplay != null ? [savedDisplay] : OrderedNotesDisplays(layout);
         var panel = summonedNotes;
-        if (panel != null && (!displays.Contains(panel.Display) || !NearestPlacement.Fits(panel.Bounds, panel.Display, occupied)))
+        if (panel != null && (!displays.Contains(panel.Display) || !NearestPlacement.Fits(panel.Bounds, panel.Display, [])))
         {
             // 先恢复书签，再在当前显示器或拔屏后的书签屏恢复仍持有编辑器的面板。
-            var returnedBookmark = candidates.Select(area => PlaceBookmark(layout, area, occupied)).FirstOrDefault(place => place != null);
+            var returnedBookmark = candidates.Select(area => PlaceBookmark(layout, area, [])).FirstOrDefault(place => place != null);
             var target = NotesDisplay.For(panel.Display).Find(displays) ?? returnedBookmark?.Display ?? PreferredNotesDisplay(layout);
-            var avoid = returnedBookmark == null ? occupied : [.. occupied, returnedBookmark.Bounds];
+            DisplayBounds[] avoid = returnedBookmark == null ? [] : [returnedBookmark.Bounds];
             var bounds = target == null ? null : NearestPlacement.OnScreen(
                 NotesLayoutMetrics.Bounds(panel.Bounds.X, panel.Bounds.Y, panel.Width, panel.Height, target), target, avoid);
             if (bounds == null) panel = null;
             else summonedNotes = panel = panel with { Bounds = bounds, Display = target! };
         }
-        IReadOnlyList<DisplayBounds> bookmarkObstacles = panel == null ? occupied : [.. occupied, panel.Bounds];
+        IReadOnlyList<DisplayBounds> bookmarkObstacles = panel == null ? [] : [panel.Bounds];
         var bookmark = candidates.Select(area => PlaceBookmark(layout, area, bookmarkObstacles)).FirstOrDefault(place => place != null);
         var notice = panel == null && summonedNotes != null ? NoNotesSpace().Message
             : bookmark == null ? "当前没有书签空位，可从托盘重试。" : null;
@@ -223,21 +221,17 @@ public sealed partial class DesktopWorkspace
     private static NotesLayoutState AtBookmark(NotesLayoutState layout, NotesPlacement bookmark)
         => layout with { Display = NotesDisplay.For(bookmark.Display), BookmarkY = bookmark.Bounds.Y };
 
-    private static OperationResult NoNotesSpace() => new(Outcome.Failed, "当前屏幕没有便签区空位，内容和布局已保留；腾出空间后可从书签或托盘重试。");
+    private static OperationResult NoNotesSpace() => new(Outcome.Failed, "当前工作区无法容纳便签区，内容和布局已保留。调整工作区后可从书签或托盘重试。");
 
-    private IEnumerable<DisplayBounds> FolderOccupancy()
-        => HeaderLayout.Occupied(snapshot.Folders, Guid.Empty);
-
-    private DisplayBounds[] NotesObstacles(WorkspaceSnapshot current, NotesLayoutGesture gesture)
+    private static DisplayBounds[] NotesObstacles(WorkspaceSnapshot current, NotesLayoutGesture gesture)
     {
         var other = gesture == NotesLayoutGesture.Bookmark ? current.NotesLayout?.Panel : current.NotesLayout?.Bookmark;
-        return other == null ? [.. HeaderLayout.Occupied(current.Folders, Guid.Empty)]
-            : [.. HeaderLayout.Occupied(current.Folders, Guid.Empty), other.Bounds];
+        return other == null ? [] : [other.Bounds];
     }
 
     private DisplayBounds[] FolderObstacles(Guid target, IEnumerable<FolderSnapshot>? folders = null)
         => [.. HeaderLayout.Occupied(folders ?? snapshot.Folders, target), .. (snapshot.NotesLayout?.Occupied ?? [])];
 
     private void PublishNotesLayout(NotesLayoutState layout)
-        => snapshot = snapshot with { NotesLayout = ResolveNotesLayout(layout, FolderOccupancy().ToArray()) };
+        => snapshot = snapshot with { NotesLayout = ResolveNotesLayout(layout) };
 }
