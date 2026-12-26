@@ -100,6 +100,13 @@ internal static class NotesLayoutWindowsChecks
         panel.Body.ScrollToEnd();
         await Wait(() => panel.Body.VerticalOffset > 0, "最小尺寸正文可滚动至末尾");
         NotesSpacingChecks.Check(panel);
+        await session.Input.DoubleClickAsync(Target(panel.TitleDisplay), (int)WindowsDesktop.GetDoubleClickTime());
+        await Wait(() => panel.TitleEditor.IsKeyboardFocusWithin && panel.TitleEditor.Text == longTitle,
+            "最小尺寸双击已保存的长标题可重新编辑完整原文");
+        await session.Input.KeyAsync(Target(panel.TitleEditor), 0x1B);
+        await Wait(() => panel.TitleDisplay.IsVisible && workspace.Notes!.Items[0].Title == longTitle,
+            "取消重命名后保留完整标题");
+        NotesSpacingChecks.Check(panel);
         NotesSpacingChecks.Measure(workspace, layout, require);
         capture("01-最小外框.png");
 
