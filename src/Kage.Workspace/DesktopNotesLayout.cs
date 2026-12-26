@@ -229,9 +229,6 @@ public sealed partial class DesktopWorkspace
         return other == null ? [] : [other.Bounds];
     }
 
-    private DisplayBounds[] FolderObstacles(Guid target, IEnumerable<FolderSnapshot>? folders = null)
-        => [.. HeaderLayout.Occupied(folders ?? snapshot.Folders, target), .. (snapshot.NotesLayout?.Occupied ?? [])];
-
     private void PublishNotesLayout(NotesLayoutState layout)
         => snapshot = snapshot with { NotesLayout = ResolveNotesLayout(layout) };
 }

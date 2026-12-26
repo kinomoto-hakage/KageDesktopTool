@@ -5,9 +5,9 @@ internal static class HeaderLayout
     internal static int Width(FolderRecord folder, DisplayArea area) => FolderGeometry.For(folder, area.Scale).Width;
     internal static int Height(FolderRecord folder, DisplayArea area) => FolderGeometry.For(folder, area.Scale).Height;
 
-    internal static IEnumerable<DisplayBounds> Occupied(IEnumerable<FolderSnapshot> folders, Guid target)
+    internal static DisplayBounds[] Occupied(IEnumerable<FolderSnapshot> folders, Guid target)
         => folders.Where(folder => folder.Visible && folder.Folder.Id != target)
-            .Select(folder => NearestPlacement.FolderBounds(folder.Folder, folder.DisplayScale));
+            .Select(folder => NearestPlacement.FolderBounds(folder.Folder, folder.DisplayScale)).ToArray();
 
     internal static DisplayArea? Available(FolderRecord folder, IReadOnlyList<DisplayArea> displays, IReadOnlyList<DisplayBounds> occupied)
     {
@@ -35,8 +35,17 @@ internal static class HeaderLayout
             .OrderBy(a => a.Scale).ThenBy(a => a.X).ThenBy(a => a.Y).FirstOrDefault();
     }
 
-    internal static FolderRecord[] Place(FolderRecord[] folders, IReadOnlyList<DisplayArea> displays,
-        Func<IReadOnlyList<DisplayBounds>, IEnumerable<DisplayBounds>>? placeNotes = null)
+    internal static FolderRecord PlaceNew(FolderRecord folder, IReadOnlyList<DisplayArea> displays, WorkspaceSnapshot current)
+    {
+        var occupied = Occupied(current.Folders, folder.Id);
+        // 第一轮查完所有显示器，再允许头部落到便签区或书签下方。
+        if (current.NotesLayout is { } notes
+            && NearestPlacement.Find(folder, displays, [.. occupied, .. notes.Occupied]) is { } exposed)
+            return exposed;
+        return NearestPlacement.Find(folder, displays, occupied) ?? folder with { LayoutHidden = true };
+    }
+
+    internal static FolderRecord[] Place(FolderRecord[] folders, IReadOnlyList<DisplayArea> displays)
     {
         var occupied = new List<DisplayBounds>();
         var placement = new Dictionary<Guid, FolderRecord>();
@@ -48,11 +57,10 @@ internal static class HeaderLayout
             occupied.Add(NearestPlacement.FolderBounds(folder, area.Scale));
             placement[folder.Id] = folder;
         }
-        if (placeNotes != null) occupied.AddRange(placeNotes(occupied));
         foreach (var folder in folders.Where(f => !placement.ContainsKey(f.Id)).OrderBy(folder => folder.LayoutHidden))
         {
             // 找不到空位仍保留原记录及内容关联。
-            var candidate = Find(folder, displays, occupied) ?? folder;
+            var candidate = NearestPlacement.Find(folder, displays, occupied) ?? folder;
             var area = Available(candidate, displays, occupied);
             candidate = candidate with { LayoutHidden = area == null };
             if (area != null) occupied.Add(NearestPlacement.FolderBounds(candidate, area.Scale));
@@ -60,7 +68,4 @@ internal static class HeaderLayout
         }
         return folders.Select(folder => placement[folder.Id]).ToArray();
     }
-
-    internal static FolderRecord? Find(FolderRecord folder, IReadOnlyList<DisplayArea> displays,
-        IReadOnlyList<DisplayBounds> occupied) => NearestPlacement.Find(folder, displays, occupied);
 }
