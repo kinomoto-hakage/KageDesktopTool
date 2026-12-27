@@ -7,9 +7,6 @@
 # 完整发布目录、ZIP、逐文件清单与校验文件通过 GitHub Releases 分发
 /releases/
 
-# 仅供本机使用的系统还原备份，不进入源码或发布包
-/local-backups/
-
 # 临时构建、验收证据、人工检查包与隔离工作树
 # 规格、票据及 docs/verification 下的最终验收文档仍可正常跟踪
 /.scratch/check-runs/
